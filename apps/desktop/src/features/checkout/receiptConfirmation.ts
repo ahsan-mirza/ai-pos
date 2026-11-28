@@ -4,7 +4,7 @@ import { shouldKickDrawer } from "../printing/print";
 import { presentEqualSplit, type ReceiptOutput } from "../restaurant/splitReceipts";
 
 export const PRINTER_UNAVAILABLE_MESSAGE =
-  "Payment successful, but the receipt printer is unavailable. You can print this bill later from Bill History.";
+  "Payment successful, but the receipt printer is unavailable. You can print this bill later from Sale History.";
 
 /** A sale is settled only after the register accepts it. Submitting the request is not success. */
 export function isSettledPayment(outcome: string): boolean {

@@ -8,6 +8,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.capabilities import Capability, has_capability
 from app.core.errors import ApiError
 from app.core.pagination import count_rows
 from app.models.customer import Customer, CustomerLedgerEntry
@@ -259,6 +260,30 @@ def _check_group(db: Session, group_id: uuid.UUID | None) -> None:
         raise ApiError(422, "invalid_request", "That customer group does not exist.")
 
 
+_CHANNEL_FIELDS = (
+    "whatsapp_opt_in",
+    "sms_opt_in",
+    "email_opt_in",
+    "marketing_whatsapp_opt_in",
+    "marketing_sms_opt_in",
+    "marketing_email_opt_in",
+)
+_CHANNEL_MESSAGE = "AxizReach is required for WhatsApp, SMS, and email."
+
+
+def reject_closed_channels(incoming: dict[str, object], *, allowed: bool, current: Customer | None = None) -> None:
+    """A business without AxizReach can keep consent it already stored. It cannot turn a channel on."""
+    if allowed:
+        return
+    fields = {
+        name: _CHANNEL_MESSAGE
+        for name in _CHANNEL_FIELDS
+        if incoming.get(name) is True and not (current is not None and bool(getattr(current, name)))
+    }
+    if fields:
+        raise ApiError(422, "invalid_request", _CHANNEL_MESSAGE, details={"fields": fields})
+
+
 def new_customer(db: Session, data: CustomerWrite, customer_id: uuid.UUID | None = None) -> Customer:
     """Adds a customer to the session without committing; the caller owns the transaction."""
     from app.console.plan_limits import assert_room, count_of
@@ -277,16 +302,22 @@ def new_customer(db: Session, data: CustomerWrite, customer_id: uuid.UUID | None
     return customer
 
 
-def create_customer(db: Session, data: CustomerWrite) -> CustomerOut:
+def create_customer(db: Session, data: CustomerWrite, *, channels_allowed: bool | None = None) -> CustomerOut:
+    allowed = has_capability(db, Capability.AXIZ_REACH) if channels_allowed is None else channels_allowed
+    reject_closed_channels(data.model_dump(), allowed=allowed)
     customer = new_customer(db, data)
     _commit(db)
     db.refresh(customer)
     return customer_out(customer)
 
 
-def update_customer(db: Session, customer_id: uuid.UUID, data: CustomerUpdate) -> CustomerOut:
+def update_customer(
+    db: Session, customer_id: uuid.UUID, data: CustomerUpdate, *, channels_allowed: bool | None = None
+) -> CustomerOut:
     customer = get_customer(db, customer_id)
     changes = data.model_dump(exclude_unset=True)
+    allowed = has_capability(db, Capability.AXIZ_REACH) if channels_allowed is None else channels_allowed
+    reject_closed_channels(changes, allowed=allowed, current=customer)
     for name in (
         "name",
         "customer_type",

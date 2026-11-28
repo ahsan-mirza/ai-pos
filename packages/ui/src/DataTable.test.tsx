@@ -44,6 +44,25 @@ describe("row actions menu", () => {
     expect(edit).toHaveBeenCalledWith("2");
   });
 
+  it("keeps the actions column pinned to the inline end", () => {
+    render(
+      <DataTable
+        aria-label="Products"
+        data={rows}
+        getRowId={(row) => row.id}
+        minWidth="40rem"
+        columns={[{ id: "name", header: "Name", accessorKey: "name" }]}
+        rowActions={() => [{ id: "edit", label: "Edit", onSelect: () => undefined }]}
+      />,
+    );
+    const header = screen.getByRole("columnheader", { name: "Actions" });
+    expect(header.className).toContain("sticky");
+    expect(header.className).toContain("end-0");
+    const cell = screen.getByRole("button", { name: "Actions for 1" }).closest("td");
+    expect(cell?.className).toContain("sticky");
+    expect(cell?.className).toContain("end-0");
+  });
+
   it("does not run a disabled action", () => {
     const edit = vi.fn();
     render(

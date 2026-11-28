@@ -9,13 +9,22 @@ export class RetailRequestError extends Error {
   readonly code: string;
   readonly requestId: string;
   readonly details: unknown;
+  readonly fieldErrors: Record<string, string> | null;
 
-  constructor(status: number, code: string, message: string, requestId = "", details: unknown = null) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    requestId = "",
+    details: unknown = null,
+    fieldErrors: Record<string, string> | null = null,
+  ) {
     super(message);
     this.status = status;
     this.code = code;
     this.requestId = requestId;
     this.details = details;
+    this.fieldErrors = fieldErrors;
   }
 
   get offline(): boolean {
@@ -36,8 +45,22 @@ export async function retailCall<T>(
     } catch (caught) {
       const raw = String(caught);
       try {
-        const parsed = JSON.parse(raw) as { status: number; code: string; message: string; request_id?: string; details?: unknown };
-        throw new RetailRequestError(parsed.status, parsed.code, parsed.message, parsed.request_id ?? "", parsed.details ?? null);
+        const parsed = JSON.parse(raw) as {
+          status: number;
+          code: string;
+          message: string;
+          request_id?: string;
+          details?: unknown;
+          field_errors?: Record<string, string>;
+        };
+        throw new RetailRequestError(
+          parsed.status,
+          parsed.code,
+          parsed.message,
+          parsed.request_id ?? "",
+          parsed.details ?? null,
+          parsed.field_errors ?? null,
+        );
       } catch (inner) {
         if (inner instanceof RetailRequestError) throw inner;
         throw new RetailRequestError(0, "offline", raw);
@@ -60,13 +83,17 @@ export async function retailCall<T>(
     throw new RetailRequestError(0, "offline", "The server is unreachable.");
   }
   const requestId = response.headers.get("X-Request-Id") ?? "";
-  const value = (await response.json().catch(() => null)) as { error?: { code?: string; message?: string; request_id?: string } } | null;
+  const value = (await response.json().catch(() => null)) as {
+    error?: { code?: string; message?: string; request_id?: string; details?: unknown; field_errors?: Record<string, string> };
+  } | null;
   if (!response.ok) {
     throw new RetailRequestError(
       response.status,
       value?.error?.code ?? "rejected",
       value?.error?.message ?? "Request failed.",
       value?.error?.request_id ?? requestId,
+      value?.error?.details ?? null,
+      value?.error?.field_errors ?? null,
     );
   }
   return value as T;
@@ -127,8 +154,22 @@ export async function retailUpload(path: string, file: File): Promise<unknown> {
     } catch (caught) {
       const raw = String(caught);
       try {
-        const parsed = JSON.parse(raw) as { status: number; code: string; message: string; request_id?: string; details?: unknown };
-        throw new RetailRequestError(parsed.status, parsed.code, parsed.message, parsed.request_id ?? "", parsed.details ?? null);
+        const parsed = JSON.parse(raw) as {
+          status: number;
+          code: string;
+          message: string;
+          request_id?: string;
+          details?: unknown;
+          field_errors?: Record<string, string>;
+        };
+        throw new RetailRequestError(
+          parsed.status,
+          parsed.code,
+          parsed.message,
+          parsed.request_id ?? "",
+          parsed.details ?? null,
+          parsed.field_errors ?? null,
+        );
       } catch (inner) {
         if (inner instanceof RetailRequestError) throw inner;
         throw new RetailRequestError(0, "offline", raw);

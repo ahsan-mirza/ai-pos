@@ -187,9 +187,18 @@ pub fn requires_grant(db: &Db, events: &[QueuedEvent]) -> Result<bool, String> {
 fn stocked(db: &Db, product_id: &str) -> Result<bool, String> {
     let row = db.read(|conn| {
         conn.query_row(
-            "SELECT is_service, is_open_price, has_recipe, is_serialized FROM products WHERE id = ?1",
+            "SELECT is_service, is_open_price, has_recipe, is_serialized, sell_without_recipe
+             FROM products WHERE id = ?1",
             rusqlite::params![product_id],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get::<_, i64>(3)?)),
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                ))
+            },
         )
         .map(Some)
         .or_else(|err| match err {
@@ -197,10 +206,15 @@ fn stocked(db: &Db, product_id: &str) -> Result<bool, String> {
             other => Err(other.to_string()),
         })
     })?;
-    let Some((is_service, is_open_price, has_recipe, is_serialized)) = row else {
+    // A dish sold without a recipe is prepared at the pass. It has no on-hand units and no terminal grant.
+    let Some((is_service, is_open_price, has_recipe, is_serialized, sell_without_recipe)) = row else {
         return Err("This product is not on this register.".into());
     };
-    Ok(is_service == 0 && is_open_price == 0 && has_recipe == 0 && is_serialized == 0)
+    Ok(is_service == 0
+        && is_open_price == 0
+        && has_recipe == 0
+        && is_serialized == 0
+        && sell_without_recipe == 0)
 }
 
 #[cfg(test)]
@@ -354,6 +368,37 @@ mod tests {
         };
         assert!(commit_queued(&db, &binding(), "batch-over", &[over]).is_err());
         assert_eq!(db.allocation_remaining("alloc-1").unwrap(), Some(10));
+        assert_eq!(db.pending_count().unwrap(), 1);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_dish_sold_without_a_recipe_does_not_need_an_allocation() {
+        let path = std::env::temp_dir().join(format!("axiz-o83-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = Db::open(&path).unwrap();
+        db.read(|conn| {
+            conn.execute(
+                "INSERT INTO products (id, store_id, sku, barcode, name, category, price_cents, currency, is_serialized, stock_quantity, sell_without_recipe)
+                 VALUES ('dish-1', 'branch-1', 'SKU-D', 'BAR-D', 'Alo Parattha', 'Food', 300, 'AED', 0, 0, 1)",
+                [],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+        .unwrap();
+        let event = QueuedEvent {
+            id: "event-dish".into(),
+            idempotency_key: "sale-dish".into(),
+            entity_type: "sale".into(),
+            operation: "upsert".into(),
+            payload: serde_json::json!({
+                "items": [{"product_id": "dish-1", "quantity": 1, "skip_recipe": true}]
+            }),
+            occurred_at: "2026-11-28T00:00:00Z".into(),
+        };
+        assert_eq!(requires_grant(&db, &[event.clone()]).unwrap(), false);
+        commit_queued(&db, &binding(), "batch-dish", &[event]).unwrap();
         assert_eq!(db.pending_count().unwrap(), 1);
         let _ = std::fs::remove_file(&path);
     }

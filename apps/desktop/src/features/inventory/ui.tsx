@@ -154,13 +154,23 @@ export function QuietButton({ children, onClick, disabled }: { children: ReactNo
 }
 
 export function Table({ headers, children }: { headers: string[]; children: ReactNode }) {
+  const pinActions = headers.at(-1) === "";
+  const pinCell =
+    "[&>tbody>tr>td:last-child]:sticky [&>tbody>tr>td:last-child]:end-0 [&>tbody>tr>td:last-child]:z-[1] [&>tbody>tr>td:last-child]:border-s [&>tbody>tr>td:last-child]:border-zinc-200 [&>tbody>tr>td:last-child]:bg-slate-50 dark:[&>tbody>tr>td:last-child]:border-zinc-800 dark:[&>tbody>tr>td:last-child]:bg-zinc-950";
   return (
     <div className={inventoryTableFrameClass}>
-      <table className={inventoryTableClass}>
+      <table className={`${inventoryTableClass} ${pinActions ? pinCell : ""}`}>
         <thead className="bg-zinc-50 text-xs uppercase tracking-wide text-zinc-500 dark:bg-zinc-900">
           <tr>
-            {headers.map((header) => (
-              <th key={header} className="break-words px-3 py-2 font-semibold">
+            {headers.map((header, index) => (
+              <th
+                key={`${header}-${index}`}
+                className={`break-words px-3 py-2 font-semibold ${
+                  pinActions && index === headers.length - 1
+                    ? "sticky end-0 z-20 border-s border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900"
+                    : ""
+                }`}
+              >
                 {header}
               </th>
             ))}

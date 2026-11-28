@@ -12,7 +12,7 @@ import {
   type UnbilledReceipt,
 } from "@ai-pos/shared-types";
 import { Banknote, FileInput, Plus, Trash2, UserPlus } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AxizTabs, PhoneField, Select, actionHoverClass, emailError, formatDate, phoneError, requiredError } from "@ai-pos/ui";
 import { ErrorNote, FilterSelect, GhostButton, PrimaryButton, TextField } from "../../components/ui/Field";
 import { Modal } from "../../components/ui/Modal";
@@ -23,7 +23,7 @@ import { useAuth } from "../../lib/auth";
 import { useCurrency } from "../../lib/currency";
 import { toCents } from "../customers/api";
 import { storeOptions, useStores } from "../inventory/shared";
-import { fieldErrors } from "../inventory/formErrors";
+import { fieldErrors, useInvalidFocus } from "../inventory/formErrors";
 import { errorMessage } from "../users/api";
 
 type Tab = "suppliers" | "bills" | "payments" | "receipts";
@@ -301,7 +301,7 @@ export function PayablesPage() {
                   <th className="pb-3 font-medium">Against</th>
                   <th className="pb-3 text-right font-medium">Amount</th>
                   <th className="pb-3 pl-6 font-medium">Status</th>
-                  <th className="pb-3 text-right font-medium">Actions</th>
+                  <th className="sticky end-0 z-20 border-s border-line bg-white pb-3 text-right font-medium">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -333,7 +333,7 @@ export function PayablesPage() {
                         {{ POSTED: "Paid", ISSUED: "Cheque issued", CLEARED: "Cleared", VOID: "Void" }[payment.status]}
                       </span>
                     </td>
-                    <td className="py-3">
+                    <td className="sticky end-0 z-10 border-s border-line bg-white py-3">
                       <div className="flex justify-end gap-1">
                         {payment.status === "ISSUED" ? (
                           <button
@@ -457,6 +457,8 @@ function SupplierModal({ onClose, onSaved }: { onClose: () => void; onSaved: (na
   const [nameError, setNameError] = useState<string | undefined>();
   const [phoneErrorText, setPhoneErrorText] = useState<string | undefined>();
   const [emailErrorText, setEmailErrorText] = useState<string | undefined>();
+  const formRef = useRef<HTMLDivElement>(null);
+  const focusInvalid = useInvalidFocus(formRef);
   const save = async () => {
     const nextName = name.trim().length < 2 ? "Enter the supplier's name." : requiredError(name, "the supplier's name");
     const nextPhone = phoneError(phone);
@@ -466,6 +468,7 @@ function SupplierModal({ onClose, onSaved }: { onClose: () => void; onSaved: (na
     setEmailErrorText(nextEmail);
     if (nextName || nextPhone || nextEmail) {
       setError(null);
+      focusInvalid();
       return;
     }
     setBusy(true);
@@ -477,6 +480,7 @@ function SupplierModal({ onClose, onSaved }: { onClose: () => void; onSaved: (na
       setNameError(fields.name);
       setPhoneErrorText(fields.phone);
       setEmailErrorText(fields.email);
+      if (fields.name || fields.phone || fields.email) focusInvalid();
       setError(fields.name || fields.phone || fields.email ? null : errorMessage(caught, "Could not add the supplier."));
     } finally {
       setBusy(false);
@@ -496,7 +500,7 @@ function SupplierModal({ onClose, onSaved }: { onClose: () => void; onSaved: (na
         </>
       }
     >
-      <div className="space-y-4">
+      <div ref={formRef} className="space-y-4">
         <TextField
           label="Name"
           required

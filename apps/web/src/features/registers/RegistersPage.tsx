@@ -146,7 +146,7 @@ export function RegistersPage() {
                 <th className="pb-3 text-right font-medium">Last number</th>
                 <th className="pb-3 pl-6 font-medium">Status</th>
                 <th className="pb-3 font-medium">Key</th>
-                <th className="pb-3 text-right font-medium">Actions</th>
+                <th className="sticky end-0 z-20 border-s border-line bg-white pb-3 text-right font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -180,7 +180,7 @@ export function RegistersPage() {
                       ) : null}
                     </td>
                     <td className="py-3 font-mono text-xs text-charcoal/60">…{device.key_hint}</td>
-                    <td className="py-3">
+                    <td className="sticky end-0 z-10 border-s border-line bg-white py-3">
                       <div className="flex justify-end">
                         <RowActionsMenu
                           label={`Actions for ${device.code}`}

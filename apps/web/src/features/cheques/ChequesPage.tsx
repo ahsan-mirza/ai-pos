@@ -129,7 +129,7 @@ export function ChequesPage() {
                 <th className="pb-3 text-right font-medium">Amount</th>
                 <th className="pb-3 pl-6 font-medium">Status</th>
                 <th className="pb-3 font-medium">From</th>
-                <th className="pb-3 text-right font-medium">Actions</th>
+                <th className="sticky end-0 z-20 border-s border-line bg-white pb-3 text-right font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -185,7 +185,7 @@ export function ChequesPage() {
                       {cheque.source === "SALE" ? `Sale ${cheque.sale_reference ?? ""}` : "Account payment"}
                       <span className="block">{cheque.received_by_name ?? ""}</span>
                     </td>
-                    <td className="py-3">
+                    <td className="sticky end-0 z-10 border-s border-line bg-white py-3">
                       <div className="flex flex-wrap justify-end gap-1">
                         {actions.map((action) => (
                           <button

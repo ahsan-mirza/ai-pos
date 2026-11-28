@@ -114,9 +114,26 @@ export interface DataTableProps<T> {
 
 const alignClass: Record<ColumnAlign, string> = { left: "text-start", center: "text-center", right: "text-end" };
 const INTERACTIVE = "a,button,input,select,textarea,label,summary,[role='button'],[role='checkbox'],[role='switch']";
+/** Opaque stand-in for the header row's translucent surface, so scrolled cells do not show through. */
+const PIN_HEAD =
+  "sticky end-0 z-30 border-s border-[#DBDBDB] bg-[color-mix(in_srgb,var(--color-surface)_70%,#fff)] shadow-[inset_0_-1px_0_#DBDBDB] dark:border-zinc-800 dark:bg-zinc-900 dark:shadow-[inset_0_-1px_0_#27272a]";
+const PIN_CELL =
+  "sticky end-0 z-[1] border-s border-[#DBDBDB] bg-white group-hover/row:bg-[color-mix(in_srgb,var(--color-surface)_60%,#fff)] dark:border-zinc-800 dark:bg-zinc-900 dark:group-hover/row:bg-[color-mix(in_srgb,#fff_4%,#18181b)]";
+const PIN_ACTIVE =
+  "sticky end-0 z-[1] border-s border-[#DBDBDB] bg-[color-mix(in_srgb,rgb(var(--primary-rgb))_6%,#fff)] dark:border-zinc-800 dark:bg-[color-mix(in_srgb,rgb(var(--primary-rgb))_14%,#18181b)]";
 
 function columnKey<T>(column: DataTableColumn<T>, index: number): string {
   return column.id ?? column.accessorKey ?? `column-${index}`;
+}
+
+function isPinnedAction<T>(column: DataTableColumn<T>, index: number): boolean {
+  return columnKey(column, index) === "actions";
+}
+
+function headerPinClass(pinned: boolean, stickTop: boolean): string {
+  if (pinned) return stickTop ? `${PIN_HEAD} top-0` : PIN_HEAD;
+  if (!stickTop) return "";
+  return "sticky top-0 z-20 bg-[color-mix(in_srgb,var(--color-surface)_70%,#fff)] shadow-[inset_0_-1px_0_#DBDBDB] dark:bg-zinc-900 dark:shadow-[inset_0_-1px_0_#27272a]";
 }
 
 function widthStyle(width: string | number | undefined): CSSProperties | undefined {
@@ -283,11 +300,11 @@ export function DataTable<T>({
         <table
           aria-label={ariaLabel}
           aria-busy={isLoading || isFetching}
-          className="w-full border-collapse text-start text-sm tabular-nums text-charcoal dark:text-zinc-100"
+          className="w-full border-separate border-spacing-0 text-start text-sm tabular-nums text-charcoal dark:text-zinc-100"
           style={minWidth && view.rows.length > 0 ? { minWidth } : undefined}
         >
           <thead className={stickyHeader ? "sticky top-0 z-10" : undefined}>
-            <tr className="bg-surface/70 text-[0.6875rem] font-semibold uppercase tracking-wider text-[#6B7280] shadow-[inset_0_-0.0625rem_0_#DBDBDB] backdrop-blur dark:bg-zinc-900/90 dark:text-zinc-400 dark:shadow-[inset_0_-0.0625rem_0_#27272a]">
+            <tr className="bg-surface/70 text-[0.6875rem] font-semibold uppercase tracking-wider text-[#6B7280] shadow-[inset_0_-0.0625rem_0_#DBDBDB] dark:bg-zinc-900/90 dark:text-zinc-400 dark:shadow-[inset_0_-0.0625rem_0_#27272a]">
               {columnsWithActions.map((column, index) => (
                 <th
                   key={columnKey(column, index)}
@@ -296,9 +313,10 @@ export function DataTable<T>({
                     sort?.id === columnKey(column, index) ? (sort.direction === "asc" ? "ascending" : "descending") : column.sortValue && clientSort ? "none" : undefined
                   }
                   style={widthStyle(column.width)}
-                  className={`${cellX} h-10 whitespace-nowrap font-semibold ${alignClass[column.align ?? "left"]} ${
-                    column.headerClassName ?? column.className ?? ""
-                  }`}
+                  className={`${cellX} h-10 whitespace-nowrap font-semibold ${alignClass[column.align ?? "left"]} ${headerPinClass(
+                    isPinnedAction(column, index),
+                    stickyHeader,
+                  )} ${column.headerClassName ?? column.className ?? ""}`}
                 >
                   {column.sortValue && clientSort ? (
                     <button
@@ -326,7 +344,7 @@ export function DataTable<T>({
             </tr>
           </thead>
           <tbody
-            className={`divide-y divide-line/80 transition-opacity dark:divide-zinc-800 ${
+            className={`transition-opacity [&>tr:not(:first-child)>td]:border-t [&>tr:not(:first-child)>td]:border-line/80 dark:[&>tr:not(:first-child)>td]:border-zinc-800 ${
               isFetching && !isLoading ? "opacity-60" : ""
             }`}
           >
@@ -334,7 +352,10 @@ export function DataTable<T>({
               ? Array.from({ length: skeletonCount }, (_, rowIndex) => (
                   <tr key={`skeleton-${rowIndex}`} aria-hidden="true">
                     {columnsWithActions.map((column, index) => (
-                      <td key={columnKey(column, index)} className={`${cellX} ${pad} ${column.className ?? ""}`}>
+                      <td
+                        key={columnKey(column, index)}
+                        className={`${cellX} ${pad} ${isPinnedAction(column, index) ? PIN_CELL : ""} ${column.className ?? ""}`}
+                      >
                         <div
                           className={`h-4 animate-pulse rounded-full ${
                             index === 0 ? "w-3/4 bg-primary/20" : "bg-charcoal/[0.07] dark:bg-white/[0.07]"
@@ -386,7 +407,7 @@ export function DataTable<T>({
                       onKeyDown={onRowClick ? (event) => onRowKey(event, row, index) : undefined}
                       tabIndex={onRowClick ? 0 : undefined}
                       aria-selected={isRowActive ? active : undefined}
-                      className={`transition-colors ${
+                      className={`group/row transition-colors ${
                         onRowClick
                           ? "cursor-pointer outline-none focus-visible:bg-primary/[0.04] focus-visible:shadow-[inset_0.1875rem_0_0_rgb(var(--primary-rgb))]"
                           : ""
@@ -401,8 +422,8 @@ export function DataTable<T>({
                           key={columnKey(column, columnIndex)}
                           style={widthStyle(column.width)}
                           className={`${cellX} ${pad} align-middle ${alignClass[column.align ?? "left"]} ${
-                            column.className ?? ""
-                          }`}
+                            isPinnedAction(column, columnIndex) ? (active ? PIN_ACTIVE : PIN_CELL) : ""
+                          } ${column.className ?? ""}`}
                         >
                           {column.cell
                             ? column.cell(row, index)

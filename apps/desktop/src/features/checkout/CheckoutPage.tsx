@@ -102,7 +102,7 @@ import {
   type TableSession,
   type TicketDetails,
 } from "./fnb/tableSessions";
-import { invoiceOf, preparePermittedBatch, submitCharge, submitQuote, type ChargeBatch } from "./checkout";
+import { invoiceOf, preparePermittedBatch, submitCharge, submitQuote, thrownMessage, type ChargeBatch } from "./checkout";
 import { registerHeaderStatus } from "./registerStatus";
 import { activeStore, businessTax, customerTax, taxConfigurationRequired, useApiReachable, useBusinessCurrency } from "./currency";
 import { RentModal } from "./RentModal";
@@ -1285,7 +1285,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
         setChargeError(`Sale not recorded: ${outcome.message} Charge again to retry.`);
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not complete the sale.";
+      const message = thrownMessage(error);
       setNotice(message);
       setChargeError(message);
     } finally {

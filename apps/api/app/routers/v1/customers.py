@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
-from app.core.capabilities import Capability, require_capability
+from app.core.capabilities import Capability, has_capability, require_capability
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.deps import REGISTER_SCOPES, Principal, authorize
@@ -49,6 +49,19 @@ AtRegister = Annotated[
 
 def _user_id(principal: Principal) -> uuid.UUID | None:
     return principal.user.id if principal.user is not None else None
+
+
+def _channels_allowed(db: Session, principal: Principal) -> bool:
+    """Business feature and, when AxizReach is a purchased plugin, this user's grant."""
+    if not has_capability(db, Capability.AXIZ_REACH):
+        return False
+    if principal.user is None:
+        return True
+    from app.services.addon_access import is_purchased, user_may_use
+
+    if not is_purchased(db, Capability.AXIZ_REACH.value):
+        return True
+    return user_may_use(db, principal.user, Capability.AXIZ_REACH.value)
 
 
 @router.get("", response_model=list[CustomerOut])
@@ -101,8 +114,8 @@ def statement_pdf(customer_id: uuid.UUID, db: Db, _: CanManage) -> Response:
 
 
 @router.post("", response_model=CustomerOut, status_code=201)
-def create_customer(payload: CustomerWrite, db: Db, _: CanManage) -> CustomerOut:
-    return customer_service.create_customer(db, payload)
+def create_customer(payload: CustomerWrite, db: Db, principal: CanManage) -> CustomerOut:
+    return customer_service.create_customer(db, payload, channels_allowed=_channels_allowed(db, principal))
 
 
 @router.get("/{customer_id}/history", response_model=list[CustomerHistoryLine])
@@ -128,8 +141,8 @@ def get_customer(customer_id: uuid.UUID, db: Db, _: CanManage) -> CustomerOut:
 
 
 @router.patch("/{customer_id}", response_model=CustomerOut)
-def update_customer(customer_id: uuid.UUID, payload: CustomerUpdate, db: Db, _: CanManage) -> CustomerOut:
-    return customer_service.update_customer(db, customer_id, payload)
+def update_customer(customer_id: uuid.UUID, payload: CustomerUpdate, db: Db, principal: CanManage) -> CustomerOut:
+    return customer_service.update_customer(db, customer_id, payload, channels_allowed=_channels_allowed(db, principal))
 
 
 @router.get("/{customer_id}/statement", response_model=StatementOut)

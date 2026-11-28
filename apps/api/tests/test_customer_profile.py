@@ -50,3 +50,41 @@ def test_register_pin_can_open_customers_and_bills(client):
     )
     assert denied.status_code == 403
     assert denied.json()["error"]["message"] == "You do not have permission for this action."
+
+
+def test_channel_consent_needs_axiz_reach(client, session):
+    seed(client)
+    headers, _ = admin(client)
+    from app.core.capabilities import enabled_capabilities
+    from app.models.business_settings import BusinessSettings
+
+    settings_row = session.query(BusinessSettings).one()
+    settings_row.capabilities = [item.value for item in enabled_capabilities(session) if item.value != "axiz_reach"]
+    session.commit()
+
+    refused = client.post(
+        "/api/v1/customers",
+        headers=headers,
+        json={"name": "No Reach", "customer_type": "RETAIL", "whatsapp_opt_in": True},
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"]["details"]["fields"]["whatsapp_opt_in"] == "AxizReach is required for WhatsApp, SMS, and email."
+
+    created = client.post("/api/v1/customers", headers=headers, json={"name": "Quiet", "customer_type": "RETAIL"})
+    assert created.status_code == 201, created.text
+    kept = client.patch(
+        f"/api/v1/customers/{created.json()['id']}",
+        headers=headers,
+        json={"notes": "Still quiet", "whatsapp_opt_in": False},
+    )
+    assert kept.status_code == 200, kept.text
+
+    settings_row.capabilities = [*settings_row.capabilities, "axiz_reach"]
+    session.commit()
+    opened = client.post(
+        "/api/v1/customers",
+        headers=headers,
+        json={"name": "Reached", "customer_type": "RETAIL", "phone": "+971501112244", "whatsapp_opt_in": True, "email_opt_in": False},
+    )
+    assert opened.status_code == 201, opened.text
+    assert opened.json()["whatsapp_opt_in"] is True

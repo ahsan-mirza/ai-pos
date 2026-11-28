@@ -178,6 +178,18 @@ export function blockPharmacyOfflineSale(pharmacyCatalog: boolean, offline: bool
   return PHARMACY_OFFLINE_SALE;
 }
 
+/** Tauri command failures arrive as strings, not Error objects. */
+export function thrownMessage(error: unknown): string {
+  if (typeof error === "string" && error.trim()) return error;
+  if (error instanceof Error && error.message.trim()) return error.message;
+  if (error && typeof error === "object") {
+    const record = error as { message?: unknown; error?: unknown };
+    if (typeof record.message === "string" && record.message.trim()) return record.message;
+    if (typeof record.error === "string" && record.error.trim()) return record.error;
+  }
+  return "Could not complete the sale.";
+}
+
 /** A committed local sale stays completed. Sync status is only a label for the outbox. */
 export function settleLocalSale(status: string | null | undefined, error?: string | null): ChargeOutcome {
   if (status === "synced") return { kind: "recorded" };

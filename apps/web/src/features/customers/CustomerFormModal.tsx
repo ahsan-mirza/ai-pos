@@ -1,5 +1,6 @@
 import { PhoneField, emailError, moneyError, phoneError, requiredError } from "@ai-pos/ui";
 import {
+  Capability,
   PAYMENT_TERMS_LABELS,
   PRICE_TIER_LABELS,
   PRICE_TIERS,
@@ -16,6 +17,7 @@ import { ErrorNote, GhostButton, PrimaryButton, SelectField, TextField } from ".
 import { Modal } from "../../components/ui/Modal";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Toggle } from "../../components/ui/Toggle";
+import { useCapability } from "../../lib/capabilities";
 import { priceListsApi } from "../inventory/priceListsApi";
 import { fieldErrors, useInvalidFocus, type FieldErrors } from "../inventory/formErrors";
 import { centsText, customersApi, message, toCents } from "./api";
@@ -42,6 +44,7 @@ interface CustomerFormModalProps {
 const PHONE_LIKE = /^[+\d][\d\s()-]{5,}$/;
 
 export function CustomerFormModal({ customer, currency, onClose, onSaved, prefill = "" }: CustomerFormModalProps) {
+  const reach = useCapability(Capability.AxizReach);
   const editing = customer !== null;
   const prefillPhone = PHONE_LIKE.test(prefill.trim());
   const [customerType, setCustomerType] = useState<CustomerType>(customer?.customer_type ?? (prefill ? "RETAIL" : "WHOLESALE"));
@@ -309,20 +312,23 @@ export function CustomerFormModal({ customer, currency, onClose, onSaved, prefil
         <div className="mt-3 grid gap-3 md:grid-cols-3">
           <Toggle
             label="WhatsApp"
-            description={phone.trim() ? phone.trim() : "Needs a phone number"}
+            description={reach ? (phone.trim() ? phone.trim() : "Needs a phone number") : "Needs AxizReach"}
             checked={consent.whatsapp_opt_in}
+            disabled={!reach}
             onChange={(value) => setConsent((current) => ({ ...current, whatsapp_opt_in: value }))}
           />
           <Toggle
             label="SMS"
-            description={phone.trim() ? phone.trim() : "Needs a phone number"}
+            description={reach ? (phone.trim() ? phone.trim() : "Needs a phone number") : "Needs AxizReach"}
             checked={consent.sms_opt_in}
+            disabled={!reach}
             onChange={(value) => setConsent((current) => ({ ...current, sms_opt_in: value }))}
           />
           <Toggle
             label="Email"
-            description={email.trim() ? email.trim() : "Needs an email address"}
+            description={reach ? (email.trim() ? email.trim() : "Needs an email address") : "Needs AxizReach"}
             checked={consent.email_opt_in}
+            disabled={!reach}
             onChange={(value) => setConsent((current) => ({ ...current, email_opt_in: value }))}
           />
         </div>
@@ -331,20 +337,23 @@ export function CustomerFormModal({ customer, currency, onClose, onSaved, prefil
         <div className="mt-3 grid gap-3 md:grid-cols-3">
           <Toggle
             label="WhatsApp marketing"
-            description={phone.trim() ? phone.trim() : "Needs a phone number"}
+            description={reach ? (phone.trim() ? phone.trim() : "Needs a phone number") : "Needs AxizReach"}
             checked={consent.marketing_whatsapp_opt_in}
+            disabled={!reach}
             onChange={(value) => setConsent((current) => ({ ...current, marketing_whatsapp_opt_in: value }))}
           />
           <Toggle
             label="SMS marketing"
-            description={phone.trim() ? phone.trim() : "Needs a phone number"}
+            description={reach ? (phone.trim() ? phone.trim() : "Needs a phone number") : "Needs AxizReach"}
             checked={consent.marketing_sms_opt_in}
+            disabled={!reach}
             onChange={(value) => setConsent((current) => ({ ...current, marketing_sms_opt_in: value }))}
           />
           <Toggle
             label="Email marketing"
-            description={email.trim() ? email.trim() : "Needs an email address"}
+            description={reach ? (email.trim() ? email.trim() : "Needs an email address") : "Needs AxizReach"}
             checked={consent.marketing_email_opt_in}
+            disabled={!reach}
             onChange={(value) => setConsent((current) => ({ ...current, marketing_email_opt_in: value }))}
           />
         </div>

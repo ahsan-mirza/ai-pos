@@ -154,7 +154,7 @@ export function UsersPage() {
                 <th className="pb-3 font-medium">Store</th>
                 <th className="pb-3 font-medium">Access</th>
                 <th className="pb-3 font-medium">Status</th>
-                <th className="pb-3 text-right font-medium">Actions</th>
+                <th className="sticky end-0 z-20 border-s border-line bg-white pb-3 text-right font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -189,7 +189,7 @@ export function UsersPage() {
                       <span className="text-xs text-charcoal/50">Disabled</span>
                     )}
                   </td>
-                  <td className="py-3">
+                  <td className="sticky end-0 z-10 border-s border-line bg-white py-3">
                     <div className="flex justify-end gap-1">
                       {can(Permission.UsersUpdate) ? (
                         <>

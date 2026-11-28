@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-const PREFIXES: [&str; 33] = [
+const PREFIXES: [&str; 34] = [
     "/api/v1/gift-cards",
     "/api/v1/customers",
     "/api/v1/quotes",
@@ -41,6 +41,7 @@ const PREFIXES: [&str; 33] = [
     "/api/v1/terminals",
     "/api/v1/sales",
     "/api/v1/expenses",
+    "/api/v1/payables",
     "/api/v1/settings",
 ];
 
@@ -98,8 +99,11 @@ fn api_refusal(status: u16, value: &Value, header_id: &str) -> String {
         .or_else(|| value["error"]["request_id"].as_str().filter(|item| !item.is_empty()))
         .unwrap_or(header_id);
     let mut body = serde_json::from_str::<Value>(&failure_with(status, code, message, request_id)).unwrap_or(Value::Null);
-    if value["error"]["details"].is_object() {
+    if value["error"]["details"].is_object() || value["error"]["details"].is_array() {
         body["details"] = value["error"]["details"].clone();
+    }
+    if value["error"]["field_errors"].is_object() {
+        body["field_errors"] = value["error"]["field_errors"].clone();
     }
     body.to_string()
 }
@@ -486,6 +490,8 @@ mod tests {
         assert!(!safe("/api/v1/catalogue/photos"));
         assert!(safe("/api/v1/sales?limit=50"));
         assert!(safe("/api/v1/expenses?from=2026-11-01&to=2026-11-25"));
+        assert!(safe("/api/v1/payables/summary"));
+        assert!(safe("/api/v1/inventory/suppliers"));
         assert!(safe("/api/v1/expenses/petty-cash/top-up"));
         assert!(safe("/api/v1/sales/123e4567-e89b-12d3-a456-426614174000"));
         assert!(!safe("/api/v1/sales-orders"));
@@ -529,6 +535,20 @@ mod tests {
         assert!(raw.contains("\"status\":403"));
         assert!(raw.contains("req-laundry-1"));
         assert!(raw.contains("You do not have permission"));
+        let fields = api_refusal(
+            422,
+            &json!({
+                "error": {
+                    "code": "invalid_request",
+                    "message": "Enter the contact name.",
+                    "details": {"fields": {"name": "Enter the contact name."}},
+                    "field_errors": {"name": "Enter the contact name."}
+                }
+            }),
+            "req-form",
+        );
+        assert!(fields.contains("\"field_errors\""));
+        assert!(fields.contains("Enter the contact name."));
         let from_header = api_refusal(401, &json!({"error": {"code": "invalid_token", "message": "Expired."}}), "hdr-9");
         assert!(from_header.contains("hdr-9"));
     }

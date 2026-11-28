@@ -5,6 +5,7 @@ import type { CashierSession } from "../auth/session";
 import { useCapabilities } from "../../lib/capabilities";
 import { InventoryTabNavigation } from "./InventoryTabNavigation";
 import { inventoryContentClass, inventoryWorkspaceClass } from "./layout";
+import { inventoryConnectionNotice } from "./localCatalog";
 import type { WorkspaceAccess } from "./panels";
 import { inventoryTabs } from "./tabs";
 import {
@@ -74,7 +75,7 @@ export function InventoryPage({ session }: { session: CashierSession }) {
             <div className={inventoryContentClass}>
               {!online ? (
                 <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-950">
-                  Showing this register only when a list was already loaded. Stock adjustments, receiving, counts, transfers and pharmacy lot actions need a live connection.
+                  {inventoryConnectionNotice(profile)}
                 </p>
               ) : null}
               <Panel id={current} access={props} />

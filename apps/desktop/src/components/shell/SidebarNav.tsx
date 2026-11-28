@@ -49,7 +49,7 @@ const allPages: { id: RegisterView; label: string; icon: LucideIcon; capability?
   { id: "checkout", label: "Checkout", icon: ShoppingCart },
   { id: "inventory", label: "Inventory & Stock", icon: Boxes },
   { id: "orders", label: "Orders & Tables", icon: UtensilsCrossed, audience: "fnb" },
-  { id: "bills", label: "Bill History", icon: Receipt, audience: "fnb", permission: Permission.PortalReportsRead },
+  { id: "bills", label: "Sale History", icon: Receipt, audience: "fnb", permission: Permission.PortalReportsRead },
   { id: "customers", label: "Customers", icon: Users, audience: "fnb", permission: Permission.CustomersManage },
   { id: "expenses", label: "Expenses", icon: Wallet, permission: Permission.ExpensesManage },
   { id: "orders", label: "Void & waste", icon: RotateCcw, audience: "fnb" },
