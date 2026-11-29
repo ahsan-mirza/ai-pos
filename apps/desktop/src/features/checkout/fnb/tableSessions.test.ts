@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isIssuedTag, isPlaceholderTag, keptServiceTag, openSession, orderHeader, type TableSession } from "./tableSessions";
+import { isIssuedTag, isPlaceholderTag, keptServiceTag, occupyAreas, openSession, orderHeader, uuidV7, type TableSession } from "./tableSessions";
+import type { DiningArea } from "@ai-pos/shared-types";
 
 function session(overrides: Partial<TableSession> = {}): TableSession {
   return {
@@ -69,6 +70,52 @@ describe("delivery order header", () => {
       existing,
     });
     expect(seated.table_number).toBe("5");
+  });
+
+  it("keeps a locally seated table occupied for the next cashier", () => {
+    const ticket = openSession({
+      storeId: "store",
+      mode: "dine_in",
+      tableNumber: "T1",
+      guestCount: 2,
+      userId: "11111111-1111-4111-8111-111111111111",
+      tableId: "33333333-3333-4333-8333-333333333333",
+    });
+    expect(uuidV7()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(ticket.created_by_user_id).toBe("11111111-1111-4111-8111-111111111111");
+    const areas: DiningArea[] = [
+      {
+        id: "area",
+        store_id: "store",
+        name: "Room",
+        position: 0,
+        is_active: true,
+        tables: [
+          {
+            id: "33333333-3333-4333-8333-333333333333",
+            area_id: "area",
+            label: "T1",
+            seats: 4,
+            shape: "square",
+            x: 0,
+            y: 0,
+            w: 1,
+            h: 1,
+            is_active: true,
+            status: "free",
+            order_id: null,
+            order_number: null,
+            covers: 0,
+            seated_at: null,
+            open_cents: 0,
+          },
+        ],
+      },
+    ];
+    const painted = occupyAreas(areas, [ticket]);
+    expect(painted[0]?.tables[0]?.status).toBe("seated");
+    expect(painted[0]?.tables[0]?.order_id).toBe(ticket.id);
+    expect(occupyAreas(areas, [{ ...ticket, created_by_user_id: "22222222-2222-4222-8222-222222222222" }])[0]?.tables[0]?.status).toBe("seated");
   });
 
   it("does not treat a takeaway phone as a delivery address", () => {

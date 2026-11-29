@@ -521,9 +521,15 @@ def resolve_price_option(
     rows = list(db.scalars(select(MenuPriceOption).where(MenuPriceOption.product_id == product.id)).all())
     active = [row for row in rows if row.is_active]
     if option_id is None:
-        if len(active) >= 2:
-            raise SyncRejected(f"{product.name} needs a priced option.")
-        return None
+        if len(active) < 2:
+            return None
+        # A register that charged one of the menu prices can be matched to that option.
+        # Two options at the same price still need the id the cashier chose.
+        matches = [row for row in rows if submitted_base in {int(row.price_cents), *published_option_prices(db, row.id)}]
+        if len(matches) == 1:
+            chosen = matches[0]
+            return {"id": str(chosen.id), "name": chosen.name, "price_cents": submitted_base}
+        raise SyncRejected(f"{product.name} needs a priced option.")
     option = next((row for row in rows if row.id == option_id), None)
     if option is None:
         raise SyncRejected(f"The priced option on {product.name} is not on this menu.")

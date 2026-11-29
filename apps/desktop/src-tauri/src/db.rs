@@ -282,6 +282,7 @@ impl Db {
         crate::shifts::migrate(&conn)?;
         crate::held::migrate(&conn)?;
         crate::table_sessions::migrate(&conn)?;
+        crate::local_bills::migrate(&conn)?;
         crate::margin::migrate(&conn)?;
         crate::timeclock::migrate(&conn)?;
         crate::menu::migrate(&conn)?;
@@ -866,6 +867,11 @@ impl Db {
                         next = *seq;
                         continue;
                     }
+                    // A seated table with an unpushed ticket keeps its local row until that event lands.
+                    if dataset == "floor" && floor_has_pending_ticket(tx, id)? {
+                        next = *seq;
+                        continue;
+                    }
                     let table = if dataset == "menu" { "register_menu" } else { "register_floor" };
                     upsert_config(tx, table, id, operation, payload.as_deref(), *seq)?;
                     next = *seq;
@@ -951,6 +957,18 @@ impl Db {
             )
             .optional()
             .map_err(|err| err.to_string())
+        })
+    }
+
+    /// Drops a cursor the server will no longer honor so the next flush downloads a fresh snapshot.
+    pub fn forget_bootstrap_cursor(&self) -> Result<(), String> {
+        self.transaction(|tx| {
+            tx.execute(
+                "UPDATE bootstrap_state SET cursor = '', status = 'reset', last_error = NULL WHERE id = 1",
+                [],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
         })
     }
 
@@ -1068,6 +1086,33 @@ impl Db {
         conn.execute(
             "UPDATE sync_queue SET status = ?1, last_error = ?2 WHERE batch_id = ?3",
             params![status, error, batch_id],
+        )
+        .map_err(|err| err.to_string())?;
+        let outbox = match status {
+            "synced" | "awaiting_review" => "synced",
+            "conflict" | "rejected" => "failed",
+            _ => "",
+        };
+        if !outbox.is_empty() {
+            conn.execute(
+                "UPDATE sync_outbox SET sync_status = ?1, retry_count = retry_count + ?2
+                 WHERE event_uuid IN (SELECT id FROM sync_queue WHERE batch_id = ?3)",
+                params![outbox, if outbox == "failed" { 1 } else { 0 }, batch_id],
+            )
+            .map_err(|err| err.to_string())?;
+            if outbox == "synced" {
+                crate::local_bills::note_synced(&conn, batch_id)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn mark_outbox(&self, batch_id: &str, status: &str) -> Result<(), String> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE sync_outbox SET sync_status = ?1
+             WHERE event_uuid IN (SELECT id FROM sync_queue WHERE batch_id = ?2)",
+            params![status, batch_id],
         )
         .map_err(|err| err.to_string())?;
         Ok(())
@@ -1188,6 +1233,12 @@ impl Db {
         conn.execute(
             "UPDATE sync_queue SET attempts = attempts + 1, last_error = ?1, last_attempt_at = ?2 WHERE batch_id = ?3",
             params![message, attempted_at, batch_id],
+        )
+        .map_err(|err| err.to_string())?;
+        conn.execute(
+            "UPDATE sync_outbox SET sync_status = 'pending', retry_count = retry_count + 1
+             WHERE event_uuid IN (SELECT id FROM sync_queue WHERE batch_id = ?1)",
+            params![batch_id],
         )
         .map_err(|err| err.to_string())?;
         Ok(())
@@ -1841,6 +1892,20 @@ fn upsert_config(
     Ok(())
 }
 
+fn floor_has_pending_ticket(tx: &rusqlite::Transaction<'_>, record_id: &str) -> Result<bool, String> {
+    let needle = format!("%\"table_id\":\"{record_id}\"%");
+    let found: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM sync_outbox
+             WHERE sync_status IN ('pending', 'in_flight')
+               AND (entity_uuid = ?1 OR payload_json LIKE ?2)",
+            params![record_id, needle],
+            |row| row.get(0),
+        )
+        .map_err(|err| err.to_string())?;
+    Ok(found > 0)
+}
+
 fn floor_is_other_branch(store_id: &str, payload: Option<&str>) -> bool {
     if store_id.is_empty() {
         return false;
@@ -1884,6 +1949,7 @@ pub fn insert_events(
         )
         .map_err(|err| err.to_string())?;
     }
+    crate::local_bills::archive(tx, events)?;
     Ok(())
 }
 

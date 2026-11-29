@@ -1,6 +1,7 @@
 import logging
 import time
 import uuid
+from datetime import datetime
 
 from sqlalchemy import and_, event, func, or_, select
 from sqlalchemy.orm import Session, selectinload
@@ -9,6 +10,7 @@ from app.core.config import Settings
 from app.core.errors import ApiError
 from app.core.security import decrypt_value
 from app.models.customer import Customer
+from app.models.inventory import InventoryLevel
 from app.models.product import Product
 from app.models.repair_ticket import RepairTicket
 from app.models.sale import Sale
@@ -25,13 +27,14 @@ def _visible(row_store_id: uuid.UUID, scope: uuid.UUID | None) -> bool:
     return scope is None or row_store_id == scope
 
 
-def catalog_revision(db: Session) -> tuple[object, int]:
-    """Monotonic catalog cursor: the newest product timestamp and how many products exist.
+def catalog_revision(db: Session) -> tuple[object, int, object]:
+    """Catalog cursor: newest product timestamp, product count, and newest branch-stock timestamp.
 
-    A register compares this with the cursor it last applied and downloads the catalog only when it moved.
+    A sale changes inventory without rewriting the product row. The register downloads again when any of the three moves.
     """
     stamp, count = db.execute(select(func.max(Product.updated_at), func.count()).select_from(Product)).one()
-    return stamp, int(count or 0)
+    stock = db.scalar(select(func.max(InventoryLevel.updated_at)))
+    return stamp, int(count or 0), stock
 
 
 def list_stores(db: Session, *, limit: int, store_scope: uuid.UUID | None = None) -> list[StoreOut]:
@@ -222,23 +225,35 @@ def list_sales(
     limit: int,
     store_scope: uuid.UUID | None = None,
     customer_id: uuid.UUID | None = None,
+    updated_after: datetime | None = None,
+    invoice: str | None = None,
+    branch_id: uuid.UUID | None = None,
 ) -> list[SaleOut]:
     statement = (
         select(Sale)
         .options(selectinload(Sale.items).selectinload(SaleItem.serial_number))
         .where(Sale.is_quote_proforma.is_(False))
-        .order_by(Sale.created_at.desc())
-        .limit(limit)
     )
     if store_scope is not None:
         statement = statement.where(Sale.store_id == store_scope)
+    if branch_id is not None:
+        if store_scope is not None and branch_id != store_scope:
+            return []
+        statement = statement.where(Sale.store_id == branch_id)
     if customer_id is not None:
         statement = statement.where(Sale.customer_id == customer_id)
+    if invoice and invoice.strip():
+        statement = statement.where(Sale.invoice_number == invoice.strip())
+    if updated_after is not None:
+        statement = statement.where(Sale.updated_at > updated_after).order_by(Sale.updated_at.asc())
+    else:
+        statement = statement.order_by(Sale.created_at.desc())
     from app.console.plan_limits import history_cutoff
 
     cutoff = history_cutoff()
     if cutoff is not None:
         statement = statement.where(Sale.created_at >= cutoff)
+    statement = statement.limit(limit)
     sales = list(db.scalars(statement).unique().all())
     names = _customer_names(db, sales)
     return [sale_out(sale, settings, names.get(sale.customer_id) if sale.customer_id else None) for sale in sales]

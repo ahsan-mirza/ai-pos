@@ -60,6 +60,7 @@ def test_revision_moves_when_a_product_is_saved(client, session):
     body = after.json()
     assert body["count"] == 1
     assert body["updated_at"]
+    assert "stock_updated_at" in body
     assert body["updated_at"] != before.json()["updated_at"] or before.json()["updated_at"] is None
 
 

@@ -255,7 +255,13 @@ def test_priced_options_are_required_and_snapshotted(client, session: Session) -
     assert [option["name"] for option in menu["price_options"][CABLE_ID]] == ["Breakfast", "Lunch", "Dinner"]
 
     missing = sale_with([], 800)
-    refused = push(client, "sale", missing)
+    implied = push(client, "sale", missing)
+    assert implied.status_code == 200, implied.text
+    matched = session.scalar(select(SaleItem).where(SaleItem.id == uuid.UUID(missing["items"][0]["id"])))
+    assert matched.price_option_name == "Breakfast"
+    assert matched.price_option_cents == 800
+    unknown = sale_with([], 1)
+    refused = push(client, "sale", unknown)
     assert refused.status_code == 422 and "priced option" in refused.json()["error"]["message"]
 
     forged = sale_with([], 1)

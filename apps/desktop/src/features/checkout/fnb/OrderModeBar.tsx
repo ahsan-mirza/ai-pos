@@ -490,10 +490,10 @@ export function OrderModeBar({
   const drivers = driver && !staff.some((member) => member.full_name === driver) ? [driver, ...staff.map((member) => member.full_name)] : staff.map((member) => member.full_name);
 
   return (
-    <section className="min-w-0 rounded-2xl border border-zinc-200 bg-white p-1.5 dark:border-zinc-800 dark:bg-zinc-900">
+    <section className="min-w-0 rounded-xl border border-zinc-200 bg-white p-1 dark:border-zinc-800 dark:bg-zinc-900">
       {choosing ? (
         <div
-          className="grid grid-cols-3 gap-2 max-[30rem]:flex max-[30rem]:snap-x max-[30rem]:overflow-x-auto"
+          className="grid h-8 grid-cols-3 gap-1 max-[30rem]:flex max-[30rem]:snap-x max-[30rem]:overflow-x-auto"
           role="group"
           aria-label="Order type"
         >
@@ -504,25 +504,25 @@ export function OrderModeBar({
                 key={item.id}
                 type="button"
                 onClick={() => pickMode(item.id)}
-                className="flex min-h-16 min-w-0 flex-col items-start justify-center gap-1 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-left transition-colors hover:border-primary-500 hover:bg-primary-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 max-[30rem]:min-w-40 max-[30rem]:shrink-0 max-[30rem]:snap-start dark:border-zinc-700 dark:bg-zinc-950 dark:hover:border-primary-500"
+                className="flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2 text-sm font-semibold text-zinc-950 transition-colors hover:border-primary-500 hover:bg-primary-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 max-[30rem]:min-w-32 max-[30rem]:shrink-0 max-[30rem]:snap-start dark:border-zinc-700 dark:bg-zinc-950 dark:text-white dark:hover:border-primary-500"
               >
-                <Icon size={22} aria-hidden="true" className="text-primary-500" />
-                <span className="text-base font-semibold text-zinc-950 dark:text-white">{item.label}</span>
+                <Icon size={15} aria-hidden="true" className="shrink-0 text-primary-500" />
+                <span className="truncate">{item.label}</span>
               </button>
             );
           })}
         </div>
       ) : (
-      <div className="flex h-11 min-w-0 flex-nowrap items-center gap-2 overflow-hidden border-b border-zinc-100 dark:border-zinc-800">
+      <div className="flex h-8 min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden">
         <button
           type="button"
           onClick={requestChange}
-          className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-zinc-300 bg-transparent px-3 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-zinc-600 dark:text-zinc-100 dark:hover:bg-zinc-800"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-zinc-300 bg-transparent px-2 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-zinc-600 dark:text-zinc-100 dark:hover:bg-zinc-800"
         >
           <ArrowLeft size={16} aria-hidden="true" className="rtl:scale-x-[-1]" />
           {t("Change Order Type")}
         </button>
-        <span className="inline-flex h-10 shrink-0 items-center rounded-full bg-zinc-950 px-4 text-sm font-semibold text-white dark:border dark:border-zinc-600 dark:bg-zinc-800">
+        <span className="inline-flex h-7 shrink-0 items-center rounded-full bg-zinc-950 px-2.5 text-sm font-semibold text-white dark:border dark:border-zinc-600 dark:bg-zinc-800">
           {t(serviceLabel(mode))}
         </span>
         {!expanded && seated && session ? (
@@ -539,7 +539,7 @@ export function OrderModeBar({
           aria-keyshortcuts="Escape F2"
           aria-label={t(expanded ? "Collapse order setup" : "Expand order setup")}
           onClick={() => setExpanded((open) => !open)}
-          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-zinc-200 text-zinc-600 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-zinc-200 text-zinc-600 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
         >
           {expanded ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
         </button>

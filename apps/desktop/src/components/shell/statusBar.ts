@@ -21,6 +21,8 @@ export interface StatusBarInput {
   /** False until the register API has been asked at least once. */
   apiKnown: boolean;
   apiReachable: boolean;
+  /** The server answered and refused this till's key. */
+  credentialRejected?: boolean;
   /** The open page's connection reading. Null until that page publishes one. */
   page: SyncState | null;
   syncing: boolean;
@@ -73,6 +75,14 @@ function pageRest(page: SyncState | null): string {
 function connectionChip(input: StatusBarInput): StatusChip {
   const page = input.page;
   const title = page?.title || "";
+  if (input.credentialRejected) {
+    return {
+      id: "connection",
+      label: "Activate",
+      title: title || "This register's key was revoked. Activate it again with a new key.",
+      tone: "offline",
+    };
+  }
   if (input.apiKnown && input.apiReachable) {
     return {
       id: "connection",

@@ -35,6 +35,11 @@ describe("status bar", () => {
     expect(labels({ activated: false }).slice(0, 1)).toEqual(["Not activated"]);
   });
 
+  it("asks for a new key when the server revoked this register", () => {
+    expect(labels({ apiReachable: false, credentialRejected: true })).toContain("Activate");
+    expect(labels({ apiReachable: false, credentialRejected: true })).not.toContain("Online");
+  });
+
   it("shows offline once when nothing is waiting", () => {
     expect(
       labels({

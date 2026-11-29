@@ -15,10 +15,10 @@ describe("POS search toolbar", () => {
     expect(posSearchToolbarSearchClass).toContain("min-w-[11.25rem]");
     expect(posSearchToolbarStatusClass).toContain("min-w-[11.25rem]");
     expect(posSearchToolbarStatusClass).toContain("w-auto");
-    expect(posSearchToolbarStatusClass).toContain("pr-12");
+    expect(posSearchToolbarStatusClass).toContain("pr-8");
     expect(posSearchToolbarStatusClass).toContain("appearance-none");
-    expect(posSearchToolbarRefreshClass).toContain("h-12");
-    expect(posSearchToolbarRefreshClass).toContain("w-12");
+    expect(posSearchToolbarRefreshClass).toContain("h-8");
+    expect(posSearchToolbarRefreshClass).toContain("w-8");
     expect(posSearchToolbarRefreshClass).toContain("shrink-0");
   });
 });

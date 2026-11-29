@@ -419,6 +419,38 @@ describe("price includes tax", () => {
     expect(updated.state.lines[0]?.quantity).toBe(2);
   });
 
+  it("keeps the portion and its price when a table order is paid", () => {
+    const dish: ProductUpsert = {
+      ...cable,
+      id: "daal",
+      name: "Daal Channa",
+      price_cents: 600,
+      is_service: true,
+      is_stock_tracked: false,
+      item_type: "MADE_TO_ORDER",
+      stock_quantity: 0,
+    };
+    const loaded = applyCart(emptyCart, {
+      type: "load_order",
+      lines: [
+        {
+          product: dish,
+          quantity: 1,
+          modifiers: [],
+          orderItemId: "line-1",
+          unitPriceCents: 300,
+          priceOption: { id: "half", name: "half Plate", price_cents: 300 },
+        },
+      ],
+    });
+    expect(loaded.error).toBeNull();
+    expect(loaded.state.lines[0]).toMatchObject({
+      unitPriceCents: 300,
+      orderItemId: "line-1",
+      priceOption: { id: "half", name: "half Plate", price_cents: 300 },
+    });
+  });
+
   it("adds a prepared dish that has no finished-goods stock", () => {
     const dish: ProductUpsert = {
       ...cable,

@@ -1,9 +1,9 @@
-"""Menu and floor share the catalogue feed. A second dine-in on one table is a manager review, not a lost ticket."""
+"""Menu and floor share the catalogue feed. A second till's lines join the open table order."""
 
 import uuid
 
 from tests.test_orders import CASHIER_ID, STORE_ID, line, setup
-from tests.test_returns import admin_id, admin_token, bearer, device, push
+from tests.test_returns import bearer, device, push
 from tests.test_terminal_activation import _key
 
 MARINA = "00000000-0000-4000-8000-0000000000b6"
@@ -79,7 +79,7 @@ def test_menu_reaches_both_branches_and_floor_stays_on_its_branch(client) -> Non
     assert "Oat milk" in marina_pull.text
 
 
-def test_same_table_conflict_is_reviewed_once_and_does_not_merge_bills(client) -> None:
+def test_same_table_items_merge_into_the_open_order(client) -> None:
     token, table = setup(client)
     headers = bearer(token)
     first = {
@@ -128,34 +128,18 @@ def test_same_table_conflict_is_reviewed_once_and_does_not_merge_bills(client) -
     }
     held = client.post("/api/v1/sync/push", headers=device(), json={"device_id": "till-b", "events": [event]})
     assert held.status_code == 200, held.text
-    conflict_id = held.json()["results"][0]["conflict_id"]
+    assert held.json()["results"][0]["status"] == "applied"
+    assert held.json()["results"][0].get("conflict_id") is None
     again = client.post("/api/v1/sync/push", headers=device(), json={"device_id": "till-b", "events": [event]})
-    assert again.json()["results"][0]["conflict_id"] == conflict_id
-    listed = client.get("/api/v1/orders/table-conflicts", headers=headers, params={"store_id": STORE_ID})
-    assert listed.status_code == 200, listed.text
-    assert len(listed.json()) == 1
-    assert listed.json()[0]["primary"]["id"] == first["id"]
-    assert listed.json()[0]["conflicting"]["items"][0]["unit_price_cents"] == second_item["unit_price_cents"]
-    refused = client.post(
-        f"/api/v1/orders/table-conflicts/{conflict_id}/resolve",
-        headers=headers,
-        json={"user_id": CASHIER_ID, "decision": "void"},
-    )
-    assert refused.status_code == 403
-    decided = client.post(
-        f"/api/v1/orders/table-conflicts/{conflict_id}/resolve",
-        headers=headers,
-        json={"user_id": admin_id(client), "decision": "separate"},
-    )
-    assert decided.status_code == 200, decided.text
+    assert again.json()["results"][0]["status"] == "duplicate"
     primary = client.get(f"/api/v1/orders/{first['id']}", headers=device()).json()
-    other = client.get(f"/api/v1/orders/{second['id']}", headers=device()).json()
+    missing = client.get(f"/api/v1/orders/{second['id']}", headers=device())
     assert primary["status"] == "OPEN" and primary["table_id"] == table["id"]
-    assert other["status"] == "OPEN" and other["service_type"] == "TAKEAWAY" and other["table_id"] is None
-    assert other["items"][0]["id"] == second_item["id"]
+    assert {item["id"] for item in primary["items"]} == {first["items"][0]["id"], second_item["id"]}
+    assert missing.status_code == 404
     conflicts = client.get(
         "/api/v1/orders/table-conflicts",
-        headers=bearer(admin_token(client)),
+        headers=headers,
         params={"store_id": STORE_ID},
     )
     assert conflicts.json() == []

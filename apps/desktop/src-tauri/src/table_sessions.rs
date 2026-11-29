@@ -47,6 +47,19 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
             created_at TEXT NOT NULL DEFAULT (datetime('now'))
         );
         CREATE INDEX IF NOT EXISTS ix_table_sync_log_store ON table_sync_log(store_id, id);
+        CREATE TABLE IF NOT EXISTS sync_outbox (
+            event_uuid TEXT PRIMARY KEY,
+            branch_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            entity_type TEXT NOT NULL,
+            entity_uuid TEXT NOT NULL,
+            action TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            sync_status TEXT NOT NULL DEFAULT 'pending',
+            retry_count INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS ix_sync_outbox_pending ON sync_outbox(sync_status, created_at);
         CREATE TABLE IF NOT EXISTS order_tags (
             session_id TEXT PRIMARY KEY,
             store_id TEXT NOT NULL,
@@ -65,7 +78,27 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
     .map_err(|err| err.to_string())?;
     add_note_column(conn)?;
     add_price_option_column(conn)?;
-    add_skip_recipe_column(conn)
+    add_skip_recipe_column(conn)?;
+    add_text_column(conn, "table_sessions", "table_id", "TEXT NOT NULL DEFAULT ''")?;
+    add_text_column(conn, "table_sessions", "created_by_user_id", "TEXT NOT NULL DEFAULT ''")?;
+    add_text_column(conn, "table_sessions", "last_modified_by_user_id", "TEXT NOT NULL DEFAULT ''")
+}
+
+fn add_text_column(conn: &Connection, table: &str, name: &str, ddl: &str) -> Result<(), String> {
+    let mut info = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|err| err.to_string())?;
+    let present = info
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|err| err.to_string())?
+        .filter_map(Result::ok)
+        .any(|column| column == name);
+    if present {
+        return Ok(());
+    }
+    conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {name} {ddl}"), [])
+        .map_err(|err| err.to_string())?;
+    Ok(())
 }
 
 fn add_note_column(conn: &Connection) -> Result<(), String> {
@@ -160,6 +193,14 @@ pub struct TableSession {
     pub server_revision: i64,
     pub created_at: String,
     pub updated_at: String,
+    /// Dining table id. Empty on tickets opened before this column existed.
+    #[serde(default)]
+    pub table_id: String,
+    /// Audit only. Listing open tables does not filter on this cashier.
+    #[serde(default)]
+    pub created_by_user_id: String,
+    #[serde(default)]
+    pub last_modified_by_user_id: String,
     pub items: Vec<SessionItem>,
 }
 
@@ -168,8 +209,10 @@ pub fn list(db: &Db, store_id: &str) -> Result<Vec<TableSession>, String> {
         let mut statement = conn
             .prepare(
                 "SELECT id, tenant_id, store_id, table_number, guest_count, guest_name, address, phone, order_mode, status,
-                        server_order_id, server_revision, created_at, updated_at
-                 FROM table_sessions WHERE store_id = ?1 AND status != 'CLOSED' ORDER BY updated_at DESC",
+                        server_order_id, server_revision, created_at, updated_at, table_id, created_by_user_id, last_modified_by_user_id
+                 FROM table_sessions
+                 WHERE store_id = ?1 AND status IN ('OPEN', 'BILL_PRINTED')
+                 ORDER BY updated_at DESC",
             )
             .map_err(|err| err.to_string())?;
         let sessions = statement
@@ -353,8 +396,8 @@ pub fn save(db: &Db, session: &TableSession) -> Result<TableSession, String> {
         tx.execute(
             "INSERT INTO table_sessions (
                 id, tenant_id, store_id, table_number, guest_count, guest_name, address, phone, order_mode, status,
-                total_cents, server_order_id, server_revision, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                total_cents, server_order_id, server_revision, created_at, updated_at, table_id, created_by_user_id, last_modified_by_user_id
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
              ON CONFLICT(id) DO UPDATE SET
                 table_number = excluded.table_number,
                 guest_count = excluded.guest_count,
@@ -366,7 +409,10 @@ pub fn save(db: &Db, session: &TableSession) -> Result<TableSession, String> {
                 total_cents = excluded.total_cents,
                 server_order_id = excluded.server_order_id,
                 server_revision = excluded.server_revision,
-                updated_at = excluded.updated_at",
+                updated_at = excluded.updated_at,
+                table_id = CASE WHEN excluded.table_id = '' THEN table_sessions.table_id ELSE excluded.table_id END,
+                created_by_user_id = CASE WHEN table_sessions.created_by_user_id = '' THEN excluded.created_by_user_id ELSE table_sessions.created_by_user_id END,
+                last_modified_by_user_id = CASE WHEN excluded.last_modified_by_user_id = '' THEN table_sessions.last_modified_by_user_id ELSE excluded.last_modified_by_user_id END",
             params![
                 session.id,
                 session.tenant_id,
@@ -383,9 +429,13 @@ pub fn save(db: &Db, session: &TableSession) -> Result<TableSession, String> {
                 session.server_revision,
                 session.created_at,
                 session.updated_at,
+                session.table_id,
+                session.created_by_user_id,
+                session.last_modified_by_user_id,
             ],
         )
         .map_err(|err| err.to_string())?;
+        enqueue_order(tx, session)?;
         tx.execute("DELETE FROM table_session_items WHERE session_id = ?1", params![session.id])
             .map_err(|err| err.to_string())?;
         for item in &session.items {
@@ -471,8 +521,162 @@ fn session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TableSession> {
         server_revision: row.get(11)?,
         created_at: row.get(12)?,
         updated_at: row.get(13)?,
+        table_id: row.get(14)?,
+        created_by_user_id: row.get(15)?,
+        last_modified_by_user_id: row.get(16)?,
         items: Vec::new(),
     })
+}
+
+fn is_uuid(value: &str) -> bool {
+    let parts: Vec<&str> = value.split('-').collect();
+    parts.len() == 5
+        && [8, 4, 4, 4, 12] == [parts[0].len(), parts[1].len(), parts[2].len(), parts[3].len(), parts[4].len()]
+        && value.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-')
+}
+
+/// One outbox row and one sync_queue row for this ticket. A repeated save of the same lines is ignored.
+fn enqueue_order(tx: &rusqlite::Transaction<'_>, session: &TableSession) -> Result<(), String> {
+    if session.status == "CLOSED" || session.order_mode != "dine_in" {
+        return Ok(());
+    }
+    let actor = if is_uuid(&session.last_modified_by_user_id) {
+        session.last_modified_by_user_id.as_str()
+    } else if is_uuid(&session.created_by_user_id) {
+        session.created_by_user_id.as_str()
+    } else {
+        return Ok(());
+    };
+    if !is_uuid(&session.store_id) || !is_uuid(&session.id) {
+        return Ok(());
+    }
+    let order_id = if is_uuid(session.server_order_id.as_deref().unwrap_or("")) {
+        session.server_order_id.as_deref().unwrap_or(&session.id)
+    } else {
+        session.id.as_str()
+    };
+    let mut item_ids: Vec<&str> = session
+        .items
+        .iter()
+        .filter(|item| item.kitchen_status != "VOIDED" && is_uuid(&item.id))
+        .map(|item| item.id.as_str())
+        .collect();
+    item_ids.sort_unstable();
+    let fingerprint = if item_ids.is_empty() { "seat".to_string() } else { item_ids.join(",") };
+    let key = format!("open_order-{order_id}-{fingerprint}");
+    let action = if item_ids.is_empty() { "create" } else { "add_item" };
+    let items = session
+        .items
+        .iter()
+        .filter(|item| item.kitchen_status != "VOIDED" && is_uuid(&item.id) && is_uuid(&item.product_id))
+        .map(|item| {
+            let sent = matches!(item.kitchen_status.as_str(), "SENT_TO_KDS" | "SERVED");
+            let option_id = item.price_option_json.as_deref().and_then(|raw| {
+                serde_json::from_str::<serde_json::Value>(raw)
+                    .ok()
+                    .and_then(|value| value.get("id").and_then(|id| id.as_str()).map(str::to_string))
+            });
+            serde_json::json!({
+                "id": item.id,
+                "product_id": item.product_id,
+                "quantity": item.quantity,
+                "unit_price_cents": item.unit_price_cents,
+                "price_option_id": option_id.filter(|id| is_uuid(id)),
+                "sent_at": if sent { Some(session.updated_at.as_str()) } else { None },
+            })
+        })
+        .collect::<Vec<_>>();
+    let payload = serde_json::json!({
+        "id": order_id,
+        "store_id": session.store_id,
+        "service_type": "DINE_IN",
+        "table_id": if is_uuid(&session.table_id) { Some(session.table_id.as_str()) } else { None },
+        "covers": session.guest_count.max(1),
+        "name": if session.guest_name.trim().is_empty() { None } else { Some(session.guest_name.as_str()) },
+        "opened_by_id": actor,
+        "opened_at": session.created_at,
+        "items": items,
+    });
+    let encoded = serde_json::to_string(&payload).map_err(|err| err.to_string())?;
+    let event_id = format!("{:x}", {
+        let mut hash: u128 = 0;
+        for byte in key.bytes() {
+            hash = hash.wrapping_mul(16777619).wrapping_add(u128::from(byte));
+        }
+        hash
+    });
+    tx.execute(
+        "INSERT OR IGNORE INTO sync_outbox (
+            event_uuid, branch_id, user_id, entity_type, entity_uuid, action, payload_json, created_at, sync_status, retry_count
+         ) VALUES (?1, ?2, ?3, 'order', ?4, ?5, ?6, ?7, 'pending', 0)",
+        params![event_id, session.store_id, actor, order_id, action, encoded, session.updated_at],
+    )
+    .map_err(|err| err.to_string())?;
+    tx.execute(
+        "INSERT OR IGNORE INTO sync_queue (
+            id, batch_id, idempotency_key, entity_type, operation, payload, occurred_at, status, attempts, created_at
+         ) VALUES (?1, ?1, ?2, 'open_order', 'upsert', ?3, ?4, 'pending', 0, ?4)",
+        params![event_id, key, encoded, session.updated_at],
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+/// A local open ticket keeps the table occupied. A server status of free does not clear it.
+pub fn occupy_floor(mut floor: serde_json::Value, sessions: &[TableSession]) -> serde_json::Value {
+    let Some(areas) = floor.get_mut("areas").and_then(|value| value.as_array_mut()) else {
+        return floor;
+    };
+    for area in areas {
+        let Some(tables) = area.get_mut("tables").and_then(|value| value.as_array_mut()) else {
+            continue;
+        };
+        for table in tables {
+            let label = table.get("label").and_then(|value| value.as_str()).unwrap_or("").trim().to_lowercase();
+            if label.is_empty() {
+                continue;
+            }
+            let Some(session) = sessions.iter().find(|session| {
+                session.order_mode == "dine_in"
+                    && matches!(session.status.as_str(), "OPEN" | "BILL_PRINTED")
+                    && session.table_number.trim().eq_ignore_ascii_case(&label)
+            }) else {
+                continue;
+            };
+            if table.get("status").and_then(|value| value.as_str()) != Some("free") {
+                continue;
+            }
+            let cents: i64 = session
+                .items
+                .iter()
+                .filter(|item| item.kitchen_status != "VOIDED")
+                .map(|item| item.unit_price_cents.saturating_mul(item.quantity))
+                .sum();
+            let sent = session
+                .items
+                .iter()
+                .any(|item| matches!(item.kitchen_status.as_str(), "SENT_TO_KDS" | "SERVED"));
+            let status = if session.status == "BILL_PRINTED" {
+                "bill"
+            } else if sent {
+                "ordered"
+            } else {
+                "seated"
+            };
+            let order_id = session.server_order_id.clone().filter(|id| !id.is_empty()).unwrap_or_else(|| session.id.clone());
+            if let Some(object) = table.as_object_mut() {
+                object.insert("status".into(), serde_json::json!(status));
+                object.insert("order_id".into(), serde_json::json!(order_id));
+                object.insert("covers".into(), serde_json::json!(session.guest_count.max(1)));
+                object.insert("open_cents".into(), serde_json::json!(cents));
+                object.insert("seated_at".into(), serde_json::json!(session.created_at));
+                object.insert("guest_name".into(), serde_json::json!(session.guest_name));
+                object.insert("payment".into(), serde_json::json!(if session.status == "BILL_PRINTED" { "pending" } else { "unpaid" }));
+                object.insert("order_progress".into(), serde_json::json!(if sent { "submitted" } else { "draft" }));
+            }
+        }
+    }
+    floor
 }
 
 fn items(conn: &Connection, session_id: &str) -> Result<Vec<SessionItem>, String> {
@@ -533,6 +737,9 @@ mod tests {
             server_revision: 0,
             created_at: "2026-11-22T00:00:00Z".into(),
             updated_at: "2026-11-22T00:00:00Z".into(),
+            table_id: String::new(),
+            created_by_user_id: String::new(),
+            last_modified_by_user_id: String::new(),
             items: vec![
                 SessionItem {
                     id: "required".into(),
@@ -607,8 +814,49 @@ mod tests {
             server_revision: 0,
             created_at: "2026-11-23T00:00:00Z".into(),
             updated_at: "2026-11-23T00:00:00Z".into(),
+            table_id: String::new(),
+            created_by_user_id: String::new(),
+            last_modified_by_user_id: String::new(),
             items: vec![],
         }
+    }
+
+    #[test]
+    fn an_open_ticket_occupies_the_table_for_every_cashier_on_the_till() {
+        let (db, path) = temp_db("shared-table");
+        let cashier_a = "11111111-1111-4111-8111-111111111111";
+        let store = "22222222-2222-4222-8222-222222222222";
+        let table = "33333333-3333-4333-8333-333333333333";
+        let mut session = takeaway("44444444-4444-4444-8444-444444444444", "T1");
+        session.store_id = store.into();
+        session.order_mode = "dine_in".into();
+        session.table_number = "T1".into();
+        session.table_id = table.into();
+        session.created_by_user_id = cashier_a.into();
+        session.last_modified_by_user_id = cashier_a.into();
+        save(&db, &session).expect("seat");
+        db.clear_register_session().expect("lock");
+        let visible = list(&db, store).expect("list");
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].created_by_user_id, cashier_a);
+        let floor = serde_json::json!({
+            "store_id": store,
+            "areas": [{
+                "id": "area",
+                "tables": [{ "id": table, "label": "T1", "status": "free", "order_id": null, "covers": 0, "open_cents": 0 }]
+            }]
+        });
+        let painted = occupy_floor(floor, &visible);
+        assert_eq!(painted["areas"][0]["tables"][0]["status"], "seated");
+        assert_eq!(painted["areas"][0]["tables"][0]["order_id"], session.id);
+        let queued: i64 = db
+            .read(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM sync_outbox WHERE entity_uuid = ?1 AND sync_status = 'pending'", [session.id.as_str()], |row| row.get(0))
+                    .map_err(|err| err.to_string())
+            })
+            .expect("outbox");
+        assert_eq!(queued, 1);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

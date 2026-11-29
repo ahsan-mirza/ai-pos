@@ -201,13 +201,17 @@ export const ordersApi = {
       into_revision: into.revision,
     }),
   floor: async (storeId: string) => {
+    let floor: Floor;
     try {
-      return await call<Floor>("GET", `/api/v1/dining/floor?store_id=${storeId}`);
+      floor = await call<Floor>("GET", `/api/v1/dining/floor?store_id=${storeId}`);
     } catch (error) {
       if (!(error instanceof OrderRequestError) || !error.offline || !inTauri()) throw error;
       const core = await import("@tauri-apps/api/core");
-      return core.invoke<Floor>("local_dining_floor");
+      floor = await core.invoke<Floor>("local_dining_floor");
     }
+    if (!inTauri()) return floor;
+    const { listSessions, occupyAreas } = await import("../checkout/fnb/tableSessions");
+    return { ...floor, areas: occupyAreas(floor.areas, await listSessions(storeId)) };
   },
   tickets: (orderId: string) => call<KitchenTicket[]>("GET", `/api/v1/kds/orders/${orderId}/tickets`),
 };
@@ -251,15 +255,21 @@ export async function queueOfflineOrder(
     opened_at: input.openedAt ?? now,
     items: (input.items ?? []).map((item) => ({ ...item, sent_at: send ? now : null })),
   };
+  const itemKey = (input.items ?? []).map((item) => item.id).sort().join(",") || "seat";
+  try {
   await enqueueBatch(crypto.randomUUID(), [
     {
-      idempotency_key: `open_order-${input.id}-${crypto.randomUUID()}`,
+      idempotency_key: `open_order-${input.id}-${itemKey}`,
       entity_type: SyncEntityType.OpenOrder,
       operation: SyncOperation.Upsert,
       payload,
       occurred_at: now,
     },
   ]);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!/unique|constraint/i.test(message)) throw error;
+  }
 }
 
 /** Queue a cancellation made while the register is offline. The server voids those lines on the next sync. */

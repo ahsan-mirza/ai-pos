@@ -9,6 +9,11 @@ const PAD_Y = 10;
 /** Printable dots across the paper: 576 for 80 mm, 384 for 58 mm. */
 export const PAPER_DOTS = { "80mm": 576, "58mm": 384 } as const;
 
+/** 58 mm stays 384 dots. Every wider selection, including 80 mm, is 576 dots. */
+export function paperDots(width: number): 384 | 576 {
+  return width <= PAPER_DOTS["58mm"] ? PAPER_DOTS["58mm"] : PAPER_DOTS["80mm"];
+}
+
 function arabicScript(text: string): boolean {
   return /[\u0600-\u06FF]/.test(text);
 }
@@ -190,6 +195,7 @@ export async function renderReceipt(doc: ReceiptDoc, width: number): Promise<Ren
 
 /** Draws any slip built from receipt ops (kitchen tickets use this without the money lines). */
 export async function renderOps(ops: ReceiptOp[], width: number): Promise<RenderedReceipt> {
+  const dots = paperDots(width);
   await Promise.all([
     document.fonts?.load(font(22, true))?.catch(() => undefined),
     document.fonts?.load(font(22, true, true))?.catch(() => undefined),
@@ -201,19 +207,19 @@ export async function renderOps(ops: ReceiptOp[], width: number): Promise<Render
     if (image) images.set(op.src, image);
   }
   const canvas = document.createElement("canvas");
-  canvas.width = width;
+  canvas.width = dots;
   canvas.height = 10;
   const measure = canvas.getContext("2d");
   if (!measure) throw new Error("This device cannot draw receipts (no canvas).");
-  const height = layout(measure, ops, width, false, images);
+  const height = layout(measure, ops, dots, false, images);
   canvas.height = height;
   const ctx = canvas.getContext("2d")!;
   ctx.fillStyle = "#fff";
-  ctx.fillRect(0, 0, width, height);
-  layout(ctx, ops, width, true, images);
-  const trimmed = trimVerticalMargin(packBits(ctx.getImageData(0, 0, width, height).data, width, height), width, height, PAD_Y);
+  ctx.fillRect(0, 0, dots, height);
+  layout(ctx, ops, dots, true, images);
+  const trimmed = trimVerticalMargin(packBits(ctx.getImageData(0, 0, dots, height).data, dots, height), dots, height, PAD_Y);
   return {
-    width,
+    width: dots,
     height: trimmed.height,
     canvas,
     bits: () => trimmed.data,

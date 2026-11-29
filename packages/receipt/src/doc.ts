@@ -298,9 +298,14 @@ export function receiptOps(doc: ReceiptDoc): ReceiptOp[] {
   return ops;
 }
 
+/** Font A columns: 32 across 58 mm (384 dots), 48 across 80 mm (576 dots). */
+export function textColumns(paperDots: number): 32 | 48 {
+  return paperDots <= 384 ? 32 : 48;
+}
+
 /** A monospaced slip for text-only Windows drivers, which drop pictures and still report success. */
-export function receiptPlainText(doc: ReceiptDoc, columns = 42): string {
-  const width = columns < 36 ? 32 : 42;
+export function receiptPlainText(doc: ReceiptDoc, columns = 48): string {
+  const width = textColumns(columns <= 36 ? 384 : 576);
   const clip = (value: string) => {
     const text = value.replace(/\s+/g, " ").trim();
     return text.length <= width ? text : text.slice(0, width);

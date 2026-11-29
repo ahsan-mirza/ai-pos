@@ -203,8 +203,8 @@ export function SidebarNav({ busy, onNavigate, onLock }: SidebarNavProps) {
 
   return (
     <>
-      <header className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-zinc-200 bg-white px-3 py-2 md:hidden dark:border-zinc-800 dark:bg-zinc-900">
-        <BrandLogo variant="mark" alt="" className="me-1 h-10 w-10 shrink-0" />
+      <header className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-zinc-200 bg-white px-2 md:hidden dark:border-zinc-800 dark:bg-zinc-900">
+        <BrandLogo variant="mark" alt="" className="me-1 h-7 w-7 shrink-0" />
         {pages.map(({ id, label, icon: Icon }) => {
           const target = registerPageTarget(profile, id);
           const active = laundryBusiness && id === "checkout" ? ordersRailActive(profile, view, hash) : view === target;
@@ -216,7 +216,7 @@ export function SidebarNav({ busy, onNavigate, onLock }: SidebarNavProps) {
             aria-current={active ? "page" : undefined}
             disabled={busy && view !== target}
             onClick={() => openSidebarPage(profile, id, onNavigate)}
-            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${active ? itemActive : itemIdle}`}
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${active ? itemActive : itemIdle}`}
           >
             <Icon aria-hidden="true" className="h-[1.125rem] w-[1.125rem]" />
           </button>
@@ -230,7 +230,7 @@ export function SidebarNav({ busy, onNavigate, onLock }: SidebarNavProps) {
             aria-current={item.id === "settings" && gearActive ? "page" : undefined}
             disabled={!toolAvailable(item)}
             onClick={() => openTool(item.id)}
-            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl disabled:opacity-40 ${
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg disabled:opacity-40 ${
               item.id === "settings" && gearActive ? itemActive : itemIdle
             }`}
           >
@@ -242,7 +242,7 @@ export function SidebarNav({ busy, onNavigate, onLock }: SidebarNavProps) {
           aria-label={t("Lock register")}
           onClick={onLock}
           disabled={busy}
-          className={`ms-auto flex h-12 w-12 shrink-0 items-center justify-center rounded-xl disabled:opacity-40 ${itemIdle}`}
+          className={`ms-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-lg disabled:opacity-40 ${itemIdle}`}
         >
           <Lock aria-hidden="true" className="h-[1.125rem] w-[1.125rem]" />
         </button>
@@ -254,15 +254,15 @@ export function SidebarNav({ busy, onNavigate, onLock }: SidebarNavProps) {
           collapsed ? "w-20" : "w-64"
         }`}
       >
-        <div className={`flex h-16 shrink-0 items-center border-b border-zinc-200 dark:border-zinc-800 ${collapsed ? "justify-center gap-1 px-1" : "justify-between gap-3 px-4"}`}>
-          <BrandLogo variant={collapsed ? "mark" : "wordmark"} alt="" className={collapsed ? "h-7 w-7 shrink-0" : "h-8 min-w-0 max-w-[8.5rem] shrink"} />
+        <div className={`flex h-10 shrink-0 items-center border-b border-zinc-200 dark:border-zinc-800 ${collapsed ? "justify-center gap-1 px-1" : "justify-between gap-2 px-3"}`}>
+          <BrandLogo variant={collapsed ? "mark" : "wordmark"} alt="" className={collapsed ? "h-7 w-7 shrink-0" : "h-7 min-w-0 max-w-[8.5rem] shrink"} />
           <button
             type="button"
             onClick={toggleRail}
             aria-expanded={!collapsed}
             aria-label={t(collapsed ? "Expand sidebar" : "Collapse sidebar")}
             title={t(collapsed ? "Expand sidebar" : "Collapse sidebar")}
-            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 ${
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 ${
               collapsed ? "bg-primary-500 text-white hover:bg-primary-600" : itemIdle
             }`}
           >

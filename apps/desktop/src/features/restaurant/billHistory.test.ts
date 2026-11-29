@@ -106,6 +106,13 @@ describe("bill history snapshots", () => {
     expect(kpis.salesCents).toBe(5775 + 1200);
   });
 
+  it("marks a bill that is still waiting to sync as saved on this register", () => {
+    const bill = billFromServer(sale({ sync_status: "pending", discount_cents: 100 }), "cashier-1", "Amina");
+    expect(bill.sync).toBe("pending");
+    expect(bill.source).toBe("register");
+    expect(bill.discountCents).toBe(100);
+  });
+
   it("keeps a server bill and still shows an unsynced register bill", () => {
     const server = billFromServer(sale(), "cashier-1", "Amina");
     const local = billFromShift(shiftSale(), "Amina", "AED");

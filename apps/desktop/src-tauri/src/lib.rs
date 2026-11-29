@@ -6,6 +6,7 @@ mod audit;
 mod auth;
 mod checkout_approvals;
 mod connectivity;
+mod local_bills;
 mod local_expenses;
 mod customers;
 mod bootstrap;
@@ -321,6 +322,36 @@ fn enqueue_events(
         }
     }
     state.db.enqueue(&batch_id, &events)
+}
+
+#[tauri::command]
+fn list_local_bills(
+    state: tauri::State<AppState>,
+    from: Option<String>,
+    to: Option<String>,
+    query: Option<String>,
+) -> Result<local_bills::BillPage, String> {
+    local_bills::page(
+        &state.db,
+        &state.config.store_id,
+        from.as_deref().unwrap_or(""),
+        to.as_deref().unwrap_or(""),
+        query.as_deref().unwrap_or(""),
+    )
+}
+
+#[tauri::command]
+fn remember_local_bills(state: tauri::State<AppState>, bills: Vec<serde_json::Value>) -> Result<usize, String> {
+    local_bills::remember(&state.db, &bills)
+}
+
+#[tauri::command]
+async fn pull_local_bills(state: tauri::State<'_, AppState>) -> Result<usize, String> {
+    let db = state.db.clone();
+    let config = state.config.clone();
+    tauri::async_runtime::spawn_blocking(move || local_bills::pull(&db, &config))
+        .await
+        .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -1168,11 +1199,13 @@ async fn pull_catalogue(state: tauri::State<'_, AppState>) -> Result<usize, Stri
 }
 
 /// Floor plan from the signed register_floor rows for this terminal's branch.
-/// Live table occupancy stays on the server. Offline, every stored table is free.
+/// Open tickets on this till paint a free table as occupied, including before the server confirms.
 #[tauri::command]
 fn local_dining_floor(state: tauri::State<AppState>) -> Result<serde_json::Value, String> {
     let payloads = state.db.config_payloads("floor")?;
-    Ok(assemble_local_floor(&state.config.store_id, &payloads))
+    let floor = assemble_local_floor(&state.config.store_id, &payloads);
+    let sessions = crate::table_sessions::list(&state.db, &state.config.store_id)?;
+    Ok(crate::table_sessions::occupy_floor(floor, &sessions))
 }
 
 fn assemble_local_floor(store_id: &str, payloads: &[String]) -> serde_json::Value {
@@ -1753,20 +1786,23 @@ struct ConnectivityStatus {
 async fn connectivity_status(state: tauri::State<'_, AppState>) -> Result<ConnectivityStatus, String> {
     let kind = connectivity::endpoint_kind(&state.config.api_base_url, !cfg!(debug_assertions));
     let activated = !state.config.api_base_url.contains("not-activated") && !state.config.api_key.is_empty();
-    let url = state.config.api_base_url.clone();
-    let reachable = if connectivity::may_probe(kind) {
-        tauri::async_runtime::spawn_blocking(move || probe_server(&url))
+    let config = state.config.clone();
+    let probe = if connectivity::may_probe(kind) {
+        tauri::async_runtime::spawn_blocking(move || probe_register(&config))
             .await
-            .unwrap_or(false)
+            .unwrap_or(RegisterProbe::Offline)
     } else {
-        false
+        RegisterProbe::Offline
     };
-    let link = connectivity::link_state(activated, reachable, false);
+    let reachable = matches!(probe, RegisterProbe::Online);
+    let revoked = matches!(probe, RegisterProbe::Revoked(_));
+    let link = connectivity::link_state(activated, reachable, false, revoked);
     let state_name = match link {
         connectivity::LinkState::Online => "online",
         connectivity::LinkState::Offline => "offline",
         connectivity::LinkState::Reconnecting => "reconnecting",
         connectivity::LinkState::NotActivated => "not_activated",
+        connectivity::LinkState::Revoked => "revoked",
     };
     let kind_name = match kind {
         connectivity::EndpointKind::Https => "https",
@@ -1779,23 +1815,61 @@ async fn connectivity_status(state: tauri::State<'_, AppState>) -> Result<Connec
         state: state_name.into(),
         kind: kind_name.into(),
         server: state.config.api_base_url.clone(),
-        message: connectivity::link_message(link, kind).into(),
+        message: match &probe {
+            RegisterProbe::Revoked(detail) => detail.clone(),
+            _ => connectivity::link_message(link, kind).into(),
+        },
     })
 }
 
-fn probe_server(url: &str) -> bool {
-    let client = reqwest::blocking::Client::builder()
+enum RegisterProbe {
+    Offline,
+    Online,
+    Revoked(String),
+}
+
+/// `/health` only proves the process is up. Catalogue and customer downloads use the till key,
+/// so a revoked key must not be reported as online.
+fn probe_register(config: &DesktopConfig) -> RegisterProbe {
+    let client = match reqwest::blocking::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(2))
-        .timeout(std::time::Duration::from_secs(3))
-        .build();
-    let Ok(client) = client else {
-        return false;
+        .timeout(std::time::Duration::from_secs(4))
+        .build()
+    {
+        Ok(client) => client,
+        Err(_) => return RegisterProbe::Offline,
     };
-    client
-        .get(format!("{}/health", url.trim_end_matches('/')))
+    let base = config.api_base_url.trim_end_matches('/');
+    let health_ok = client
+        .get(format!("{base}/health"))
         .send()
         .map(|response| response.status().is_success())
-        .unwrap_or(false)
+        .unwrap_or(false);
+    if !health_ok {
+        return RegisterProbe::Offline;
+    }
+    let response = match client
+        .get(format!("{base}/api/v1/products/revision"))
+        .headers(config.auth_headers())
+        .send()
+    {
+        Ok(response) => response,
+        Err(_) => return RegisterProbe::Offline,
+    };
+    let status = response.status();
+    if status.is_success() {
+        return RegisterProbe::Online;
+    }
+    if status.as_u16() == 401 {
+        let body = response.text().unwrap_or_default();
+        let message = if body.contains("device_revoked") {
+            "This register's key was revoked. Activate it again with a new key from the back office. Sales already saved on this register stay here."
+        } else {
+            "This register could not authenticate with the server. Activate it again. Sales already saved on this register stay here."
+        };
+        return RegisterProbe::Revoked(message.to_string());
+    }
+    RegisterProbe::Online
 }
 
 #[tauri::command]
@@ -1983,6 +2057,9 @@ pub fn run() {
             deactivate_terminal,
             check_branches,
             enqueue_events,
+            list_local_bills,
+            remember_local_bills,
+            pull_local_bills,
             lookup_receipt,
             approve_return,
             note_remote_return,

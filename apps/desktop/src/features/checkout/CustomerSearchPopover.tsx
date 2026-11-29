@@ -71,9 +71,9 @@ export function CustomerSearchPopover({ disabled = false, onSelect, onQuickAdd }
         {t("Search customer")}
       </label>
       <Search
-        size={18}
+        size={15}
         aria-hidden="true"
-        className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-zinc-500 dark:text-white/50"
+        className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-zinc-500 dark:text-white/50"
       />
       <input
         id="customer-search"
@@ -106,7 +106,7 @@ export function CustomerSearchPopover({ disabled = false, onSelect, onQuickAdd }
             setOpen(false);
           }
         }}
-        className="h-10 w-full rounded-full border border-zinc-200 bg-zinc-50 ps-9 pe-3 text-sm text-zinc-900 placeholder:text-zinc-500 focus:border-primary focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-white dark:placeholder:text-white/40 dark:focus:bg-zinc-900"
+        className="h-8 w-full rounded-full border border-zinc-200 bg-zinc-50 ps-8 pe-3 text-sm text-zinc-900 placeholder:text-zinc-500 focus:border-primary focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-white dark:placeholder:text-white/40 dark:focus:bg-zinc-900"
       />
       {open ? (
         <ul

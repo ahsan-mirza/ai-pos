@@ -108,6 +108,21 @@ def test_cash_checkout_decrements_stock_once(client) -> None:
     sales = client.get("/api/v1/sales", headers=headers()).json()
     assert len(sales) == 1
     assert sales[0]["payment_method"] == "cash"
+    numbered = sale_payload(quantity=1)
+    numbered["invoice_number"] = "BAY-S-000090"
+    assert push(client, [event("inv-filter-key", "sale", numbered)]).status_code == 200
+    by_invoice = client.get("/api/v1/sales", headers=headers(), params={"invoice": "BAY-S-000090", "branch_id": STORE_ID})
+    assert by_invoice.status_code == 200, by_invoice.text
+    assert [row["invoice_number"] for row in by_invoice.json()] == ["BAY-S-000090"]
+    future = client.get("/api/v1/sales", headers=headers(), params={"updated_after": "2999-01-01T00:00:00Z"})
+    assert future.status_code == 200
+    assert future.json() == []
+    other_branch = client.get(
+        "/api/v1/sales",
+        headers=headers(),
+        params={"branch_id": "00000000-0000-4000-8000-000000000099"},
+    )
+    assert other_branch.json() == []
     assert sales[0]["total_cents"] == 1500 * 3 + 225
     assert sales[0]["items"][0]["quantity"] == 3
 

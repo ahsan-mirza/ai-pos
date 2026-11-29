@@ -1,4 +1,4 @@
-import type { ModifierChoice, ServiceType } from "@ai-pos/shared-types";
+import type { DiningArea, ModifierChoice, ServiceType, TableStatus } from "@ai-pos/shared-types";
 import { env } from "../../../config/env";
 import { inTauri } from "../../../lib/tauri";
 import type { CartLine } from "../cart";
@@ -39,7 +39,27 @@ export interface TableSession {
   server_revision: number;
   created_at: string;
   updated_at: string;
+  /** Dining table id. Occupancy is shared by the branch, not by this cashier. */
+  table_id?: string | null;
+  created_by_user_id?: string;
+  last_modified_by_user_id?: string;
   items: SessionItem[];
+}
+
+/** Client id assigned when a ticket is opened. Time-ordered so offline rounds stay in sequence. */
+export function uuidV7(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const ms = BigInt(Date.now());
+  bytes[0] = Number((ms >> 40n) & 0xffn);
+  bytes[1] = Number((ms >> 32n) & 0xffn);
+  bytes[2] = Number((ms >> 24n) & 0xffn);
+  bytes[3] = Number((ms >> 16n) & 0xffn);
+  bytes[4] = Number((ms >> 8n) & 0xffn);
+  bytes[5] = Number(ms & 0xffn);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x70;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
 }
 
 const STORAGE_KEY = "ai-pos.table-sessions";
@@ -203,8 +223,14 @@ export async function listSessions(storeId: string): Promise<TableSession[]> {
   return rows.filter((row) => row.store_id === storeId && row.status !== "CLOSED");
 }
 
-export async function saveSession(session: TableSession): Promise<TableSession> {
-  const next = { ...session, updated_at: now(), items: session.items.map((item) => ({ ...item })) };
+export async function saveSession(session: TableSession, userId?: string): Promise<TableSession> {
+  const next = {
+    ...session,
+    created_by_user_id: session.created_by_user_id || userId || "",
+    last_modified_by_user_id: userId || session.last_modified_by_user_id || "",
+    updated_at: now(),
+    items: session.items.map((item) => ({ ...item })),
+  };
   const saved = await invoke<TableSession>("save_table_session", { session: next });
   if (saved) return saved;
   const rows = readLocal().filter((row) => row.id !== next.id);
@@ -227,6 +253,8 @@ export function openSession(input: {
   guestName?: string;
   address?: string;
   phone?: string;
+  tableId?: string | null;
+  userId?: string;
   existing?: TableSession | null;
   id?: string;
 }): TableSession {
@@ -243,9 +271,12 @@ export function openSession(input: {
       address: input.address ?? input.existing.address,
       phone: input.phone ?? input.existing.phone,
       order_mode: input.mode,
+      table_id: input.tableId ?? input.existing.table_id ?? null,
+      created_by_user_id: input.existing.created_by_user_id || input.userId || "",
+      last_modified_by_user_id: input.userId || input.existing.last_modified_by_user_id || "",
     };
   }
-  const id = input.id ?? crypto.randomUUID();
+  const id = input.id ?? uuidV7();
   const stamp = now();
   return {
     id,
@@ -262,8 +293,41 @@ export function openSession(input: {
     server_revision: 0,
     created_at: stamp,
     updated_at: stamp,
+    table_id: input.tableId ?? null,
+    created_by_user_id: input.userId ?? "",
+    last_modified_by_user_id: input.userId ?? "",
     items: [],
   };
+}
+
+/** A local open or billed dine-in ticket keeps the table occupied when the server still says free. */
+export function occupyAreas(areas: DiningArea[], sessions: TableSession[]): DiningArea[] {
+  const open = sessions.filter(
+    (session) => session.order_mode === "dine_in" && (session.status === "OPEN" || session.status === "BILL_PRINTED"),
+  );
+  return areas.map((area) => ({
+    ...area,
+    tables: area.tables.map((table) => {
+      const session = open.find((row) => row.table_number.trim().toLowerCase() === table.label.trim().toLowerCase());
+      if (!session || table.status !== "free") return table;
+      const cents = session.items
+        .filter((item) => item.kitchen_status !== "VOIDED")
+        .reduce((sum, item) => sum + item.unit_price_cents * item.quantity, 0);
+      const sent = session.items.some((item) => item.kitchen_status === "SENT_TO_KDS" || item.kitchen_status === "SERVED");
+      const status: TableStatus = session.status === "BILL_PRINTED" ? "bill" : sent ? "ordered" : "seated";
+      return {
+        ...table,
+        status,
+        order_id: session.server_order_id || session.id,
+        covers: Math.max(1, session.guest_count),
+        open_cents: cents,
+        seated_at: session.created_at,
+        guest_name: session.guest_name || table.guest_name,
+        payment: session.status === "BILL_PRINTED" ? "pending" : "unpaid",
+        order_progress: sent ? "submitted" : "draft",
+      };
+    }),
+  }));
 }
 
 /** Pending rows mirror the cart. Sent rows stay on the table after the cart is cleared. */
@@ -436,7 +500,26 @@ export async function dispatchKitchen(
     const added = await ordersApi.addItems(current, userId, items);
     const sent = await ordersApi.send(added, userId);
     return { ...session, server_order_id: sent.id, server_revision: sent.revision };
-  } catch {
-    return session;
+  } catch (caught) {
+    if (!(caught instanceof OrderRequestError) || !caught.offline) return session;
+    try {
+      await queueOfflineOrder(
+        {
+          id: session.server_order_id ?? session.id,
+          storeId: session.store_id,
+          userId,
+          serviceType: serviceTypeOf(session.order_mode),
+          tableId,
+          ...orderHeader(session),
+          ...carriedTag(session),
+          openedAt: session.created_at,
+          items,
+        },
+        true,
+      );
+    } catch {
+      return session;
+    }
+    return { ...session, server_order_id: session.server_order_id ?? session.id };
   }
 }

@@ -286,7 +286,7 @@ pub fn flush(db: &Db, config: &crate::sync::DesktopConfig, user_token: Option<&s
             uploaded: 0,
             pending: waiting,
             failed: 0,
-            message: crate::connectivity::link_message(crate::connectivity::link_state(config.api_base_url.contains("not-activated") == false && !config.api_key.is_empty(), false, false), kind).into(),
+            message: crate::connectivity::link_message(crate::connectivity::link_state(config.api_base_url.contains("not-activated") == false && !config.api_key.is_empty(), false, false, false), kind).into(),
         });
     }
     let rows = pending(db)?;

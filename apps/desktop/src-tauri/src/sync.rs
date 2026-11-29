@@ -203,6 +203,7 @@ pub fn flush(db: &Db, config: &DesktopConfig) -> Result<SyncReport, String> {
         if !origin.is_empty() {
             posted.device_id = origin;
         }
+        db.mark_outbox(&batch_id, "in_flight")?;
         match post_batch(&posted, &events, &attempt) {
             Ok(response) => {
                 let queued = if response.results.iter().any(|result| result.status == "awaiting_review") {
@@ -311,19 +312,35 @@ struct RemoteProduct {
     quantity_reserved: i64,
 }
 
+fn catalogue_must_restart(reason: &str) -> bool {
+    let lower = reason.to_ascii_lowercase();
+    lower.contains("download the catalogue again") || lower.contains("pull cursor is not valid")
+}
+
 /// First contact takes the signed snapshot. Later flushes take the cursor page.
 /// Both commit menu, floor, and the cursor in one database transaction.
 fn refresh_catalogue(config: &DesktopConfig, db: &Db) -> Result<(), String> {
-    if db.bootstrap_cursor()?.is_none() {
-        bootstrap_catalogue(config, db)?;
-    } else {
-        pull_catalogue(config, db)?;
-    }
+    let catalogue = (|| {
+        if db.bootstrap_cursor()?.is_none() {
+            bootstrap_catalogue(config, db)?;
+        } else if let Err(reason) = pull_catalogue(config, db) {
+            // A cursor bound to a retired till, or a gap in the feed, cannot move forward.
+            // Drop it and take a fresh snapshot instead of keeping yesterday's catalogue.
+            if catalogue_must_restart(&reason) {
+                db.forget_bootstrap_cursor()?;
+                bootstrap_catalogue(config, db)?;
+            } else {
+                return Err(reason);
+            }
+        }
+        Ok(())
+    })();
     // The selling screen reads the assembled modifier document. Refresh it from the same API
     // after the signed rows commit, and keep the previous document if this call misses.
     let _ = crate::menu::refresh(db, config);
     let _ = crate::auth::sync_cashier_verifiers(db, config);
-    Ok(())
+    let _ = crate::customers::refresh(db, config);
+    catalogue
 }
 
 const CATALOG_PAGE: usize = 1000;
@@ -412,9 +429,12 @@ pub fn fetch_products(config: &DesktopConfig) -> Result<Vec<ProductRow>, String>
 struct CatalogRevisionBody {
     updated_at: Option<String>,
     count: i64,
+    /// Branch stock. A sale does not rewrite the product row, so this is part of the cursor.
+    #[serde(default)]
+    stock_updated_at: Option<String>,
 }
 
-/// `updated_at:count`. Callers download the catalog only when the string changes.
+/// `updated_at:count:stock_updated_at`. Callers download the catalog only when the string changes.
 pub fn catalog_revision(config: &DesktopConfig) -> Result<String, String> {
     let response = client()?
         .get(format!("{}/api/v1/products/revision", config.api_base_url))
@@ -427,7 +447,12 @@ pub fn catalog_revision(config: &DesktopConfig) -> Result<String, String> {
         return Err(error_message(&body, status.as_u16()));
     }
     let parsed: CatalogRevisionBody = serde_json::from_str(&body).map_err(|err| err.to_string())?;
-    Ok(format!("{}:{}", parsed.updated_at.unwrap_or_default(), parsed.count))
+    Ok(format!(
+        "{}:{}:{}",
+        parsed.updated_at.unwrap_or_default(),
+        parsed.count,
+        parsed.stock_updated_at.unwrap_or_default()
+    ))
 }
 
 /// Server search adds what the local cache cannot answer: IMEI/serial lookups and other stores' live stock.
@@ -569,6 +594,9 @@ fn batch_label(events: &[QueuedEvent]) -> String {
 }
 
 pub fn failure_message(status: u16, code: &str, server_message: &str, attempt: &str) -> String {
+    if code == "device_revoked" {
+        return "This register's key was revoked. Activate it again with a new key. No pending records were removed.".into();
+    }
     if status == 401 || status == 403 || code == "unauthorized" || code == "invalid_token" {
         return "This register could not authenticate with the server. No pending records were removed.".into();
     }
@@ -792,39 +820,53 @@ pub fn bootstrap_catalogue(config: &DesktopConfig, db: &crate::db::Db) -> Result
 }
 
 /// Applies the next product changes and stores the continuation cursor in the same local transaction.
+/// One flush walks the backlog, 50 rows at a time, instead of leaving the rest until the next interval.
 pub fn pull_catalogue(config: &DesktopConfig, db: &crate::db::Db) -> Result<usize, String> {
-    let Some(cursor) = db.bootstrap_cursor()? else {
+    let Some(mut cursor) = db.bootstrap_cursor()? else {
         return Err("Download the catalogue before pulling changes.".into());
     };
     let http = client()?;
-    let response = http
-        .get(format!("{}/api/v1/terminals/bootstrap/pull", config.api_base_url))
-        .headers(config.auth_headers())
-        .query(&[("cursor", cursor.as_str()), ("limit", "50")])
-        .send()
-        .map_err(|err| err.to_string())?;
-    let status = response.status();
-    let body = response.text().map_err(|err| err.to_string())?;
-    if !status.is_success() {
-        return Err(error_message(&body, status.as_u16()));
+    let mut total = 0usize;
+    for _ in 0..40 {
+        let response = http
+            .get(format!("{}/api/v1/terminals/bootstrap/pull", config.api_base_url))
+            .headers(config.auth_headers())
+            .query(&[("cursor", cursor.as_str()), ("limit", "50")])
+            .send()
+            .map_err(|err| err.to_string())?;
+        let status = response.status();
+        let body = response.text().map_err(|err| err.to_string())?;
+        if !status.is_success() {
+            return Err(error_message(&body, status.as_u16()));
+        }
+        let page: serde_json::Value = serde_json::from_str(&body).map_err(|err| err.to_string())?;
+        let next = page["cursor"].as_str().unwrap_or(&cursor).to_string();
+        let mut changes = Vec::new();
+        for change in page["changes"].as_array().ok_or("The pull response has no changes.")? {
+            let seq = change["seq"].as_i64().ok_or("A pull change has no sequence.")?;
+            let dataset = change["dataset"].as_str().unwrap_or("products").to_string();
+            let operation = change["operation"].as_str().unwrap_or("upsert").to_string();
+            let id = change["record_id"].as_str().unwrap_or_default().to_string();
+            let payload = if change["record"].is_null() {
+                None
+            } else {
+                Some(serde_json::to_string(&change["record"]).map_err(|err| err.to_string())?)
+            };
+            changes.push((seq, dataset, operation, id, payload));
+        }
+        let count = changes.len();
+        db.apply_catalogue_pull(&config.store_id, &changes, &next)?;
+        total += count;
+        let more = page["more"].as_bool().unwrap_or(false);
+        if !more {
+            return Ok(total);
+        }
+        if next == cursor {
+            return Err("The catalogue page did not advance.".into());
+        }
+        cursor = next;
     }
-    let page: serde_json::Value = serde_json::from_str(&body).map_err(|err| err.to_string())?;
-    let next = page["cursor"].as_str().unwrap_or(&cursor).to_string();
-    let mut changes = Vec::new();
-    for change in page["changes"].as_array().ok_or("The pull response has no changes.")? {
-        let seq = change["seq"].as_i64().ok_or("A pull change has no sequence.")?;
-        let dataset = change["dataset"].as_str().unwrap_or("products").to_string();
-        let operation = change["operation"].as_str().unwrap_or("upsert").to_string();
-        let id = change["record_id"].as_str().unwrap_or_default().to_string();
-        let payload = if change["record"].is_null() {
-            None
-        } else {
-            Some(serde_json::to_string(&change["record"]).map_err(|err| err.to_string())?)
-        };
-        changes.push((seq, dataset, operation, id, payload));
-    }
-    db.apply_catalogue_pull(&config.store_id, &changes, &next)?;
-    Ok(changes.len())
+    Ok(total)
 }
 
 fn error_message(body: &str, status: u16) -> String {
@@ -838,7 +880,7 @@ fn error_message(body: &str, status: u16) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{failure_message, halts_flush, http_date_to_iso, queue_status_for};
+    use super::{catalogue_must_restart, failure_message, halts_flush, http_date_to_iso, queue_status_for};
 
     #[test]
     fn a_server_error_names_the_attempt_and_does_not_stop_later_batches() {
@@ -851,6 +893,11 @@ mod tests {
             failure_message(401, "unauthorized", "Sign in again.", "sync-abc"),
             "This register could not authenticate with the server. No pending records were removed."
         );
+        assert!(failure_message(401, "device_revoked", "Register it again.", "sync-abc").contains("revoked"));
+        assert!(halts_flush(401, "device_revoked"));
+        assert!(catalogue_must_restart("This register must download the catalogue again."));
+        assert!(catalogue_must_restart("The pull cursor is not valid for this register."));
+        assert!(!catalogue_must_restart("Cannot connect to the configured server."));
     }
 
     #[test]

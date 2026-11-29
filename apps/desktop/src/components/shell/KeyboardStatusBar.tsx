@@ -17,7 +17,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { terminal } from "../../config/terminal";
 import { env } from "../../config/env";
 import { store } from "../../features/checkout/catalog";
-import { linkSnapshot, subscribeLink } from "../../features/sync/autoReconnect";
+import { linkSnapshot, REGISTER_REVOKED_EVENT, subscribeLink } from "../../features/sync/autoReconnect";
 import { openDisplayWindow } from "../../features/display/displayChannel";
 import { listenForTableEvents } from "../../features/orders/tableSync";
 import { sampleReceipt } from "../../features/printing/saleReceipt";
@@ -302,6 +302,7 @@ export function KeyboardStatusBar() {
     catalogSummary,
     readiness,
     readinessDetail,
+    credentialRejected: link.revoked === true,
   });
   const indicators = footerIndicators({
     apiUp,
@@ -411,21 +412,35 @@ export function KeyboardStatusBar() {
           role="status"
           aria-live="polite"
         >
-          {bar.chips.map((chip) => (
-            <span
-              key={chip.id}
-              title={chip.title}
-              data-status-chip={chip.id}
-              className={`inline-flex shrink-0 items-center gap-1 text-[0.6875rem] font-semibold uppercase tracking-wide ${STATUS_TEXT[chip.tone]}`}
-            >
-              {chip.spin ? (
-                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-              ) : (
-                <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[chip.tone]}`} />
-              )}
-              {t(chip.label, chip.vars)}
-            </span>
-          ))}
+          {bar.chips.map((chip) => {
+            const className = `inline-flex shrink-0 items-center gap-1 text-[0.6875rem] font-semibold uppercase tracking-wide ${STATUS_TEXT[chip.tone]}`;
+            const mark = chip.spin ? (
+              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+            ) : (
+              <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[chip.tone]}`} />
+            );
+            if (chip.id === "connection" && link.revoked) {
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  title={chip.title}
+                  data-status-chip={chip.id}
+                  className={className}
+                  onClick={() => window.dispatchEvent(new Event(REGISTER_REVOKED_EVENT))}
+                >
+                  {mark}
+                  {t(chip.label, chip.vars)}
+                </button>
+              );
+            }
+            return (
+              <span key={chip.id} title={chip.title} data-status-chip={chip.id} className={className}>
+                {mark}
+                {t(chip.label, chip.vars)}
+              </span>
+            );
+          })}
           {bar.summary ? (
             <span className="min-w-0 truncate text-[0.6875rem] font-semibold uppercase tracking-wider text-slate-500" title={bar.summary}>
               {bar.summary}

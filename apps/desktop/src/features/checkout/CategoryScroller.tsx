@@ -175,7 +175,7 @@ export function CategoryScroller({
   };
 
   return (
-    <div className="-mx-4 flex w-full min-w-0 max-w-full items-center gap-1.5 px-4">
+    <div className="-mx-3 flex w-full min-w-0 max-w-full items-center gap-1 px-3">
       <ScrollArrow
         name="earlier"
         show={edges.overflow}
@@ -210,7 +210,7 @@ export function CategoryScroller({
                 data-selected={active ? "true" : "false"}
                 aria-pressed={active}
                 onClick={() => onSelect(chip.value)}
-                className={`h-12 shrink-0 whitespace-nowrap rounded-2xl px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 ${
+                className={`h-8 shrink-0 whitespace-nowrap rounded-lg px-3 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 ${
                   active
                     ? "bg-primary-500 text-white"
                     : "border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:text-white"

@@ -459,6 +459,26 @@ export function flushSync(): Promise<SyncReport> {
   return invoke<SyncReport>("flush_sync");
 }
 
+export interface LocalBillKpis {
+  count: number;
+  sales_cents: number;
+  returns: number;
+  cancelled: number;
+  currency: string;
+}
+
+export function localBillArchive<T>(from: string, to: string, query = ""): Promise<{ bills: T[]; kpis: LocalBillKpis }> {
+  return invoke("list_local_bills", { from, to, query });
+}
+
+export function pullLocalBills(): Promise<number> {
+  return invoke<number>("pull_local_bills");
+}
+
+export function rememberLocalBills(bills: readonly unknown[]): Promise<number> {
+  return invoke<number>("remember_local_bills", { bills });
+}
+
 export function pendingCount(): Promise<number> {
   return invoke<number>("pending_count");
 }
@@ -686,7 +706,7 @@ export function listSerialPorts(): Promise<SerialPort[]> {
 }
 
 export interface ConnectivityStatus {
-  state: "online" | "offline" | "reconnecting" | "not_activated";
+  state: "online" | "offline" | "reconnecting" | "not_activated" | "revoked";
   kind: string;
   server: string;
   message: string;

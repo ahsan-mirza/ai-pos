@@ -1119,6 +1119,12 @@ fn last_diagnostic() -> Option<PrintDiagnostic> {
     LAST_DIAGNOSTIC.lock().ok().and_then(|slot| slot.clone())
 }
 
+/// Last submitted job. `width` is 384 for 58 mm and 576 for 80 mm.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn current_diagnostic() -> Option<PrintDiagnostic> {
+    last_diagnostic()
+}
+
 fn store_diagnostic(diagnostic: PrintDiagnostic) {
     eprintln!(
         "ai-pos: raster transport={} payload={} width={} height={} first_ink_row={} last_ink_row={} black_pixels={} bytes_submitted={} bytes_accepted={:?} spooler_job_id={:?} windows_error={:?} native_error={}",
@@ -1465,6 +1471,7 @@ pub fn escpos_raster(job: &RasterJob, copies: u32, kick: &[u8]) -> Result<Vec<u8
     for copy in 0..copies.max(1) {
         // Zero line spacing, or a clone head inserts a feed between raster bands and cuts the type.
         out.extend_from_slice(&[0x1b, b'@', 0x1b, b'3', 0]);
+        append_print_width(&mut out, job.width);
         let mut start = 0;
         while start < job.height {
             let rows = (job.height - start).min(BAND_ROWS);
@@ -1481,6 +1488,53 @@ pub fn escpos_raster(job: &RasterJob, copies: u32, kick: &[u8]) -> Result<Vec<u8
         }
     }
     Ok(out)
+}
+
+/// 58 mm is 384 dots and 32 columns. 80 mm is 576 dots and 48 columns.
+pub fn canonical_paper_dots(dots: u32) -> u32 {
+    if dots <= 384 { 384 } else { 576 }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn paper_columns(paper_dots: u32) -> u32 {
+    if canonical_paper_dots(paper_dots) == 384 { 32 } else { 48 }
+}
+
+/// Width that will be printed. A 576-dot job is never reduced to 384.
+pub fn resolved_print_width(job_width: u32, paper_dots: u32) -> u32 {
+    let job = canonical_paper_dots(job_width);
+    let paper = canonical_paper_dots(paper_dots);
+    if job == 576 { 576 } else { paper }
+}
+
+/// Nearest-neighbour widen. A 384-dot slip on 80 mm paper fills 576 dots instead of sitting on the left.
+pub fn scale_packed_nearest(data: &[u8], src_w: u32, dst_w: u32, height: u32) -> Result<Vec<u8>, String> {
+    if src_w == dst_w {
+        return Ok(data.to_vec());
+    }
+    let src_row = src_w.div_ceil(8) as usize;
+    let dst_row = dst_w.div_ceil(8) as usize;
+    if src_w == 0 || dst_w == 0 || height == 0 || data.len() != src_row.saturating_mul(height as usize) {
+        return Err("The receipt image is malformed.".into());
+    }
+    let mut out = vec![0u8; dst_row * height as usize];
+    for y in 0..height as usize {
+        for x in 0..dst_w as usize {
+            let src_x = (x as u64 * u64::from(src_w)) / u64::from(dst_w);
+            let src = data[y * src_row + (src_x as usize / 8)];
+            if src & (0x80u8 >> (src_x & 7)) != 0 {
+                let dst = y * dst_row + x / 8;
+                out[dst] |= 0x80u8 >> (x & 7);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// GS W sets the printable width in dots. Init leaves many 80 mm heads at their 58 mm default.
+fn append_print_width(out: &mut Vec<u8>, width: u32) {
+    let dots = canonical_paper_dots(width);
+    out.extend_from_slice(&[0x1d, b'W', (dots & 0xff) as u8, ((dots >> 8) & 0xff) as u8]);
 }
 
 /// Ten dots, then the cut. A longer feed is the blank tail on the slip.
@@ -1542,6 +1596,7 @@ pub fn escpos_hybrid_receipt(job: &RasterJob, copies: u32, kick: &[u8]) -> Resul
     let mut out = Vec::with_capacity(job.data.len().min(8_192) + job.plain_text.len() + 64);
     for copy in 0..copies.max(1) {
         out.extend_from_slice(&[0x1b, b'@', 0x1b, b'3', 0]);
+        append_print_width(&mut out, job.width);
         append_raster_bands(&mut out, &job.data, job.width, rows);
         out.extend_from_slice(&[0x1b, b'a', 0, 0x1b, b'3', LINE_DOTS]);
         for line in job.plain_text.split(['\n', '\r']) {
@@ -2375,6 +2430,8 @@ pub fn print_raster(db: &Db, job: &RasterJob) -> Result<(), String> {
     } else {
         None
     };
+    let print_width = resolved_print_width(job.width, settings.paper_dots);
+    let print_data = scale_packed_nearest(&job.data, job.width, print_width, job.height)?;
     let mut kicking = planned.is_some();
     let kick_owned = planned
         .as_ref()
@@ -2388,9 +2445,9 @@ pub fn print_raster(db: &Db, job: &RasterJob) -> Result<(), String> {
         .unwrap_or_default();
     let kick: &[u8] = if kicking { &kick_owned } else { &[] };
     let printable = RasterJob {
-        width: job.width,
+        width: print_width,
         height: job.height,
-        data: job.data.clone(),
+        data: print_data,
         kick_drawer: kicking,
         line_count: job.line_count,
         document_number: job.document_number.clone(),
@@ -2444,7 +2501,7 @@ pub fn print_raster(db: &Db, job: &RasterJob) -> Result<(), String> {
                 let sent = if text.is_empty() {
                     Err("This printer only prints text, and this receipt had no text to send.".into())
                 } else {
-                    send_gdi_text(&resolved.queue, text, settings.copies)
+                    send_gdi_text(&resolved.queue, text, settings.copies, printable.width)
                 };
                 (
                     printable.plain_text.len(),
@@ -2512,14 +2569,14 @@ pub fn print_raster(db: &Db, job: &RasterJob) -> Result<(), String> {
     result
 }
 
-fn send_gdi_text(name: &str, text: &str, copies: u32) -> Result<(), String> {
+fn send_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> Result<(), String> {
     let owned_name = name.to_string();
     let owned_text = text.to_string();
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("receipt-gdi-text".into())
         .spawn(move || {
-            let _ = sender.send(crate::printer_gdi::print_gdi_text(&owned_name, &owned_text, copies));
+            let _ = sender.send(crate::printer_gdi::print_gdi_text(&owned_name, &owned_text, copies, paper_dots));
         })
         .map_err(|err| err.to_string())?;
     match receiver.recv_timeout(SPOOLER_TIMEOUT) {
@@ -2724,6 +2781,44 @@ pub fn download_document(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paper_width_stays_384_or_576_and_does_not_shrink_80mm() {
+        assert_eq!(canonical_paper_dots(384), 384);
+        assert_eq!(canonical_paper_dots(576), 576);
+        assert_eq!(resolved_print_width(576, 576), 576);
+        assert_eq!(resolved_print_width(384, 384), 384);
+        assert_eq!(resolved_print_width(384, 576), 576);
+        assert_eq!(resolved_print_width(576, 384), 576);
+        assert_eq!(paper_columns(384), 32);
+        assert_eq!(paper_columns(576), 48);
+        let _ = current_diagnostic().map(|item| item.width);
+        let mut narrow = vec![0u8; 48];
+        narrow[0] = 0x80;
+        let wide = scale_packed_nearest(&narrow, 384, 576, 1).unwrap();
+        assert_eq!(wide.len(), 72);
+        assert_ne!(wide[0], 0);
+        let mut full = vec![0u8; 72];
+        full[0] = 0x80;
+        let kept = scale_packed_nearest(&full, 576, 576, 1).unwrap();
+        assert_eq!(kept, full);
+        let job = RasterJob {
+            width: 576,
+            height: 8,
+            data: vec![0xff; 72 * 8],
+            kick_drawer: false,
+            line_count: 1,
+            document_number: "W".into(),
+            subtotal_cents: 0,
+            tax_cents: 0,
+            discount_cents: 0,
+            total_cents: 0,
+            plain_text: String::new(),
+        };
+        let bytes = escpos_raster(&job, 1, &[]).unwrap();
+        assert_eq!(&bytes[..5], &[0x1b, b'@', 0x1b, b'3', 0]);
+        assert!(bytes.windows(4).any(|window| window == [0x1d, b'W', 0x40, 0x02]));
+    }
 
     #[test]
     fn raster_is_banded_and_kicks_once() {

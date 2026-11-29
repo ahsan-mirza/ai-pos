@@ -1,4 +1,4 @@
-import { receiptPlainText, renderReceipt, slipDefault, slipLanguage, type ReceiptDoc } from "@ai-pos/receipt";
+import { paperDots, receiptPlainText, renderReceipt, slipDefault, slipLanguage, textColumns, type ReceiptDoc } from "@ai-pos/receipt";
 import { receiptProfile } from "../checkout/currency";
 import { inTauri, openCashDrawer, printRaster, printerSettings, type PrinterSettings } from "../../lib/tauri";
 import { RENDER_FAILED, SPOOLER_ACCEPTED, inkBytes } from "./printerSelection";
@@ -90,13 +90,14 @@ export function shouldKickDrawer(
 export async function printExactReceipt(doc: ReceiptDoc, width: 384 | 576): Promise<PrintOutcome> {
   const settings = await loadPrinter();
   try {
-    const rendered = await renderReceipt(doc, width);
+    const dots = paperDots(width);
+    const rendered = await renderReceipt(doc, dots);
     const data = rendered.bits();
     if (data.length === 0 || inkBytes(data) === 0) {
       return { printed: false, message: RENDER_FAILED };
     }
     if (settings.transport === "none") {
-      printInBrowser(rendered.canvas, width);
+      printInBrowser(rendered.canvas, dots);
       return { printed: true, message: "The system print dialog was opened. No sale was created." };
     }
     await printRaster({
@@ -110,7 +111,7 @@ export async function printExactReceipt(doc: ReceiptDoc, width: 384 | 576): Prom
       tax_cents: doc.taxCents,
       discount_cents: doc.youSavedCents ?? 0,
       total_cents: doc.totalCents,
-      plain_text: receiptPlainText(doc, width <= 384 ? 32 : 42),
+      plain_text: receiptPlainText(doc, textColumns(dots)),
     });
     return {
       printed: true,
@@ -133,8 +134,9 @@ export async function printReceipt(doc: ReceiptDoc, options: PrintRequest): Prom
     if (!options.systemDialog) {
       return { printed: false, message: "No receipt printer is configured. Open Register settings and choose a printer." };
     }
-    const rendered = await renderReceipt(slip, settings.paper_dots);
-    printInBrowser(rendered.canvas, settings.paper_dots);
+    const dots = paperDots(settings.paper_dots);
+    const rendered = await renderReceipt(slip, dots);
+    printInBrowser(rendered.canvas, dots);
     return { printed: true, message: null };
   }
   if (!options.manual && !settings.auto_print) {
@@ -142,7 +144,8 @@ export async function printReceipt(doc: ReceiptDoc, options: PrintRequest): Prom
     return { printed: false, message: null };
   }
   try {
-    const rendered = await renderReceipt(slip, settings.paper_dots);
+    const dots = paperDots(settings.paper_dots);
+    const rendered = await renderReceipt(slip, dots);
     const data = rendered.bits();
     if (data.length === 0 || inkBytes(data) === 0) {
       return { printed: false, message: RENDER_FAILED };
@@ -158,7 +161,7 @@ export async function printReceipt(doc: ReceiptDoc, options: PrintRequest): Prom
       tax_cents: slip.taxCents,
       discount_cents: slip.youSavedCents ?? 0,
       total_cents: slip.totalCents,
-      plain_text: receiptPlainText(slip, settings.paper_dots <= 384 ? 32 : 42),
+      plain_text: receiptPlainText(slip, textColumns(dots)),
     });
     return { printed: true, message: slip.number ? `${SPOOLER_ACCEPTED} ${slip.number}.` : SPOOLER_ACCEPTED };
   } catch (error) {

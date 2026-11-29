@@ -28,6 +28,7 @@ class CatalogRevision(BaseModel):
 
     updated_at: datetime | None
     count: int
+    stock_updated_at: datetime | None = None
 
 CanRead = Annotated[
     Principal,
@@ -86,8 +87,12 @@ def list_products(
 @router.get("/revision", response_model=CatalogRevision)
 def product_revision(db: Annotated[Session, Depends(get_db)], _: CanRead) -> CatalogRevision:
     """Cheap cursor for registers. The catalog itself is downloaded only when this changes."""
-    stamp, count = catalog_service.catalog_revision(db)
-    return CatalogRevision(updated_at=stamp if isinstance(stamp, datetime) else None, count=count)
+    stamp, count, stock = catalog_service.catalog_revision(db)
+    return CatalogRevision(
+        updated_at=stamp if isinstance(stamp, datetime) else None,
+        count=count,
+        stock_updated_at=stock if isinstance(stock, datetime) else None,
+    )
 
 
 @router.get("/search", response_model=list[ProductSearchHit])

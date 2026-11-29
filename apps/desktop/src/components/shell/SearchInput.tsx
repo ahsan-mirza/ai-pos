@@ -78,12 +78,12 @@ export function SearchInput({
       <label htmlFor={id} className={showLabel ? "mb-2 block text-sm font-semibold" : "sr-only"}>
         {label}
       </label>
-      <div className="rounded-xl shadow-sm transition-colors focus-within:ring-4 focus-within:ring-primary-500/15">
-      <div className="flex h-14 overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900/60 focus-within:border-primary-500">
+      <div className="rounded-lg shadow-sm transition-colors focus-within:ring-2 focus-within:ring-primary-500/15">
+      <div className="flex h-8 overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900/60 focus-within:border-primary-500">
         <div className="relative min-w-0 flex-1">
           <Icon
             aria-hidden="true"
-            className="pointer-events-none absolute left-4 top-1/2 h-[1.125rem] w-[1.125rem] -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
+            className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
           />
           <input
             ref={setRef}
@@ -105,7 +105,7 @@ export function SearchInput({
                 onChange("");
               }
             }}
-            className={`h-full w-full bg-transparent pl-12 pr-32 text-base tabular-nums text-zinc-900 placeholder:normal-case placeholder:text-zinc-400 focus:outline-none [&::-webkit-search-cancel-button]:hidden dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
+            className={`h-full w-full bg-transparent pl-8 pr-28 text-sm tabular-nums text-zinc-900 placeholder:normal-case placeholder:text-zinc-400 focus:outline-none [&::-webkit-search-cancel-button]:hidden dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
               uppercase ? "uppercase" : ""
             }`}
           />
@@ -130,7 +130,7 @@ export function SearchInput({
                 onChange("");
                 ownRef.current?.focus();
               }}
-              className="absolute right-24 top-1/2 hidden h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 sm:flex dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+              className="absolute right-20 top-1/2 hidden h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 sm:flex dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
             >
               <X size={14} aria-hidden="true" />
             </button>

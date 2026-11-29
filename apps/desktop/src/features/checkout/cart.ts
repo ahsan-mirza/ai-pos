@@ -167,6 +167,8 @@ export type CartAction =
         orderItemId: string;
         instruction?: string;
         skipRecipe?: boolean;
+        unitPriceCents?: number;
+        priceOption?: { id: string; name: string; price_cents: number };
       }[];
     }
   /** One weighing (scale reading or label) of a sold-by-weight product: its own line, in grams. */
@@ -342,6 +344,14 @@ export function applyCart(state: CartState, action: CartAction): CartResult {
           orderItemId: line.orderItemId,
           instruction: line.instruction?.trim().slice(0, 160) || undefined,
           skipRecipe: line.skipRecipe || undefined,
+          ...(line.priceOption ? { priceOption: line.priceOption } : {}),
+          ...(line.unitPriceCents != null
+            ? {
+                unitPriceCents: line.unitPriceCents,
+                listPriceCents: line.unitPriceCents,
+                priceSnapshotCents: line.unitPriceCents,
+              }
+            : {}),
         }),
       );
       return ok({ ...emptyCart, mode: "RETAIL", lines }, `${lines.length} order line${lines.length === 1 ? "" : "s"} ready to pay.`);

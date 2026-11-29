@@ -66,8 +66,8 @@ export function FilterSearch({
 export const posSearchToolbarClass = "box-border flex w-full min-w-0 flex-nowrap items-center gap-3";
 export const posSearchToolbarSearchClass = "box-border min-w-[11.25rem] flex-1";
 export const posSearchToolbarStatusClass =
-  "box-border h-12 w-auto min-w-[11.25rem] max-w-[16rem] shrink rounded-xl border border-zinc-300 bg-white bg-[length:1rem_1rem] bg-[position:right_1rem_center] bg-no-repeat pl-3 pr-12 text-base text-zinc-900 appearance-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100";
-export const posSearchToolbarRefreshClass = "h-12 w-12 shrink-0 rounded-xl";
+  "box-border h-8 w-auto min-w-[11.25rem] max-w-[16rem] shrink rounded-lg border border-zinc-300 bg-white bg-[length:1rem_1rem] bg-[position:right_0.75rem_center] bg-no-repeat pl-2.5 pr-8 text-sm text-zinc-900 appearance-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100";
+export const posSearchToolbarRefreshClass = "!h-8 !w-8 shrink-0 rounded-lg";
 
 const statusChevron =
   "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")";

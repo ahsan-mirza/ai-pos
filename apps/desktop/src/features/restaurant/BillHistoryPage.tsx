@@ -16,13 +16,25 @@ import {
   Wallet,
   XCircle,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { DataTable } from "../../components/DataTable";
 import { PageFrame } from "../../components/shell/RegisterShell";
 import { useShell } from "../../components/shell/ShellContext";
-import { RetailRequestError, retailCall } from "../../lib/retailClient";
-import { inTauri, openDocumentPdf, recentShifts, shiftHistory, type ShiftReturnRow, type ShiftSaleRow } from "../../lib/tauri";
+import { retailCall } from "../../lib/retailClient";
+import { BILLS_SYNCED_EVENT } from "../sync/autoReconnect";
+import {
+  inTauri,
+  localBillArchive,
+  openDocumentPdf,
+  pullLocalBills,
+  recentShifts,
+  rememberLocalBills,
+  shiftHistory,
+  type LocalBillKpis,
+  type ShiftReturnRow,
+  type ShiftSaleRow,
+} from "../../lib/tauri";
 import { useApiReachable, useBusinessCurrency } from "../checkout/currency";
 import { printReceipt } from "../printing/print";
 import { shiftSaleReceipt } from "../printing/saleReceipt";
@@ -35,6 +47,7 @@ import {
   billFromShift,
   billKpis,
   billMatches,
+  type BillKpis,
   canReverse,
   mergeBills,
   methodLabel,
@@ -64,42 +77,127 @@ export function BillHistoryPage() {
   const [cancelReason, setCancelReason] = useState("");
   const [returnInvoice, setReturnInvoice] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [sqlKpis, setSqlKpis] = useState<BillKpis | null>(null);
+  const [searchingCloud, setSearchingCloud] = useState(false);
+  const seenRows = useRef(false);
+  const readTicket = useRef(0);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    const local = await registerBills(session.user.full_name, currency);
-    try {
-      const server = await retailCall<ServerSale[]>("GET", "/api/v1/sales?limit=200");
-      const mapped = server.map((sale) => billFromServer(sale, session.user.id, session.user.full_name));
-      setRows(mergeBills(mapped, local));
-      setError(null);
-    } catch (caught) {
-      if (local.length > 0) {
-        setRows(local);
-        setError(null);
-        setNotice("Showing bills saved on this register. They sync when the server is reachable.");
-      } else {
-        setRows([]);
-        const offline = caught instanceof RetailRequestError && caught.offline;
-        setError(
-          offline
-            ? "Bill history needs a connection. This register does not keep a complete tenant bill archive offline."
-            : caught instanceof Error
-              ? caught.message
-              : "Bills could not be loaded.",
-        );
-      }
-    } finally {
-      setLoading(false);
+  const readLocal = useCallback(async () => {
+    if (!inTauri()) {
+      setSqlKpis(null);
+      return;
     }
-  }, [currency, session.user.full_name, session.user.id]);
+    const ticket = readTicket.current + 1;
+    readTicket.current = ticket;
+    try {
+      const page = await localBillArchive<ServerSale>(filters.from, filters.to, filters.query);
+      if (ticket !== readTicket.current) return;
+      const archive = page.bills.map((sale) => billFromServer(sale, session.user.id, session.user.full_name));
+      if (archive.length > 0 || filters.query.trim()) {
+        setRows(archive);
+        setSqlKpis(kpisFromSql(page.kpis, currency));
+        setError(null);
+        return;
+      }
+      const shifts = await registerBills(session.user.full_name, currency);
+      if (ticket !== readTicket.current) return;
+      setRows(shifts);
+      setSqlKpis(shifts.length > 0 ? null : kpisFromSql(page.kpis, currency));
+      setError(null);
+    } catch {
+      const shifts = await registerBills(session.user.full_name, currency).catch(() => [] as Bill[]);
+      if (ticket !== readTicket.current) return;
+      setRows(shifts);
+      setSqlKpis(null);
+      setError(null);
+    }
+  }, [currency, filters.from, filters.query, filters.to, session.user.full_name, session.user.id]);
+
+  const readLocalRef = useRef(readLocal);
+  readLocalRef.current = readLocal;
 
   useEffect(() => {
-    void load();
-  }, [load, reloadKey]);
+    let cancelled = false;
+    if (!seenRows.current) setLoading(true);
+    void readLocal()
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setRows([]);
+        setSqlKpis(null);
+        setError(caught instanceof Error ? caught.message : "Bills saved on this register could not be read.");
+      })
+      .finally(() => {
+        seenRows.current = true;
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [readLocal]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      if (inTauri()) {
+        await pullLocalBills().catch(() => 0);
+        if (!cancelled) await readLocalRef.current().catch(() => undefined);
+        return;
+      }
+      try {
+        const server = await retailCall<ServerSale[]>("GET", "/api/v1/sales?limit=200");
+        if (cancelled) return;
+        setRows(server.map((sale) => billFromServer(sale, session.user.id, session.user.full_name)));
+        setError(null);
+      } catch {
+        if (!cancelled) setError(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [filters.from, filters.to, reloadKey, session.user.full_name, session.user.id]);
+
+  useEffect(() => {
+    const onSynced = () => {
+      void readLocal().catch(() => undefined);
+    };
+    window.addEventListener(BILLS_SYNCED_EVENT, onSynced);
+    return () => window.removeEventListener(BILLS_SYNCED_EVENT, onSynced);
+  }, [readLocal]);
 
   const visible = useMemo(() => rows.filter((bill) => billMatches(bill, filters)), [filters, rows]);
-  const kpis = useMemo(() => billKpis(rows, filters, currency), [currency, filters, rows]);
+  const kpis = sqlKpis ?? billKpis(rows, filters, currency);
+
+  const searchOlder = async () => {
+    const query = filters.query.trim();
+    if (!query || searchingCloud) return;
+    setSearchingCloud(true);
+    try {
+      const server = await retailCall<ServerSale[]>("GET", `/api/v1/sales?limit=20&invoice=${encodeURIComponent(query)}`);
+      if (server.length === 0) {
+        setNotice("No older bill with that invoice was found in the cloud archive.");
+        return;
+      }
+      if (inTauri()) await rememberLocalBills(server);
+      const earliest = server.map((sale) => sale.created_at.slice(0, 10)).sort()[0];
+      if (earliest && ((filters.from && earliest < filters.from) || (filters.to && earliest > filters.to))) {
+        setFilters((current) => ({
+          ...current,
+          from: current.from && earliest < current.from ? earliest : current.from,
+          to: current.to && earliest > current.to ? earliest : current.to,
+        }));
+      } else if (inTauri()) {
+        await readLocal();
+      } else {
+        setRows((current) => mergeBills(current, server.map((sale) => billFromServer(sale, session.user.id, session.user.full_name))));
+      }
+      setNotice("Added the matching bill from the cloud archive.");
+    } catch (caught) {
+      setNotice(caught instanceof Error ? caught.message : "The cloud archive could not be searched.");
+    } finally {
+      setSearchingCloud(false);
+    }
+  };
   const selected = rows.find((bill) => bill.id === selectedId) ?? visible[0] ?? null;
 
   useEffect(() => {
@@ -352,7 +450,7 @@ export function BillHistoryPage() {
       drawer={null}
       sync={
         online
-          ? { tone: "live", label: "Live", title: "Bill history uses the saved sales." }
+          ? { tone: "live", label: "Live", title: "Bills are saved on this register and sync in the background." }
           : { tone: "offline", label: "Offline", title: "Showing bills saved on this register." }
       }
     >
@@ -398,7 +496,21 @@ export function BillHistoryPage() {
               isRowActive={(bill) => bill.id === selected?.id}
               onRowClick={(bill) => setSelectedId(bill.id)}
               pagination={{ mode: "client", pageSize: 10, resetKey: filters }}
-              emptyState={{ title: "No bills in this view", description: "Change the date or filters. Saved prices are not recalculated." }}
+              emptyState={{
+                title: "No bills in this view",
+                description: "Bills saved on this register show up here, including while this till is online.",
+                action:
+                  online && filters.query.trim() && visible.length === 0 ? (
+                    <button
+                      type="button"
+                      className="inline-flex h-10 items-center rounded-full border border-line bg-white px-3 text-sm font-semibold"
+                      disabled={searchingCloud}
+                      onClick={() => void searchOlder()}
+                    >
+                      {searchingCloud ? "Searching…" : "Search older cloud archive"}
+                    </button>
+                  ) : undefined,
+              }}
               rowActionLabel={(bill) => bill.invoice}
               rowActions={(bill) => [
                 { id: "print", label: "Print Invoice", icon: Printer, onSelect: () => printPdf(bill) },
@@ -654,6 +766,16 @@ function receiptInput(bill: Bill) {
 
 function receiptFor(bill: Bill) {
   return duplicateReceipt(shiftSaleReceipt(receiptInput(bill)));
+}
+
+function kpisFromSql(kpis: LocalBillKpis, currency: string): BillKpis {
+  return {
+    count: kpis.count,
+    salesCents: kpis.sales_cents,
+    returns: kpis.returns,
+    cancelled: kpis.cancelled,
+    currency: kpis.currency || currency,
+  };
 }
 
 async function registerBills(cashier: string, currency: string): Promise<Bill[]> {

@@ -153,9 +153,9 @@ function toUpsert(row: Product): ProductUpsert {
   };
 }
 
-export async function catalogRevision(): Promise<{ updated_at: string | null; count: number }> {
+export async function catalogRevision(): Promise<{ updated_at: string | null; count: number; stock_updated_at: string | null }> {
   const response = await request("/api/v1/products/revision");
-  return (await response.json()) as { updated_at: string | null; count: number };
+  return (await response.json()) as { updated_at: string | null; count: number; stock_updated_at: string | null };
 }
 
 const CATALOG_PAGE = 1000;

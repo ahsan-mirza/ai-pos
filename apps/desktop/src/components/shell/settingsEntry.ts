@@ -3,7 +3,7 @@ import type { RegisterView } from "./ShellContext";
 
 /** Icon-only cash-drawer control in the top navbar. Pages do not restyle it. */
 export const drawerButtonClass =
-  "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100";
+  "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100";
 
 function writeLaundryStation(station: string): void {
   const base = `${window.location.pathname}${window.location.search}`;

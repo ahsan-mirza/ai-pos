@@ -1488,28 +1488,31 @@ def apply_open_order(db: Session, settings: Settings, payload: dict[str, object]
     order = db.get(OpenOrder, data.id)
     created = order is None
     if order is None:
+        # A second till's items join the open tab. Distinct line ids are appended; the open order is not replaced.
         if data.service_type == "DINE_IN" and data.table_id is not None:
             taken = _open_dine_in(db, data.table_id)
-            if taken is not None:
-                return _hold_table_conflict(db, data, payload, ctx, taken)
-        order = OpenOrder(
-            id=data.id,
-            store_id=data.store_id,
-            number=_next_number(db, data.store_id),
-            service_type=data.service_type,
-            table_id=data.table_id if data.table_id and db.get(DiningTable, data.table_id) else None,
-            covers=data.covers,
-            name=(data.name or "").strip() or None,
-            note=(data.note or "").strip() or None,
-            delivery_phone=_delivery_text(data.delivery_phone, 40),
-            delivery_address=_delivery_text(data.delivery_address, 255),
-            opened_by_id=opener.id,
-            revision=1,
-            opened_at=_aware(data.opened_at) or _now(),
-            updated_at=_now(),
-        )
-        db.add(order)
-        db.flush()
+            if taken is not None and taken.id != data.id:
+                order = taken
+                created = False
+        if order is None:
+            order = OpenOrder(
+                id=data.id,
+                store_id=data.store_id,
+                number=_next_number(db, data.store_id),
+                service_type=data.service_type,
+                table_id=data.table_id if data.table_id and db.get(DiningTable, data.table_id) else None,
+                covers=data.covers,
+                name=(data.name or "").strip() or None,
+                note=(data.note or "").strip() or None,
+                delivery_phone=_delivery_text(data.delivery_phone, 40),
+                delivery_address=_delivery_text(data.delivery_address, 255),
+                opened_by_id=opener.id,
+                revision=1,
+                opened_at=_aware(data.opened_at) or _now(),
+                updated_at=_now(),
+            )
+            db.add(order)
+            db.flush()
     elif order.store_id != data.store_id:
         raise SyncRejected("This order belongs to another store.")
     elif order.status == "OPEN":
@@ -1560,7 +1563,12 @@ def apply_open_order(db: Session, settings: Settings, payload: dict[str, object]
         if mode_error:
             raise SyncRejected(mode_error)
         line.skip_recipe = skip
-        item = _item(db, order, line, position, opener.id)
+        modifier_delta, _modifiers = menu_service.price_choices(db, product, line.modifiers)
+        combo_delta, _components = combo_service.price_components(db, product, line.components)
+        option = menu_service.resolve_price_option(
+            db, product, line.price_option_id, line.unit_price_cents - modifier_delta - combo_delta
+        )
+        item = _item(db, order, line, position, opener.id, option)
         item.sent_at = _aware(line.sent_at)
         item.voided_at = _aware(line.voided_at)
         item.void_reason = line.void_reason

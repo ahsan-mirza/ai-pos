@@ -358,6 +358,7 @@ pub fn note_remote(db: &Db, notice: &Value) -> Result<(), String> {
             params![return_id, sale_id, serialized, auth::now_secs()],
         )
         .map_err(|err| err.to_string())?;
+        crate::local_bills::record_return(tx, &return_id, &payload, &occurred, "synced")?;
         Ok(())
     })
 }

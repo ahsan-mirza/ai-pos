@@ -75,6 +75,8 @@ export interface ServerSale {
   due_balance_cents?: number;
   tenders?: { method: string; amount_cents: number }[];
   created_at: string;
+  discount_cents?: number;
+  sync_status?: string;
 }
 
 export interface BillFilters {
@@ -172,7 +174,7 @@ export function billFromServer(sale: ServerSale, signedInId: string, signedInNam
     paymentMethod: sale.payment_method,
     channel: channelLabel(sale.sale_type),
     subtotalCents: sale.subtotal_cents,
-    discountCents: 0,
+    discountCents: sale.discount_cents ?? 0,
     taxCents: sale.tax_cents,
     totalCents: sale.total_cents,
     paidCents,
@@ -188,8 +190,8 @@ export function billFromServer(sale: ServerSale, signedInId: string, signedInNam
       lineCents: item.line_total_cents,
     })),
     tenders,
-    source: "server",
-    sync: "synced",
+    source: sale.sync_status === "pending" ? "register" : "server",
+    sync: sale.sync_status === "pending" ? "pending" : "synced",
     activity: [{ at: sale.created_at, label: `Invoice ${invoice} saved` }],
   };
 }

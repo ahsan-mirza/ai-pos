@@ -46,11 +46,16 @@ pub enum LinkState {
     Offline,
     Reconnecting,
     NotActivated,
+    /// The server answered, and it refused this register's key.
+    Revoked,
 }
 
-pub fn link_state(activated: bool, reachable: bool, syncing: bool) -> LinkState {
+pub fn link_state(activated: bool, reachable: bool, syncing: bool, revoked: bool) -> LinkState {
     if !activated {
         return LinkState::NotActivated;
+    }
+    if revoked {
+        return LinkState::Revoked;
     }
     if syncing && !reachable {
         return LinkState::Reconnecting;
@@ -72,6 +77,7 @@ pub fn link_message(state: LinkState, kind: EndpointKind) -> &'static str {
     match state {
         LinkState::Online => "The register can reach its configured server. A submitted change is synchronized only after the server accepts it.",
         LinkState::Reconnecting => "Reconnecting. Local POS operations remain available. Pending changes stay queued until the server accepts them.",
+        LinkState::Revoked => "This register's key was revoked. Activate it again with a new key. Sales already saved on this register stay here.",
         LinkState::Offline | LinkState::NotActivated => OFFLINE_NOTICE,
     }
 }
@@ -93,9 +99,11 @@ mod tests {
         assert!(!may_probe(EndpointKind::Invalid));
         assert_eq!(link_message(LinkState::Offline, EndpointKind::Insecure), OFFLINE_NOTICE);
         assert!(link_message(LinkState::Online, EndpointKind::Insecure).contains("reach its configured server"));
-        assert_eq!(link_state(true, false, true), LinkState::Reconnecting);
-        assert_eq!(link_state(true, false, false), LinkState::Offline);
-        assert_eq!(link_state(false, false, false), LinkState::NotActivated);
+        assert_eq!(link_state(true, false, true, false), LinkState::Reconnecting);
+        assert_eq!(link_state(true, false, false, false), LinkState::Offline);
+        assert_eq!(link_state(true, true, false, true), LinkState::Revoked);
+        assert_eq!(link_state(false, false, false, false), LinkState::NotActivated);
+        assert!(link_message(LinkState::Revoked, EndpointKind::Insecure).contains("revoked"));
         assert!(link_message(LinkState::Offline, EndpointKind::Https).contains("working offline"));
         assert!(!link_message(LinkState::Offline, EndpointKind::Development).contains("localhost:8000"));
     }

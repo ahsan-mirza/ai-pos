@@ -38,8 +38,8 @@ afterEach(() => installWindow());
 
 describe("shared settings entry", () => {
   it("keeps one drawer control class for the navbar", () => {
-    expect(drawerButtonClass).toContain("h-10");
-    expect(drawerButtonClass).toContain("w-10");
+    expect(drawerButtonClass).toContain("h-8");
+    expect(drawerButtonClass).toContain("w-8");
     expect(drawerButtonClass).toContain("rounded-full");
     expect(drawerButtonClass).toContain("disabled:opacity-40");
   });

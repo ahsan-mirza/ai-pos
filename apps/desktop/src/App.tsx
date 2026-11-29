@@ -34,7 +34,7 @@ import { VirtualKeyboardProvider } from "./hooks/useVirtualKeyboard";
 import { env } from "./config/env";
 import { CatalogSkeleton } from "./features/checkout/CatalogSkeleton";
 import { syncBusinessCurrency } from "./features/checkout/currency";
-import { useAutoReconnect } from "./features/sync/autoReconnect";
+import { REGISTER_REVOKED_EVENT, useAutoReconnect } from "./features/sync/autoReconnect";
 import { inTauri, openDemoSession, takeDemoNotice } from "./lib/tauri";
 
 const customerDisplay = new URLSearchParams(window.location.search).get("display") === "1";
@@ -50,7 +50,7 @@ function BootCatalog({ density, framed = false }: { density: CatalogDensity; fra
     <div className="flex h-screen bg-slate-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
       <div className="hidden w-72 shrink-0 border-e border-zinc-200 md:block dark:border-zinc-800" />
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="h-16 shrink-0 border-b border-zinc-200 dark:border-zinc-800" />
+        <div className="h-9 shrink-0 border-b border-zinc-200 dark:border-zinc-800" />
         {grid}
       </div>
     </div>
@@ -99,6 +99,12 @@ function RegisterApp() {
   const { foodAndBeverage, enabled, profile } = useCapabilities();
   const { density } = useRegisterLayout();
   useAutoReconnect();
+
+  useEffect(() => {
+    const open = () => setActivating(true);
+    window.addEventListener(REGISTER_REVOKED_EVENT, open);
+    return () => window.removeEventListener(REGISTER_REVOKED_EVENT, open);
+  }, []);
 
   const laundryBusiness = profile === "laundry";
   useEffect(() => {
@@ -193,7 +199,17 @@ function RegisterApp() {
 
   let screen: ReactNode;
   if (needsActivation() || activating) {
-    screen = <ActivationScreen onCancel={needsActivation() ? undefined : () => setActivating(false)} />;
+    screen = (
+      <ActivationScreen
+        onCancel={
+          needsActivation()
+            ? undefined
+            : () => {
+                setActivating(false);
+              }
+        }
+      />
+    );
   } else if (!ready) {
     screen = <BootCatalog density={density} />;
   } else if (session === null && terminal()?.demo === true) {

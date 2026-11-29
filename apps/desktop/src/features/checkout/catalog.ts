@@ -161,7 +161,7 @@ export async function readCatalogRevision(): Promise<string | null> {
   try {
     if (inTauri()) return await readDesktopRevision();
     const body = await fetchCatalogRevision();
-    return `${body.updated_at ?? ""}:${body.count}`;
+    return `${body.updated_at ?? ""}:${body.count}:${body.stock_updated_at ?? ""}`;
   } catch {
     return null;
   }

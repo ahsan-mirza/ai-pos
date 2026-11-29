@@ -949,6 +949,28 @@ pub fn feed_rows(width_dots: u32) -> u32 {
 /// Dots kept clear of the roll edge. The head does not ink the first few millimetres, which cut off the first letter.
 pub const SIDE_INSET: i32 = 36;
 
+/// Device pixels for a 203 dpi raster on the driver's page. 576 dots stays 80 mm; it is not drawn as 384.
+pub fn placed_destination(page_w: i32, page_h: i32, src_w: u32, src_h: u32, dpi: i32) -> (i32, i32, i32, i32) {
+    let (mut dest_w, mut dest_h) = gdi_destination(src_w, src_h, dpi, page_w);
+    let dpi = if dpi <= 0 { 203 } else { dpi };
+    let inset = ((i64::from(SIDE_INSET) * i64::from(dpi) + 101) / 203)
+        .clamp(0, i64::from(page_w.max(1)) / 5) as i32;
+    let usable_w = (page_w - inset * 2).max(1);
+    let usable_h = page_h.max(1);
+    if dest_w > usable_w && dest_w > 0 {
+        dest_h = ((i64::from(dest_h) * i64::from(usable_w)) / i64::from(dest_w)).max(1) as i32;
+        dest_w = usable_w;
+    }
+    if dest_h > usable_h && dest_h > 0 {
+        dest_w = ((i64::from(dest_w) * i64::from(usable_h)) / i64::from(dest_h)).max(1) as i32;
+        dest_h = usable_h;
+    }
+    dest_w = dest_w.clamp(1, usable_w);
+    dest_h = dest_h.clamp(1, usable_h);
+    let x = inset + (usable_w - dest_w).max(0) / 2;
+    (x, 0, dest_w, dest_h)
+}
+
 /// Where a source bitmap sits on the device page. Both sides get the same inset, and the image starts at the top.
 pub fn centered_dest(page_w: i32, page_h: i32, src_w: i32, src_h: i32) -> (i32, i32, i32, i32) {
     let page_w = page_w.max(1);
@@ -1253,7 +1275,7 @@ fn paint_page(
 ) -> Result<(), String> {
     use windows_sys::Win32::Graphics::Gdi::{
         GetDeviceCaps, SetDIBitsToDevice, SetStretchBltMode, StretchDIBits, BITMAPINFOHEADER, BLACKONWHITE,
-        DIB_RGB_COLORS, HORZRES, RGBQUAD, SRCCOPY, VERTRES,
+        DIB_RGB_COLORS, HORZRES, LOGPIXELSX, RGBQUAD, SRCCOPY, VERTRES,
     };
 
     #[repr(C)]
@@ -1288,9 +1310,10 @@ fn paint_page(
     };
     let reported_w = unsafe { GetDeviceCaps(hdc, HORZRES as i32) };
     let reported_h = unsafe { GetDeviceCaps(hdc, VERTRES as i32) };
+    let dpi = unsafe { GetDeviceCaps(hdc, LOGPIXELSX as i32) };
     let page_w = if reported_w > 0 { reported_w } else { width as i32 };
     let page_h = if reported_h > 0 { reported_h } else { height as i32 };
-    let (x, y, dest_w, dest_h) = centered_dest(page_w, page_h, width as i32, height as i32);
+    let (x, y, dest_w, dest_h) = placed_destination(page_w, page_h, width, height, dpi);
     let copied = unsafe {
         SetStretchBltMode(hdc, BLACKONWHITE as i32);
         let drawn = StretchDIBits(
@@ -1406,7 +1429,7 @@ fn wide(value: &str) -> Vec<u16> {
 }
 
 #[cfg(windows)]
-pub fn print_gdi_text(name: &str, text: &str, copies: u32) -> Result<(), String> {
+pub fn print_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> Result<(), String> {
     use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::Graphics::Gdi::{
         CreateDCW, CreateFontW, DeleteDC, DeleteObject, GetDeviceCaps, GetTextExtentPoint32W, GetTextMetricsW,
@@ -1431,7 +1454,8 @@ pub fn print_gdi_text(name: &str, text: &str, copies: u32) -> Result<(), String>
             return Err(format!("{} Windows error {}.", printer_discovery::QUEUE_CLOSED, GetLastError()));
         }
         let height_dots = (lines.len() as u32).saturating_mul(24).saturating_add(LINE_GAP * 2);
-        let devmode = prepare_devmode(handle, printer.as_ptr(), 576, height_dots, true);
+        let paper = if paper_dots <= 384 { 384 } else { 576 };
+        let devmode = prepare_devmode(handle, printer.as_ptr(), paper, height_dots, true);
         let devmode_ptr = devmode
             .as_ref()
             .map(|bytes| bytes.as_ptr() as *const windows_sys::Win32::Graphics::Gdi::DEVMODEW)
@@ -1456,9 +1480,12 @@ pub fn print_gdi_text(name: &str, text: &str, copies: u32) -> Result<(), String>
                 return Err(format!("{TRANSMIT_FAILED} Windows error {}.", GetLastError()));
             }
             let dpi = GetDeviceCaps(hdc, LOGPIXELSY as i32).max(96);
+            let page_w_font = GetDeviceCaps(hdc, HORZRES as i32).max(1);
+            let columns = if paper <= 384 { 32 } else { 48 };
+            let char_w = (page_w_font / columns).max(1);
             let font = CreateFontW(
                 -(dpi * 10 / 72).max(12),
-                0,
+                char_w,
                 0,
                 0,
                 FW_NORMAL as i32,
@@ -1551,7 +1578,7 @@ pub fn print_gdi(_name: &str, _width: u32, _height: u32, _packed: &[u8], _copies
 }
 
 #[cfg(not(windows))]
-pub fn print_gdi_text(_name: &str, _text: &str, _copies: u32) -> Result<(), String> {
+pub fn print_gdi_text(_name: &str, _text: &str, _copies: u32, _paper_dots: u32) -> Result<(), String> {
     Err("Windows driver printing is only available on Windows.".into())
 }
 
@@ -1563,6 +1590,12 @@ mod tests {
     fn custom_roll_size_uses_full_receipt_height() {
         assert_eq!(paper_size_tenths(384, 400).0, 580);
         assert_eq!(paper_size_tenths(576, 800).0, 800);
+        let eighty = placed_destination(640, 2_000, 576, 800, 203);
+        let fifty = placed_destination(420, 2_000, 384, 800, 203);
+        assert!(eighty.2 > fifty.2);
+        assert!(eighty.2 > 384, "80 mm raster must not be drawn at the 58 mm width");
+        assert_eq!(gdi_destination(384, 100, 203, 384).0, 384);
+        assert_eq!(gdi_destination(576, 100, 203, 576).0, 576);
         assert!(paper_size_tenths(576, 800).1 > paper_size_tenths(576, 200).1);
         assert!(paper_size_tenths(576, 4_000).1 > 3_000);
         assert_eq!(roll_page(1_000), vec![(0, 1_000)]);

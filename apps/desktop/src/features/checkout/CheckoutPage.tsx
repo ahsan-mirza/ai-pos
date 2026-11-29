@@ -92,6 +92,7 @@ import {
   priceOptionOf,
   allocateOrderTag,
   isPlaceholderTag,
+  occupyAreas,
   openSession,
   packAddress,
   unpackAddress,
@@ -208,6 +209,26 @@ function tierPreview(product: ProductUpsert, tier: PriceTier): TierPreview | nul
   };
 }
 
+function portionOf(item: {
+  price_option_id?: string | null;
+  price_option_name?: string | null;
+  price_option_cents?: number | null;
+}): { priceOption: { id: string; name: string; price_cents: number } } | Record<string, never> {
+  if (!item.price_option_id || !item.price_option_name || item.price_option_cents == null) return {};
+  return {
+    priceOption: { id: item.price_option_id, name: item.price_option_name, price_cents: item.price_option_cents },
+  };
+}
+
+function portionJson(item: {
+  price_option_id?: string | null;
+  price_option_name?: string | null;
+  price_option_cents?: number | null;
+}): string | null {
+  const portion = portionOf(item);
+  return "priceOption" in portion ? JSON.stringify(portion.priceOption) : null;
+}
+
 /** Catalog row for a dish already on a table, or a stand-in when this register has not synced that product yet. */
 function dishProduct(
   item: { product_id: string; product_name: string; unit_price_cents: number },
@@ -260,9 +281,9 @@ function withPending(state: CartState, items: SessionItem[], products: ProductUp
 }
 
 const headerChip =
-  "inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-zinc-200 bg-white px-2.5 text-xs font-semibold text-zinc-700 transition-colors hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800";
+  "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-zinc-200 bg-white px-2.5 text-xs font-semibold text-zinc-700 transition-colors hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800";
 const headerIcon =
-  "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-600 transition-colors hover:border-primary-500 hover:text-primary-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200";
+  "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-600 transition-colors hover:border-primary-500 hover:text-primary-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200";
 
 export function CheckoutPage({ session }: CheckoutPageProps) {
   const currency = useBusinessCurrency();
@@ -362,6 +383,13 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
   const [deliveryPay, setDeliveryPay] = useState<null | "now" | "credit" | "cod">(null);
   const [tableSession, setTableSession] = useState<TableSession | null>(null);
   const [floorAreas, setFloorAreas] = useState<DiningArea[]>([]);
+  const persistTicket = (row: TableSession) =>
+    saveSession(row, session.user.id).then((saved) => {
+      if (saved.order_mode === "dine_in" && saved.status !== "CLOSED") {
+        setFloorAreas((areas) => occupyAreas(areas, [saved]));
+      }
+      return saved;
+    });
   const sessionRef = useRef<TableSession | null>(null);
   const restoredTicket = useRef(false);
   const tableIdRef = useRef<string | null>(null);
@@ -753,7 +781,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
     void allocateOrderTag({ sessionId: current.id, storeId: current.store_id, mode: current.order_mode }).then(async (tag) => {
       if (cancelled || sessionRef.current?.id !== current.id) return;
       if (!isPlaceholderTag(sessionRef.current.table_number)) return;
-      const saved = await saveSession({ ...sessionRef.current, table_number: tag });
+      const saved = await persistTicket({ ...sessionRef.current, table_number: tag });
       if (cancelled || sessionRef.current?.id !== saved.id) return;
       sessionRef.current = saved;
       setTableSession(saved);
@@ -768,7 +796,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
     const current = sessionRef.current;
     const next = mirrorCart(current, cart.lines);
     if (JSON.stringify(next.items) === JSON.stringify(current.items)) return;
-    void saveSession(next).then((saved) => {
+    void persistTicket(next).then((saved) => {
       sessionRef.current = saved;
       setTableSession(saved);
     });
@@ -915,6 +943,8 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
               components: item.components ?? [],
               orderItemId: item.id,
               skipRecipe: item.skip_recipe === true,
+              unitPriceCents: item.unit_price_cents,
+              ...portionOf(item),
             },
           ]
         : [];
@@ -933,7 +963,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
     current?.items.some((item) => item.kitchen_status === "SENT_TO_KDS" || item.kitchen_status === "SERVED") ?? false;
 
   const commitService = async (next: TableSession, tableId: string | null) => {
-    const saved = await saveSession(next);
+    const saved = await persistTicket(next);
     sessionRef.current = saved;
     setTableSession(saved);
     tableIdRef.current = tableId;
@@ -956,7 +986,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
       const revised = { ...saved, server_order_id: updated.id, server_revision: updated.revision };
       sessionRef.current = revised;
       setTableSession(revised);
-      return await saveSession(revised);
+      return await persistTicket(revised);
     } catch (caught) {
       if (caught instanceof OrderRequestError && caught.offline) {
         await queueOfflineOrder(
@@ -1000,7 +1030,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
     setTableSession(sent);
     dispatch({ type: "clear" });
     const fired = await dispatchKitchen(sent, session.user.id, tableIdRef.current, fresh);
-    const saved = await saveSession(fired);
+    const saved = await persistTicket(fired);
     sessionRef.current = saved;
     setTableSession(saved);
     setNotice("Round sent to the kitchen. The table stays open for the next round.");
@@ -1048,7 +1078,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
       const billed = { ...current, status: "BILL_PRINTED" as const };
       sessionRef.current = billed;
       setTableSession(billed);
-      void saveSession(billed);
+      void persistTicket(billed);
     }
     await charge();
   };
@@ -1839,6 +1869,8 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                         guestName: previous.guest_name,
                         address: previous.address,
                         phone: previous.phone,
+                        tableId,
+                        userId: session.user.id,
                         existing: previous,
                       }),
                       cartRef.current.lines,
@@ -1847,7 +1879,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                       await commitService(opened, tableId);
                       setNotice(`${tableNumber} is seated. This order is now dine-in.`);
                     } catch (caught) {
-                      const restored = await saveSession(previous);
+                      const restored = await persistTicket(previous);
                       sessionRef.current = restored;
                       setTableSession(restored);
                       setOrderMode(previous.order_mode);
@@ -1858,7 +1890,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                   if (previous && previous.table_number !== tableNumber) {
                     const mirrored = mirrorCart(previous, cartRef.current.lines);
                     sessionRef.current = mirrored;
-                    await saveSession(mirrored);
+                    await persistTicket(mirrored);
                   }
                   const rows = await listSessions(store.id);
                   const existing =
@@ -1879,6 +1911,8 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                     mode: "dine_in",
                     tableNumber,
                     guestCount: order?.covers || guestCount,
+                    tableId,
+                    userId: session.user.id,
                     existing,
                   });
                   const unpaid = order ? unpaidItems(order) : [];
@@ -1892,6 +1926,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                     modifiers_json: JSON.stringify(item.modifiers ?? []),
                     kitchen_status: "SENT_TO_KDS",
                     skip_recipe: item.skip_recipe === true,
+                    price_option_json: portionJson(item),
                   }));
                   const pending = (existing?.items ?? []).filter(
                     (item) => item.kitchen_status === "PENDING" && !sent.some((row) => row.id === item.id),
@@ -1902,7 +1937,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                     server_revision: order?.revision ?? opened.server_revision,
                     items: [...sent, ...pending],
                   };
-                  const saved = await saveSession(nextSession);
+                  const saved = await persistTicket(nextSession);
                   sessionRef.current = saved;
                   setTableSession(saved);
                   tableIdRef.current = tableId;
@@ -1914,6 +1949,8 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                     orderItemId: item.id,
                     instruction: item.note ?? undefined,
                     skipRecipe: item.skip_recipe === true,
+                    unitPriceCents: item.unit_price_cents,
+                    ...portionOf(item),
                   }));
                   const loaded =
                     ordered.length > 0 ? applyCart(emptyCart, { type: "load_order", lines: ordered }) : applyCart(emptyCart, { type: "clear" });
@@ -1939,8 +1976,8 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                     setSettlement(null);
                     setNotice(
                       kitchenOn
-                        ? `${tableNumber} is free. Add dishes, then send a round or pay.`
-                        : `${tableNumber} is free. Add dishes, then pay.`,
+                        ? `${tableNumber} is seated. Add dishes, then send a round or pay.`
+                        : `${tableNumber} is seated. Add dishes, then pay.`,
                     );
                   }
                 })();
@@ -1968,7 +2005,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                   })
                   .catch((caught) => {
                     if (previous) {
-                      void saveSession(previous).then((restored) => {
+                      void persistTicket(previous).then((restored) => {
                         sessionRef.current = restored;
                         setTableSession(restored);
                         setOrderMode(previous.order_mode);
@@ -1981,9 +2018,9 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
           ) : null}
           </div>
 
-          <div className="custom-scrollbar min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-2">
+          <div className="custom-scrollbar min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 py-1.5">
           <div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
               <div className="min-w-0 flex-1">
                 <SearchInput
                   id="product-search"

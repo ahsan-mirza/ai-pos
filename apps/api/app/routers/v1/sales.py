@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -24,8 +25,19 @@ def list_sales(
     settings: Annotated[Settings, Depends(get_settings)],
     principal: CanRead,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    updated_after: Annotated[datetime | None, Query()] = None,
+    invoice: Annotated[str | None, Query(max_length=40)] = None,
+    branch_id: Annotated[uuid.UUID | None, Query()] = None,
 ) -> list[SaleOut]:
-    return catalog_service.list_sales(db, settings, limit=limit, store_scope=principal.store_id)
+    return catalog_service.list_sales(
+        db,
+        settings,
+        limit=limit,
+        store_scope=principal.store_id,
+        updated_after=updated_after,
+        invoice=invoice,
+        branch_id=branch_id,
+    )
 
 
 @router.get("/{sale_id}/invoice.pdf", response_class=Response)
