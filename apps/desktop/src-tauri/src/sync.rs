@@ -53,6 +53,8 @@ pub struct SyncReport {
     pub applied: i64,
     pub duplicates: i64,
     pub message: String,
+    /// Product, menu, or floor rows written by this flush's catalogue pull.
+    pub catalogue_changes: i64,
 }
 
 enum PushError {
@@ -268,10 +270,19 @@ pub fn flush(db: &Db, config: &DesktopConfig) -> Result<SyncReport, String> {
 
     // The sale queue is already marked. A missing first snapshot is reported.
     // A later pull miss stays on the cursor and retries on the next flush.
+    let mut catalogue_changes: usize = 0;
     let catalogue_note = if db.bootstrap_cursor()?.is_none() {
-        refresh_catalogue(config, db).err()
+        match refresh_catalogue(config, db) {
+            Ok(count) => {
+                catalogue_changes = count;
+                None
+            }
+            Err(reason) => Some(reason),
+        }
     } else {
-        let _ = refresh_catalogue(config, db);
+        if let Ok(count) = refresh_catalogue(config, db) {
+            catalogue_changes = count;
+        }
         None
     };
 
@@ -306,6 +317,7 @@ pub fn flush(db: &Db, config: &DesktopConfig) -> Result<SyncReport, String> {
         applied,
         duplicates,
         message,
+        catalogue_changes: catalogue_changes as i64,
     })
 }
 
@@ -324,21 +336,25 @@ fn catalogue_must_restart(reason: &str) -> bool {
 
 /// First contact takes the signed snapshot. Later flushes take the cursor page.
 /// Both commit menu, floor, and the cursor in one database transaction.
-fn refresh_catalogue(config: &DesktopConfig, db: &Db) -> Result<(), String> {
+/// The count is how many pull rows were applied, so the register can repaint the menu at once.
+fn refresh_catalogue(config: &DesktopConfig, db: &Db) -> Result<usize, String> {
     let catalogue = (|| {
         if db.bootstrap_cursor()?.is_none() {
             bootstrap_catalogue(config, db)?;
-        } else if let Err(reason) = pull_catalogue(config, db) {
-            // A cursor bound to a retired till, or a gap in the feed, cannot move forward.
-            // Drop it and take a fresh snapshot instead of keeping yesterday's catalogue.
-            if catalogue_must_restart(&reason) {
-                db.forget_bootstrap_cursor()?;
-                bootstrap_catalogue(config, db)?;
-            } else {
-                return Err(reason);
+            Ok(1)
+        } else {
+            match pull_catalogue(config, db) {
+                Ok(count) => Ok(count),
+                // A cursor bound to a retired till, or a gap in the feed, cannot move forward.
+                // Drop it and take a fresh snapshot instead of keeping yesterday's catalogue.
+                Err(reason) if catalogue_must_restart(&reason) => {
+                    db.forget_bootstrap_cursor()?;
+                    bootstrap_catalogue(config, db)?;
+                    Ok(1)
+                }
+                Err(reason) => Err(reason),
             }
         }
-        Ok(())
     })();
     // The selling screen reads the assembled modifier document. Refresh it from the same API
     // after the signed rows commit, and keep the previous document if this call misses.
@@ -414,10 +430,31 @@ pub fn fetch_products(config: &DesktopConfig) -> Result<Vec<ProductRow>, String>
         if !status.is_success() {
             return Err(error_message(&body, status.as_u16()));
         }
-        let page: Vec<RemoteProduct> =
-            serde_json::from_str(&body).map_err(|err| err.to_string())?;
-        let full = page.len() == CATALOG_PAGE;
-        after = page.last().map(|item| item.row.id.clone());
+        let raw: Vec<serde_json::Value> = serde_json::from_str(&body).map_err(|err| err.to_string())?;
+        let received = raw.len();
+        let next_after = raw.last().and_then(|item| item.get("id").and_then(|value| value.as_str()).map(str::to_string));
+        let mut page = Vec::with_capacity(received);
+        for mut item in raw {
+            if let Some(object) = item.as_object_mut() {
+                let missing_store = object
+                    .get("store_id")
+                    .and_then(|value| value.as_str())
+                    .map(str::is_empty)
+                    .unwrap_or(true);
+                if missing_store && !config.store_id.is_empty() {
+                    object.insert("store_id".to_string(), serde_json::Value::String(config.store_id.clone()));
+                }
+            }
+            // One dish the till cannot read stays off this page. The rest of the menu still loads.
+            if let Ok(row) = serde_json::from_value::<RemoteProduct>(item) {
+                page.push(row);
+            }
+        }
+        if received > 0 && page.is_empty() {
+            return Err("The catalogue page could not be read.".into());
+        }
+        let full = received == CATALOG_PAGE;
+        after = next_after;
         products.extend(page.into_iter().map(|item| {
             let mut row = item.row;
             row.stock_quantity = (row.stock_quantity - item.quantity_reserved).max(0);

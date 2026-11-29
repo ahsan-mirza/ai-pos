@@ -7,13 +7,11 @@ export function registerStatus(status: string | null | undefined): { label: stri
   return { label: "Activation pending", live: false };
 }
 
-/** Same series rule as the API: letters and digits from the branch code and the register code. */
-export function invoiceSeriesPreview(storeCode: string, registerCode: string): string {
-  const series = (value: string) => {
-    const parts = value.toUpperCase().match(/[A-Z0-9]+/g);
-    return parts && parts.length > 0 ? parts.join("-") : "STORE";
-  };
-  return `${series(storeCode)}-${series(registerCode)}`;
+/** First letter of the business name, then the till code. `badr-al-madinah` + `R01` is `B-R01`. */
+export function invoiceSeriesPreview(businessName: string, registerCode: string): string {
+  const initial = businessName.match(/[A-Za-z]/)?.[0].toUpperCase() ?? "X";
+  const till = registerCode.toUpperCase().match(/[A-Z0-9]+/g)?.join("-") || "TILL";
+  return `${initial}-${till}`;
 }
 
 export function seatSummary(capacity: RegisterCapacity): string {

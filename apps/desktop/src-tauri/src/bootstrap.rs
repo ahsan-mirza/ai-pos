@@ -46,6 +46,31 @@ mod tests {
     }
 
     #[test]
+    fn a_new_dish_from_the_change_feed_is_stored_for_the_register() {
+        let (db, path) = open("new-dish");
+        db.stage_products(1, &[("p1".into(), product("p1", "Daal", 4))]).unwrap();
+        db.activate_bootstrap(1, 1, "cursor-1", None).unwrap();
+        let change = r#"{"id":"dish-1","sku":"CHK-KAR","barcode":"200","name":"Chicken Karahi","category":"Karahi","price_cents":1200,"currency":"AED","is_serialized":false,"is_active":true,"stock_quantity":0,"stock_authoritative":false}"#;
+        db.apply_catalogue_pull(
+            "branch-a",
+            &[(1, "products".into(), "upsert".into(), "dish-1".into(), Some(change.into()))],
+            "cursor-2",
+        )
+        .unwrap();
+        let dish = db
+            .list_products()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == "dish-1")
+            .expect("new dish");
+        assert_eq!(dish.name, "Chicken Karahi");
+        assert_eq!(dish.store_id, "branch-a");
+        assert!(dish.is_active);
+        assert_eq!(db.list_products().unwrap().len(), 2);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn a_short_download_does_not_replace_products_or_the_queue() {
         let (db, path) = open("short");
         db.stage_products(1, &[("p1".into(), product("p1", "Milk", 4))]).unwrap();

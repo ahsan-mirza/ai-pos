@@ -268,7 +268,7 @@ function CreateRegisterModal({
   const [intent, setIntent] = useState<"choose" | "same" | "other">("choose");
 
   const branch = stores.find((store) => store.id === storeId);
-  const series = invoiceSeriesPreview(branch?.code ?? "", code.trim() || "R01");
+  const series = invoiceSeriesPreview(branch?.name || branch?.code || "", code.trim() || "R01");
   const full = capacity?.available === 0;
 
   const save = async () => {

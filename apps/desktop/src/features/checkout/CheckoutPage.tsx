@@ -77,7 +77,7 @@ import { CartList } from "./CartList";
 import { CategoryScroller } from "./CategoryScroller";
 import { GrocerySuggestions } from "./GrocerySuggestions";
 import { CheckoutSidebar } from "./CheckoutSidebar";
-import { CATALOGUE_SYNC_EVENT, loadCatalog, localCatalog, mergeCatalog, openingCatalog, store, useCatalogUpdates, type Catalog } from "./catalog";
+import { CATALOGUE_SYNC_EVENT, catalogAfterFailure, catalogAfterRefresh, loadCatalog, localCatalog, openingCatalog, sellableProductCount, store, useCatalogUpdates, type Catalog } from "./catalog";
 import { CancelOrderDialog } from "./fnb/CancelOrderDialog";
 import { needsCancelApproval, sessionCancelStage } from "./fnb/cancelOrder";
 import { OrderModeBar } from "./fnb/OrderModeBar";
@@ -502,11 +502,12 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
   const catalogSummary = useMemo(() => {
     if (searching) return "Searching…";
     if (syncingCatalog) return "Syncing catalogue…";
-    const count = `${visibleHits.length} ${visibleHits.length === 1 ? "product" : "products"}`;
+    const counted = debouncedQuery.trim() === "" && category === null ? sellableProductCount(catalog.products) : visibleHits.length;
+    const count = `${counted} ${counted === 1 ? "product" : "products"}`;
     const match = debouncedQuery.trim() !== "" ? ` matching "${debouncedQuery.trim()}"` : "";
     const scope = category ? ` in ${category}` : "";
     return `${count}${match}${scope}`;
-  }, [searching, syncingCatalog, catalog.products.length, visibleHits.length, debouncedQuery, category]);
+  }, [searching, syncingCatalog, catalog.products, visibleHits.length, debouncedQuery, category]);
   useEffect(() => {
     setCatalogSummary(catalogSummary);
   }, [catalogSummary, setCatalogSummary]);
@@ -560,23 +561,14 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
         setCatalogLoaded(true);
       }
       const next = await loadCatalog();
-      if (next.unchanged) {
-        setCatalog((current) => {
-          if (current.products.length > 0) return { ...current, source: "api", message: null };
-          return next.products.length > 0 ? next : (local ?? current);
-        });
-        return;
-      }
-      setCatalog((current) => mergeCatalog(current.products, next));
+      setCatalog((current) => {
+        const refreshed = catalogAfterRefresh(current.products, next);
+        if (refreshed.products.length > 0) return refreshed;
+        return local ?? refreshed;
+      });
     } catch (error) {
-      setCatalog((current) =>
-        current.products.length > 0
-          ? { ...current, message: null }
-          : {
-              ...current,
-              message: error instanceof Error ? error.message : "Could not load products.",
-            },
-      );
+      const fallback = await localCatalog();
+      setCatalog((current) => catalogAfterFailure(current.products, fallback, error));
     } finally {
       setSyncingCatalog(false);
       setCatalogLoaded(true);
@@ -591,6 +583,11 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
       return { ...current, products: current.products.map((product) => ({ ...product, currency })) };
     });
   }, [currency]);
+
+  useEffect(() => {
+    if (view !== "checkout") return;
+    void reloadCatalog();
+  }, [view, reloadCatalog]);
 
   useEffect(() => {
     void reloadCatalog();

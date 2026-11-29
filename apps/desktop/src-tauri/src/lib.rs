@@ -1307,7 +1307,7 @@ async fn refresh_products(
     let expected = saved_terminal(&state).ok().map(|saved| expected_binding(&saved));
     let snapshot =
         tauri::async_runtime::spawn_blocking(move || -> Result<CatalogSnapshot, String> {
-            let cached = db.list_products()?;
+            let cached = db.list_products().unwrap_or_default();
             // One small cursor check. A matching cursor skips the full catalogue download and the
             // delete-and-insert that rewrites the search index. A missed cursor uses what is already
             // on disk instead of waiting out a second, longer download.
@@ -1324,7 +1324,15 @@ async fn refresh_products(
                     }
                     match sync::fetch_products(&config) {
                         Ok(products) => {
-                            db.replace_products(&products)?;
+                            if let Err(reason) = db.replace_products(&products) {
+                                // The grid still paints the download. SQLite keeps the previous rows.
+                                return Ok(CatalogSnapshot {
+                                    products,
+                                    source: "cache",
+                                    message: Some(reason),
+                                    unchanged: false,
+                                });
+                            }
                             let _ = db.set_local_meta("catalog_revision", &revision);
                             if let Some(expected) = expected.as_ref() {
                                 // A feed error leaves the catalogue in place. An invalid manifest is not installed.

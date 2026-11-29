@@ -368,7 +368,7 @@ class SalePayload(ApiModel):
     credit_override: CreditOverridePayload | None = None
     # When the register rang the sale up; defaults to the sync event's occurred_at.
     sold_at: datetime | None = None
-    # The register's own invoice series (e.g. DT-01-R01-000123); the API numbers sales that omit it.
+    # The register's own invoice series (e.g. B-R01-000001); the API numbers sales that omit it.
     invoice_number: str | None = Field(default=None, min_length=3, max_length=40, pattern=r"^[A-Z0-9-]+$")
     shift_id: UUID | None = None
     loyalty_points_redeemed: int | None = Field(default=None, ge=1)

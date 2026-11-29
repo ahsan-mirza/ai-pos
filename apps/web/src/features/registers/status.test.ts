@@ -14,8 +14,8 @@ describe("register status", () => {
 
 describe("invoice series preview", () => {
   it("follows the branch and register codes", () => {
-    expect(invoiceSeriesPreview("DT-01", "R01")).toBe("DT-01-R01");
-    expect(invoiceSeriesPreview("downtown", "front")).toBe("DOWNTOWN-FRONT");
+    expect(invoiceSeriesPreview("badr-al-madinah", "R01")).toBe("B-R01");
+    expect(invoiceSeriesPreview("Downtown", "front")).toBe("D-FRONT");
   });
 });
 

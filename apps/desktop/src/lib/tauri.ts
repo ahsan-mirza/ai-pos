@@ -21,6 +21,8 @@ export interface SyncReport {
   applied: number;
   duplicates: number;
   message: string;
+  /** Rows the catalogue pull wrote. The selling grid re-reads SQLite when this is above zero. */
+  catalogue_changes?: number;
 }
 
 export interface BatchStatus {

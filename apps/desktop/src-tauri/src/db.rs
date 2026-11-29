@@ -396,7 +396,7 @@ impl Db {
         for product in products {
             let mut row = product.clone();
             row.origin = "api".to_string();
-            insert_product(&tx, &row)?;
+            insert_product_available(&tx, &mut row)?;
         }
         tx.commit().map_err(|err| err.to_string())
     }
@@ -904,6 +904,16 @@ impl Db {
                             if let Some(object) = value.as_object_mut() {
                                 object.insert("stock_quantity".into(), serde_json::Value::from(previous));
                             }
+                        }
+                    }
+                    if let Some(object) = value.as_object_mut() {
+                        let missing_store = object
+                            .get("store_id")
+                            .and_then(|item| item.as_str())
+                            .map(str::is_empty)
+                            .unwrap_or(true);
+                        if missing_store && !store_id.is_empty() {
+                            object.insert("store_id".to_string(), serde_json::Value::String(store_id.to_string()));
                         }
                     }
                     let mut product: ProductRow = match serde_json::from_value(value) {
@@ -2417,52 +2427,109 @@ fn json_column<T: serde::de::DeserializeOwned>(
     index: usize,
     fallback: T,
 ) -> rusqlite::Result<T> {
-    let raw: String = row.get(index)?;
+    let raw: Option<String> = row.get(index)?;
+    let Some(raw) = raw.filter(|text| !text.is_empty()) else {
+        return Ok(fallback);
+    };
     Ok(serde_json::from_str(&raw).unwrap_or(fallback))
 }
 
+fn text_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<String> {
+    Ok(row.get::<_, Option<String>>(index)?.unwrap_or_default())
+}
+
+fn opt_text(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Option<String>> {
+    Ok(row.get::<_, Option<String>>(index)?.filter(|text| !text.is_empty()))
+}
+
+fn number_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<i64> {
+    Ok(row.get::<_, Option<i64>>(index)?.unwrap_or(0))
+}
+
+fn flag_column(row: &rusqlite::Row<'_>, index: usize, default_on: bool) -> rusqlite::Result<bool> {
+    Ok(match row.get::<_, Option<i64>>(index)? {
+        Some(value) => value != 0,
+        None => default_on,
+    })
+}
+
+/// One incomplete catalogue row must not reject the rest of the menu.
 fn read_product(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProductRow> {
     Ok(ProductRow {
-        id: row.get(0)?,
-        store_id: row.get(1)?,
-        sku: row.get(2)?,
-        barcode: row.get(3)?,
-        name: row.get(4)?,
-        category: row.get(5)?,
-        price_cents: row.get(6)?,
-        currency: row.get(7)?,
-        is_serialized: row.get::<_, i64>(8)? != 0,
-        stock_quantity: row.get(9)?,
-        model_number: row.get(10)?,
-        brand: row.get(11)?,
-        min_order_quantity: row.get(12)?,
+        id: text_column(row, 0)?,
+        store_id: text_column(row, 1)?,
+        sku: text_column(row, 2)?,
+        barcode: text_column(row, 3)?,
+        name: text_column(row, 4)?,
+        category: text_column(row, 5)?,
+        price_cents: number_column(row, 6)?,
+        currency: text_column(row, 7)?,
+        is_serialized: flag_column(row, 8, false)?,
+        stock_quantity: number_column(row, 9)?,
+        model_number: opt_text(row, 10)?,
+        brand: opt_text(row, 11)?,
+        min_order_quantity: number_column(row, 12)?.max(1),
         sellable_units: json_column(row, 13, piece_only())?,
         prices: json_column(row, 14, empty_list())?,
-        tax_category: row.get(15)?,
-        is_open_price: row.get::<_, i64>(16)? != 0,
-        origin: row.get(17)?,
-        is_service: row.get::<_, i64>(18)? != 0,
-        product_model_id: row.get(19)?,
-        model_name: row.get(20)?,
+        tax_category: {
+            let tax = text_column(row, 15)?;
+            if tax.is_empty() { "STANDARD".to_string() } else { tax }
+        },
+        is_open_price: flag_column(row, 16, false)?,
+        origin: {
+            let origin = text_column(row, 17)?;
+            if origin.is_empty() { "seed".to_string() } else { origin }
+        },
+        is_service: flag_column(row, 18, false)?,
+        product_model_id: opt_text(row, 19)?,
+        model_name: opt_text(row, 20)?,
         variant_attributes: json_column(row, 21, empty_object())?,
-        sold_by_weight: row.get::<_, i64>(22)? != 0,
-        plu_code: row.get(23)?,
-        tare_grams: row.get(24)?,
-        nearest_expiry: row.get(25)?,
+        sold_by_weight: flag_column(row, 22, false)?,
+        plu_code: opt_text(row, 23)?,
+        tare_grams: number_column(row, 24)?,
+        nearest_expiry: opt_text(row, 25)?,
         unit_options: json_column(row, 26, empty_list())?,
-        has_recipe: row.get::<_, i64>(27)? != 0,
-        is_ingredient: row.get::<_, i64>(28)? != 0,
+        has_recipe: flag_column(row, 27, false)?,
+        is_ingredient: flag_column(row, 28, false)?,
         price_lists: json_column(row, 29, empty_list())?,
-        image_url: row.get(30)?,
-        thumb_url: row.get(31)?,
-        season: row.get(32)?,
-        collection: row.get(33)?,
-        gender: row.get(34)?,
+        image_url: opt_text(row, 30)?,
+        thumb_url: opt_text(row, 31)?,
+        season: opt_text(row, 32)?,
+        collection: opt_text(row, 33)?,
+        gender: opt_text(row, 34)?,
         compare_at_cents: row.get(35)?,
-        is_active: row.get::<_, i64>(36)? != 0,
-        price_includes_tax: row.get::<_, i64>(37)? != 0,
-        sell_without_recipe: row.get::<_, i64>(38)? != 0,
+        is_active: flag_column(row, 36, true)?,
+        price_includes_tax: flag_column(row, 37, false)?,
+        sell_without_recipe: flag_column(row, 38, false)?,
     })
+}
+
+/// A shared barcode or SKU must not abort the rest of the catalogue replace.
+fn insert_product_available(conn: &Connection, product: &mut ProductRow) -> Result<(), String> {
+    if product.sku.is_empty() {
+        product.sku = format!("sku-{}", &product.id[..product.id.len().min(8)]);
+    }
+    if product.barcode.is_empty() {
+        product.barcode = format!("bar-{}", &product.id[..product.id.len().min(8)]);
+    }
+    for _ in 0..3 {
+        match insert_product(conn, product) {
+            Ok(()) => return Ok(()),
+            Err(err) if err.contains("UNIQUE") => {
+                let suffix = &product.id[..product.id.len().min(8)];
+                if err.contains("sku") {
+                    product.sku = format!("{}-{suffix}", product.sku);
+                } else if err.contains("barcode") {
+                    product.barcode = format!("{}-{suffix}", product.barcode);
+                } else {
+                    product.sku = format!("{}-{suffix}", product.sku);
+                    product.barcode = format!("{}-{suffix}", product.barcode);
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    insert_product(conn, product)
 }
 
 fn utc_stamp() -> String {
@@ -2511,6 +2578,69 @@ mod idempotency_key_tests {
         assert!(allowed(&sanitize_idempotency_key(&"x".repeat(200))));
         assert_eq!(sanitize_idempotency_key("sale-stuck"), "sale-stuck");
         assert_eq!(sanitize_idempotency_key("sale-1"), "sale-1");
+    }
+}
+
+#[cfg(test)]
+mod product_load_tests {
+    use super::{read_product, Db, ProductRow, PRODUCT_COLUMNS};
+
+    fn sample(id: &str, sku: &str, barcode: &str, name: &str) -> ProductRow {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "store_id": "branch-a",
+            "sku": sku,
+            "barcode": barcode,
+            "name": name,
+            "category": "Karahi",
+            "price_cents": 1200,
+            "currency": "AED",
+            "is_serialized": false,
+            "stock_quantity": 0,
+            "is_active": true
+        }))
+        .expect("product")
+    }
+
+    #[test]
+    fn a_null_column_still_loads_the_dish() {
+        let conn = rusqlite::Connection::open_in_memory().expect("memory");
+        let columns = PRODUCT_COLUMNS.split(',').map(str::trim).collect::<Vec<_>>().join(" TEXT, ");
+        conn.execute_batch(&format!("CREATE TABLE products ({columns} TEXT)")).expect("table");
+        conn.execute(
+            "INSERT INTO products (id, name) VALUES ('dish-1', 'Chicken Karahi')",
+            [],
+        )
+        .expect("insert");
+        let mut statement = conn
+            .prepare(&format!("SELECT {PRODUCT_COLUMNS} FROM products"))
+            .expect("select");
+        let row = statement.query_row([], read_product).expect("read");
+        assert_eq!(row.name, "Chicken Karahi");
+        assert_eq!(row.id, "dish-1");
+        assert!(row.is_active);
+        assert_eq!(row.price_cents, 0);
+        assert_eq!(row.sellable_units, vec!["PIECE".to_string()]);
+    }
+
+    #[test]
+    fn a_shared_barcode_does_not_drop_the_rest_of_the_menu() {
+        let path = std::env::temp_dir().join(format!("axiz-products-{}-{}.db", std::process::id(), line!()));
+        let _ = std::fs::remove_file(&path);
+        let db = Db::open(&path).expect("database");
+        db.replace_products(&[
+            sample("dish-1", "CHK-KAR", "200", "Chicken Karahi"),
+            sample("dish-2", "CHK-HAN", "200", "Chicken White handi"),
+        ])
+        .expect("replace");
+        let names = db
+            .list_products()
+            .expect("list")
+            .into_iter()
+            .map(|row| row.name)
+            .collect::<Vec<_>>();
+        assert_eq!(names, vec!["Chicken Karahi".to_string(), "Chicken White handi".to_string()]);
+        let _ = std::fs::remove_file(&path);
     }
 }
 

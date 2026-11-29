@@ -1719,7 +1719,12 @@ pub fn describe_escpos(bytes: &[u8]) -> String {
 
 pub fn describe_gdi(width: u32, height: u32) -> String {
     let page_rows = height.saturating_add(crate::printer_gdi::LINE_GAP * 2);
-    let (paper_w, paper_h) = crate::printer_gdi::band_paper_tenths(width, page_rows);
+    let form_rows = if width > 384 {
+        crate::printer_gdi::wide_paper_rows(page_rows, width)
+    } else {
+        page_rows
+    };
+    let (paper_w, paper_h) = crate::printer_gdi::band_paper_tenths(width, form_rows);
     format!(
         "GDI one page {width}x{page_rows}, {} dot margin, {} dot side inset, paper {paper_w}x{paper_h} tenths. No raw ESC/POS. No drawer pulse.",
         crate::printer_gdi::LINE_GAP,

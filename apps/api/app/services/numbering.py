@@ -37,12 +37,30 @@ def series_code(code: str) -> str:
     return "-".join(re.findall(r"[A-Z0-9]+", code.upper())) or "STORE"
 
 
+def business_initial(*sources: str) -> str:
+    """First letter of the tenant business name. `badr-al-madinah` numbers as `B`."""
+    for source in sources:
+        match = re.search(r"[A-Za-z]", source or "")
+        if match:
+            return match.group(0).upper()
+    return "X"
+
+
 def format_number(prefix: str, value: int) -> str:
     return f"{prefix}-{value:06d}"
 
 
 def device_prefix(store: Store, device: Device, doc_type: str) -> str:
-    return f"{series_code(store.code)}-{series_code(device.code)}{DEVICE_SUFFIX[doc_type]}"
+    from app.tenancy.context import current_tenant
+
+    ref = current_tenant()
+    initial = business_initial(
+        ref.name if ref is not None else "",
+        ref.slug if ref is not None else "",
+        store.name,
+        store.code,
+    )
+    return f"{initial}-{series_code(device.code)}{DEVICE_SUFFIX[doc_type]}"
 
 
 def _still_owns_series(db: Session, device_id: uuid.UUID, doc_type: str, prefix: str) -> bool:
@@ -94,7 +112,7 @@ def accept_register_number(
     """Validates a number a register issued and advances its series. `taken` says the number is already used."""
     match = NUMBER.fullmatch(number)
     if match is None:
-        raise SyncRejected("Document numbers look like DT-01-R01-000123.")
+        raise SyncRejected("Document numbers look like B-R01-000001.")
     if taken:
         raise SyncRejected(f"Document number {number} is already used.")
     prefix, value = match.group("prefix"), int(match.group("value"))

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { env } from "../../config/env";
 import { beginSync, noteSyncCounts } from "../../lib/syncActivity";
 import { flushSync, inTauri, pendingCount, rejectedCount, type SyncReport } from "../../lib/tauri";
+import { requestCatalogueSync } from "./catalog";
 import { syncBusinessCurrency } from "./currency";
 
 const idle: SyncReport = {
@@ -27,6 +28,7 @@ export function useSyncEngine(pulse: number) {
         if (!cancelled) {
           setReport(next);
           noteSyncCounts({ pending: next.pending });
+          if ((next.catalogue_changes ?? 0) > 0) requestCatalogueSync();
         }
       } catch (error) {
         const pending = await pendingCount().catch(() => waiting);

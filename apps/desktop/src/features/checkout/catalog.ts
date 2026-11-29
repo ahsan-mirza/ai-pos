@@ -54,6 +54,53 @@ export function mergeCatalog(current: readonly ProductUpsert[], next: Catalog): 
   return next;
 }
 
+/** True when the selling grid is already showing this catalogue, in the same order. */
+export function sameCatalogue(current: readonly ProductUpsert[], next: readonly ProductUpsert[]): boolean {
+  if (current.length !== next.length) return false;
+  for (let index = 0; index < current.length; index += 1) {
+    const left = current[index];
+    const right = next[index];
+    if (!left || !right) return false;
+    if (
+      left.id !== right.id ||
+      left.name !== right.name ||
+      left.price_cents !== right.price_cents ||
+      left.category !== right.category ||
+      left.sku !== right.sku ||
+      left.is_active !== right.is_active ||
+      left.is_ingredient !== right.is_ingredient
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * A matching server cursor still carries the SQLite rows a background pull just wrote.
+ * Paint those rows when they differ. Keep the on-screen list only when it is the same catalogue.
+ */
+export function catalogAfterRefresh(current: readonly ProductUpsert[], next: Catalog): Catalog {
+  if (next.unchanged && sameCatalogue(current, next.products)) {
+    return { products: [...current], source: next.source, message: null, unchanged: true };
+  }
+  if (next.unchanged) return { ...next, unchanged: false };
+  return mergeCatalog(current, next);
+}
+
+/** A failed refresh keeps the dishes already stored on this till. The sale queue is not involved. */
+export function catalogAfterFailure(current: readonly ProductUpsert[], local: Catalog | null, error: unknown): Catalog {
+  if (current.length > 0) return { products: [...current], source: "cache", message: null };
+  if (local && local.products.length > 0) return { ...local, message: null };
+  const message = error instanceof Error ? error.message : typeof error === "string" && error.trim() ? error : "Could not load products.";
+  return { products: [], source: "cache", message };
+}
+
+/** Active dishes the order grid can sell. The status bar uses this count. */
+export function sellableProductCount(products: readonly ProductUpsert[]): number {
+  return products.filter((product) => product.is_active !== false && !product.is_ingredient && product.sku !== GIFT_CARD_SKU).length;
+}
+
 function cacheKey(): string {
   return `${CACHE_PREFIX}${store.id}`;
 }
@@ -187,6 +234,8 @@ export function requestCatalogueSync(): void {
   }
   catalogueSyncing = true;
   catalogueSyncAgain = false;
+  // The selling grid re-reads SQLite immediately. Menu and currency refresh in the same turn.
+  window.dispatchEvent(new CustomEvent(CATALOGUE_SYNC_EVENT));
   void (async () => {
     try {
       await syncBusinessCurrency().catch(() => undefined);

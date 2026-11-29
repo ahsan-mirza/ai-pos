@@ -58,7 +58,7 @@ def test_release_frees_the_seat_and_keeps_history(client, session: Session, monk
     headers, user_id = admin(client)
     monkeypatch.setattr("app.console.plan_limits.limit_value", _cap_one)
     key, till = _create(client, headers, "REL1")
-    invoice = "DT-01-REL1-000001"
+    invoice = "D-REL1-000001"
     pushed = client.post(
         "/api/v1/sync/push",
         headers={"X-Api-Key": key},
@@ -77,7 +77,7 @@ def test_release_frees_the_seat_and_keeps_history(client, session: Session, monk
     assert pushed.status_code == 200, pushed.text
     sales_before = int(session.scalar(select(func.count()).select_from(Sale)) or 0)
     cash_before = int(session.scalar(select(func.count()).select_from(CashMovement)) or 0)
-    sequence = session.scalar(select(DocumentSequence).where(DocumentSequence.prefix == "DT-01-REL1"))
+    sequence = session.scalar(select(DocumentSequence).where(DocumentSequence.prefix == "D-REL1"))
     assert sequence is not None and sequence.last_value == 1
 
     blocked = client.post(
@@ -114,7 +114,7 @@ def test_release_frees_the_seat_and_keeps_history(client, session: Session, monk
     session.expire_all()
     assert int(session.scalar(select(func.count()).select_from(Sale)) or 0) == sales_before
     assert int(session.scalar(select(func.count()).select_from(CashMovement)) or 0) == cash_before
-    kept = session.scalar(select(DocumentSequence).where(DocumentSequence.prefix == "DT-01-REL1"))
+    kept = session.scalar(select(DocumentSequence).where(DocumentSequence.prefix == "D-REL1"))
     assert kept is not None and kept.last_value == 1
     entry = session.scalar(select(AuditLog).where(AuditLog.action == "device.release"))
     assert entry is not None
@@ -125,7 +125,7 @@ def test_release_frees_the_seat_and_keeps_history(client, session: Session, monk
     opened = client.get("/api/v1/devices/capacity", headers=headers)
     assert opened.json()["available"] == 1
     _, replacement = _create(client, headers, "REL2")
-    assert replacement["invoice_prefix"] == "DT-01-REL2"
+    assert replacement["invoice_prefix"] == "D-REL2"
     again = client.post(
         "/api/v1/devices",
         headers=headers,
@@ -244,7 +244,7 @@ def test_delete_frees_the_seat_and_the_till_code(client, session: Session, monke
     headers, user_id = admin(client)
     monkeypatch.setattr("app.console.plan_limits.limit_value", _cap_one)
     key, till = _create(client, headers, "DEL1")
-    invoice = "DT-01-DEL1-000001"
+    invoice = "D-DEL1-000001"
     pushed = client.post(
         "/api/v1/sync/push",
         headers={"X-Api-Key": key},
@@ -291,13 +291,13 @@ def test_delete_frees_the_seat_and_the_till_code(client, session: Session, monke
     assert kept is not None and kept.deleted_at is not None and kept.revoked_at is not None
     assert kept.code != "DEL1"
     assert int(session.scalar(select(func.count()).select_from(Sale)) or 0) == sales_before
-    sequence = session.scalar(select(DocumentSequence).where(DocumentSequence.prefix == "DT-01-DEL1"))
+    sequence = session.scalar(select(DocumentSequence).where(DocumentSequence.prefix == "D-DEL1"))
     assert sequence is not None and sequence.last_value == 1
     entry = session.scalar(select(AuditLog).where(AuditLog.action == "device.delete"))
     assert entry is not None and entry.user_id == uuid.UUID(user_id)
 
     new_key, replacement = _create(client, headers, "DEL1")
-    assert replacement["invoice_prefix"] == "DT-01-DEL1"
+    assert replacement["invoice_prefix"] == "D-DEL1"
     continued = client.post(
         "/api/v1/sync/push",
         headers={"X-Api-Key": new_key},
@@ -307,7 +307,7 @@ def test_delete_frees_the_seat_and_the_till_code(client, session: Session, monke
                 event(
                     "del-sale-2",
                     "sale",
-                    sale([line(CABLE, 1, 1500)], invoice_number="DT-01-DEL1-000002"),
+                    sale([line(CABLE, 1, 1500)], invoice_number="D-DEL1-000002"),
                     occurred_at=recent_occurred_at(),
                 )
             ],
@@ -315,7 +315,7 @@ def test_delete_frees_the_seat_and_the_till_code(client, session: Session, monke
     )
     assert continued.status_code == 200, continued.text
     session.expire_all()
-    continued_series = session.scalar(select(DocumentSequence).where(DocumentSequence.prefix == "DT-01-DEL1"))
+    continued_series = session.scalar(select(DocumentSequence).where(DocumentSequence.prefix == "D-DEL1"))
     assert continued_series is not None
     assert continued_series.device_id == uuid.UUID(replacement["id"])
     assert continued_series.last_value == 2
@@ -343,7 +343,7 @@ def test_renaming_a_till_gives_its_series_to_the_till_that_now_has_the_code(clie
                 event(
                     "rename-sale-1",
                     "sale",
-                    sale([line(CABLE, 1, 1500)], invoice_number="DT-01-R01-000001"),
+                    sale([line(CABLE, 1, 1500)], invoice_number="D-R01-000001"),
                     occurred_at=recent_occurred_at(),
                 )
             ],
@@ -366,7 +366,7 @@ def test_renaming_a_till_gives_its_series_to_the_till_that_now_has_the_code(clie
                 event(
                     "rename-sale-2",
                     "sale",
-                    sale([line(CABLE, 1, 1500)], invoice_number="DT-01-R01-000002"),
+                    sale([line(CABLE, 1, 1500)], invoice_number="D-R01-000002"),
                     occurred_at=recent_occurred_at(),
                 )
             ],
@@ -374,7 +374,7 @@ def test_renaming_a_till_gives_its_series_to_the_till_that_now_has_the_code(clie
     )
     assert second.status_code == 200, second.text
     session.expire_all()
-    row = session.scalar(select(DocumentSequence).where(DocumentSequence.prefix == "DT-01-R01"))
+    row = session.scalar(select(DocumentSequence).where(DocumentSequence.prefix == "D-R01"))
     assert row is not None
     assert row.device_id == uuid.UUID(replacement["id"])
     assert row.last_value == 2
@@ -393,7 +393,7 @@ def test_a_live_register_keeps_its_series_when_another_code_collapses_to_it(clie
                 event(
                     "collide-sale-1",
                     "sale",
-                    sale([line(CABLE, 1, 1500)], invoice_number="DT-01-R01-000001"),
+                    sale([line(CABLE, 1, 1500)], invoice_number="D-R01-000001"),
                     occurred_at=recent_occurred_at(),
                 )
             ],
@@ -415,16 +415,16 @@ def test_a_live_register_keeps_its_series_when_another_code_collapses_to_it(clie
                 event(
                     "collide-sale-2",
                     "sale",
-                    sale([line(CABLE, 1, 1500)], invoice_number="DT-01-R01-000002"),
+                    sale([line(CABLE, 1, 1500)], invoice_number="D-R01-000002"),
                     occurred_at=recent_occurred_at(),
                 )
             ],
         },
     )
     assert blocked.status_code == 422, blocked.text
-    assert blocked.json()["error"]["message"] == "Series DT-01-R01 belongs to another register."
+    assert blocked.json()["error"]["message"] == "Series D-R01 belongs to another register."
     session.expire_all()
-    row = session.scalar(select(DocumentSequence).where(DocumentSequence.prefix == "DT-01-R01"))
+    row = session.scalar(select(DocumentSequence).where(DocumentSequence.prefix == "D-R01"))
     assert row is not None and row.device_id == uuid.UUID(till["id"]) and row.last_value == 1
 
 

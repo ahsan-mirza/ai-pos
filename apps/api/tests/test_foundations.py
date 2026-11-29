@@ -142,12 +142,12 @@ def test_device_keys_scope_registers_to_their_store(client) -> None:
     seed(client)
     headers, _ = admin(client)
     key, info = register_device(client, headers)
-    assert info["invoice_prefix"] == "DT-01-R01"
+    assert info["invoice_prefix"] == "D-R01"
     own = {"X-Api-Key": key}
     me = client.get("/api/v1/devices/me", headers=own).json()
-    assert {item["doc_type"]: item["prefix"] for item in me["series"]}["CN"] == "DT-01-R01-CN"
+    assert {item["doc_type"]: item["prefix"] for item in me["series"]}["CN"] == "D-R01-CN"
 
-    body = sale([line(CABLE, 1, 1500)], invoice_number="DT-01-R01-000001")
+    body = sale([line(CABLE, 1, 1500)], invoice_number="D-R01-000001")
     pushed = client.post(
         "/api/v1/sync/push", headers=own, json={"device_id": "R01", "events": [event("dev-sale", "sale", body)]}
     )
@@ -183,13 +183,13 @@ def test_register_invoice_series(client) -> None:
             "/api/v1/sync/push", headers=own, json={"device_id": "R01", "events": [event(key_name, "sale", body)]}
         )
 
-    assert send("invoice-key-1", "DT-01-R01-000001").status_code == 200
-    duplicate = send("invoice-key-2", "DT-01-R01-000001")
+    assert send("invoice-key-1", "D-R01-000001").status_code == 200
+    duplicate = send("invoice-key-2", "D-R01-000001")
     assert duplicate.status_code == 422 and "already used" in duplicate.json()["error"]["message"]
     foreign = send("invoice-key-3", "DT-01-R09-000002")
-    assert foreign.status_code == 422 and "DT-01-R01" in foreign.json()["error"]["message"]
+    assert foreign.status_code == 422 and "D-R01" in foreign.json()["error"]["message"]
     assert send("invoice-key-4", None).status_code == 200
     sales = client.get("/api/v1/sales", headers=headers).json()
-    assert {item["invoice_number"] for item in sales} == {"DT-01-R01-000001", "DT-01-S-000001"}
+    assert {item["invoice_number"] for item in sales} == {"D-R01-000001", "DT-01-S-000001"}
     me = client.get("/api/v1/devices/me", headers=own).json()
     assert {item["doc_type"]: item["last_value"] for item in me["series"]}["INV"] == 1
