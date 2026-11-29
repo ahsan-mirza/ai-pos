@@ -1039,6 +1039,46 @@ export function createCustomerLocal(input: NewRegisterCustomer): Promise<Registe
   return invoke<RegisterCustomer>("create_customer", { input });
 }
 
+export interface PostedSettlement {
+  entry_id: string;
+  amount_cents: number;
+  balance_after_cents: number;
+  outstanding_cents: number;
+  allocations: {
+    invoice_uuid: string;
+    invoice_number: string;
+    applied_cents: number;
+    remaining_cents: number;
+    payment_status: string;
+  }[];
+  unapplied_cents: number;
+  method: string;
+  reference: string;
+  note: string;
+  occurred_at: string;
+  duplicate: boolean;
+}
+
+export interface BalanceSettlementInput {
+  entry_id: string;
+  customer_id: string;
+  amount_cents: number;
+  method: "cash" | "card" | "transfer" | "qr";
+  reference: string;
+  note: string;
+  invoice_ids: string[];
+  occurred_at: string;
+}
+
+/** Writes the ledger settlement locally. Sync and printing happen after this resolves. */
+export function settleCustomerBalance(input: BalanceSettlementInput): Promise<PostedSettlement> {
+  return invoke<PostedSettlement>("settle_customer_balance", { input });
+}
+
+export function pendingCustomerSettlements(customerId: string): Promise<PostedSettlement[]> {
+  return invoke<PostedSettlement[]>("pending_customer_settlements", { customerId });
+}
+
 export interface RegisterSerial {
   id: string;
   product_id: string;

@@ -91,8 +91,8 @@ export function TableSeatGraphic({
   );
 }
 
-/** Measured height of the current floor card. Status changes color, not this box. */
-const CARD_HEIGHT = "h-[10.4375rem]";
+/** Fixed floor-card height. Status changes color, not this box. */
+const CARD_HEIGHT = "h-[7.5rem]";
 export function TableGridNode({
   label,
   seats,
@@ -184,30 +184,30 @@ export function TableGridNode({
         ["--table-tone-line" as string]: `var(--table-${tone}-line)`,
         ["--table-tone-ink" as string]: `var(--table-${tone}-ink)`,
       }}
-      className={`flex ${CARD_HEIGHT} w-full min-w-0 cursor-pointer flex-col gap-px overflow-hidden rounded-xl border-2 px-2.5 py-2 text-left shadow-sm transition-colors duration-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] active:scale-[0.98] ${className} ${
+      className={`flex ${CARD_HEIGHT} w-full min-w-0 cursor-pointer flex-col gap-px overflow-hidden rounded-xl border-2 px-1.5 py-1.5 text-left shadow-sm transition-colors duration-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] active:scale-[0.98] ${className} ${
         selected ? "ring-2 ring-[var(--table-tone-line)]" : ""
       } ${disabled ? "cursor-not-allowed opacity-60 active:scale-100" : ""}`}
     >
-      <span className="inline-flex h-5 max-w-full shrink-0 items-center self-start overflow-hidden rounded-full border border-[var(--table-tone-line)] bg-[var(--table-tone-fill)] px-2 text-[var(--table-tone-ink)]">
-        <span className="truncate text-[0.6875rem] font-semibold leading-4">{headline}</span>
+      <span className="inline-flex h-3.5 max-w-full shrink-0 items-center self-start overflow-hidden rounded-full border border-[var(--table-tone-line)] bg-[var(--table-tone-fill)] px-1.5 text-[var(--table-tone-ink)]">
+        <span className="truncate text-[0.625rem] font-semibold leading-none">{headline}</span>
       </span>
-      <span className="flex h-[4.5rem] shrink-0 items-center justify-center">
-        <TableSeatGraphic seats={seats} tone={tone} shape={shape} size={72} guests={occupied ? Math.max(covers, 1) : 0} />
+      <span className="flex h-9 shrink-0 items-center justify-center">
+        <TableSeatGraphic seats={seats} tone={tone} shape={shape} size={36} guests={occupied ? Math.max(covers, 1) : 0} />
       </span>
       <span className="flex min-w-0 shrink-0 flex-col">
-        <span className="flex h-5 min-w-0 items-center gap-1">
-          <span className="min-w-0 truncate text-base font-bold leading-5">{title}</span>
-          {orderRef ? <span className="shrink-0 whitespace-nowrap text-xs font-semibold leading-4">{orderRef}</span> : null}
+        <span className="flex h-4 min-w-0 items-center gap-1">
+          <span className="min-w-0 truncate text-sm font-bold leading-4">{title}</span>
+          {orderRef ? <span className="shrink-0 whitespace-nowrap text-[0.625rem] font-semibold leading-4">{orderRef}</span> : null}
         </span>
         <span
-          className="block h-4 min-w-0 truncate text-xs font-medium leading-4"
+          className="block h-4 min-w-0 truncate text-[0.6875rem] font-medium leading-4"
           style={{ color: "var(--table-card-muted)" }}
           title={occupied ? guestLabel || capacity : capacity}
         >
           {occupied ? guestLabel || capacity : capacity}
         </span>
       </span>
-      <span className="mt-auto flex h-4 min-w-0 shrink-0 items-center justify-between gap-2 text-sm leading-4">
+      <span className="mt-auto flex h-4 min-w-0 shrink-0 items-center justify-between gap-1 text-xs leading-4">
         {children ? (
           <span className="shrink-0">{children}</span>
         ) : (

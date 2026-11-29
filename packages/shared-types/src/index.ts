@@ -616,6 +616,7 @@ export type {
   VariantAttributes,
 } from "./inventory.js";
 export type { SyncEvent, SyncPushRequest, SyncPushResponse, SyncPushResult } from "./sync.js";
+export { sanitizeIdempotencyKey } from "./sync.js";
 export {
   BATCH_STATUS_LABELS,
   BatchStatus,
@@ -735,6 +736,7 @@ export {
   priceOptionError,
   priceOptionsPayload,
   requiresPriceOption,
+  resolvePriceOptionId,
 } from "./menu.js";
 export type {
   Combo,

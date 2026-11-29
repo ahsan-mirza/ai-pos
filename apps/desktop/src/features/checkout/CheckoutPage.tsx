@@ -108,7 +108,7 @@ import { registerHeaderStatus } from "./registerStatus";
 import { activeStore, businessTax, customerTax, taxConfigurationRequired, useApiReachable, useBusinessCurrency } from "./currency";
 import { RentModal } from "./RentModal";
 import { refreshPricing } from "./customerPricing";
-import { CustomerBar, GuestLookup } from "./CustomerBar";
+import { CreditCustomerModal, CustomerBar, GuestLookup } from "./CustomerBar";
 import { ServedByPicker } from "./ServedByPicker";
 import { listenForTableEvents } from "../orders/tableSync";
 import { linesBelowFloor, loadFloors, type Floor } from "./floors";
@@ -181,6 +181,7 @@ const SALE_METHOD_LABELS: Record<PaymentMethod, string> = {
   bnpl: "Pay later",
   gift_card: "Gift card",
   cod: "Cash on delivery",
+  credit: "Credit",
 };
 
 interface CreditApprovalState {
@@ -300,6 +301,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
   const [payment, setPayment] = useState<PaymentDraft>(emptyPayment);
   const [creditApproval, setCreditApproval] = useState<CreditApprovalState | null>(null);
   const [askCredit, setAskCredit] = useState(false);
+  const [creditPicker, setCreditPicker] = useState(false);
   const [overrideRow, setOverrideRow] = useState<CartRow | null>(null);
   const [ageLines, setAgeLines] = useState<CartLine[] | null>(null);
   const [discountFor, setDiscountFor] = useState<{ lines: CartLine[]; title: string } | null>(null);
@@ -467,7 +469,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
   const belowFloor = useMemo(() => linesBelowFloor(cart.lines, floors), [cart.lines, floors]);
   const deliveryChoice = food && orderMode === "delivery" && payment.choice !== "channel";
   useEffect(() => {
-    if (!deliveryChoice || deliveryPay === null || payment.choice === "channel") return;
+    if (!deliveryChoice || deliveryPay === null || payment.choice === "channel" || payment.choice === "credit") return;
     const next = deliveryPay === "cod" ? "cod" : deliveryPay === "credit" ? "on_account" : payment.choice === "cod" || payment.choice === "on_account" ? "cash" : payment.choice;
     if (next !== payment.choice) setPayment((current) => ({ ...current, choice: next }));
   }, [deliveryChoice, deliveryPay, payment.choice]);
@@ -1701,8 +1703,12 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                 canSellOnAccount={canSellOnAccount}
                 creditApprover={creditApproval?.approverName ?? null}
                 disabled={charging}
-                onChange={setPayment}
+                onChange={(draft) => {
+                  setPayment(draft);
+                  if (draft.choice === "credit") setDeliveryPay("now");
+                }}
                 onRequestCreditApproval={() => setAskCredit(true)}
+                onRequestCreditCustomer={() => setCreditPicker(true)}
                 canTradeIn={online && session.user.permissions.includes(Permission.PosTradeIn)}
                 cashierId={session.user.id}
                 verifyManager={(username, pin) => verifyManager(session, username, pin, Permission.PosPriceOverride)}
@@ -1816,7 +1822,9 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                   <span className="truncate">Recording sale…</span>
                 ) : (
                   <span className="inline-flex max-w-full items-end justify-center gap-2">
-                    <span className="shrink-0 pb-1.5 text-sm font-semibold leading-none">{t("Pay {amount}", { amount: "" }).trim()}</span>
+                    <span className="shrink-0 pb-1.5 text-sm font-semibold leading-none">
+                      {payment.choice === "credit" ? "Credit" : t("Pay {amount}", { amount: "" }).trim()}
+                    </span>
                     <CurrencyAmount cents={dueCents} currency={currency} size="pay" />
                   </span>
                 )}
@@ -2536,6 +2544,17 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
               },
             });
             setFloorRow(null);
+          }}
+        />
+      ) : null}
+      {creditPicker ? (
+        <CreditCustomerModal
+          session={session}
+          onClose={() => setCreditPicker(false)}
+          onSelect={(customer) => {
+            dispatch({ type: "attach_customer", customer });
+            setPayment((current) => ({ ...current, choice: "credit" }));
+            setCreditPicker(false);
           }}
         />
       ) : null}

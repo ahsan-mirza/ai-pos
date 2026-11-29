@@ -46,6 +46,8 @@ export const PaymentMethod = {
   GiftCard: "gift_card",
   /** Cash the rider is expected to collect. It is not money in the register until handover. */
   Cod: "cod",
+  /** The customer takes the goods now and the amount is added to their receivable. */
+  Credit: "credit",
 } as const;
 export type PaymentMethod = (typeof PaymentMethod)[keyof typeof PaymentMethod];
 
@@ -125,6 +127,7 @@ export const SyncEntityType = {
   RepairTicket: "repair_ticket",
   SaleReturn: "sale_return",
   Customer: "customer",
+  CustomerLedger: "customer_ledger",
   OpenOrder: "open_order",
   LaundryOrder: "laundry_order",
 } as const;

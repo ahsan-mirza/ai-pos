@@ -12,7 +12,7 @@ import {
 import { useEffect, useState } from "react";
 import { useTableAlertFor } from "../features/alerts/TableAlertContext";
 
-export const floorTableGridClass = "grid grid-cols-[repeat(auto-fill,minmax(9.75rem,1fr))] gap-2";
+export const floorTableGridClass = "grid grid-cols-[repeat(auto-fill,minmax(7.25rem,1fr))] gap-1.5";
 
 function minutesSince(iso: string | null, now: number): number {
   return iso ? Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60_000)) : 0;

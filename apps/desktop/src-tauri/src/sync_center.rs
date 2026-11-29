@@ -87,11 +87,19 @@ pub fn resolve(db: &Db, session: &Session, batch_id: &str, action: &str) -> Resu
     {
         return Err("Only a manager can discard a rejected transaction.".into());
     }
+    if action == "retry" {
+        // Rebuild the payload from the local sale and ledger before the batch is pending again.
+        db.prepare_outbound_batch(batch_id)?;
+    }
     db.transaction(|tx| {
         let changed = tx
             .execute(
                 "UPDATE sync_queue SET status = ?1, attempts = 0,
-                    last_error = CASE WHEN ?1 = 'discarded' THEN 'Discarded by ' || ?4 ELSE last_error END
+                    last_error = CASE
+                        WHEN ?1 = 'discarded' THEN 'Discarded by ' || ?4
+                        WHEN ?1 = 'pending' THEN NULL
+                        ELSE last_error
+                    END
                  WHERE batch_id = ?2 AND status = ?3",
                 params![to, batch_id, from, session.user.full_name],
             )
@@ -112,6 +120,299 @@ pub fn conflict_count(db: &Db) -> Result<i64, String> {
         )
         .map_err(|err| err.to_string())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::{CashierProfile, Session};
+    use crate::db::{Db, QueuedEvent};
+
+    fn session() -> Session {
+        Session {
+            user: CashierProfile {
+                id: "cashier-1".into(),
+                username: "cashier".into(),
+                full_name: "Cashier".into(),
+                store_id: None,
+                role_name: "Cashier".into(),
+                permissions: vec![],
+                max_discount_bps: None,
+                addon_modules: vec![],
+                addon_synced_at: 0,
+                avatar_url: None,
+            },
+            mode: "offline",
+            unlocked_at: 0,
+        }
+    }
+
+    #[test]
+    fn retry_rewrites_a_stuck_credit_sale_to_on_account() {
+        let path = std::env::temp_dir().join(format!("axiz-retry-credit-{}-{}.db", std::process::id(), line!()));
+        let _ = std::fs::remove_file(&path);
+        let db = Db::open(&path).expect("database");
+        let payload = serde_json::json!({
+            "id": "inv-stuck",
+            "store_id": "branch-1",
+            "cashier_id": "cashier-1",
+            "customer_id": "cust-1",
+            "currency": "AED",
+            "payment_method": "credit",
+            "subtotal_cents": 900,
+            "tax_cents": 45,
+            "total_cents": 945,
+            "invoice_number": "BADR-AL-MADINAH-R01-000047",
+            "items": [{
+                "id": "line-1",
+                "product_id": "prod-1",
+                "quantity": 1,
+                "unit_price_cents": 900,
+                "tax_cents": 45,
+                "line_total_cents": 945
+            }],
+            "tenders": [{"method": "credit", "amount_cents": 945, "reference": ""}]
+        });
+        db.enqueue(
+            "batch-stuck",
+            &[QueuedEvent {
+                id: "evt-stuck".into(),
+                idempotency_key: "sale-stuck".into(),
+                entity_type: "sale".into(),
+                operation: "upsert".into(),
+                occurred_at: "2026-11-29T16:00:00Z".into(),
+                payload: payload.clone(),
+            }],
+        )
+        .unwrap();
+        // An older till stored the register word. Sync Center retry must rebuild it from the local sale.
+        db.transaction(|tx| {
+            let encoded = serde_json::to_string(&payload).unwrap();
+            tx.execute("UPDATE sync_queue SET payload = ?1 WHERE batch_id = 'batch-stuck'", rusqlite::params![encoded])
+                .map_err(|err| err.to_string())?;
+            tx.execute(
+                "UPDATE sync_outbox SET payload_json = ?1 WHERE entity_type = 'sale'",
+                rusqlite::params![encoded],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+        .unwrap();
+        db.mark_batch("batch-stuck", "rejected", Some("Input should be 'cash' or 'on_account'")).unwrap();
+        resolve(&db, &session(), "batch-stuck", "retry").unwrap();
+        db.read(|conn| {
+            let (status, body): (String, String) = conn
+                .query_row(
+                    "SELECT status, payload FROM sync_queue WHERE batch_id = 'batch-stuck'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(|err| err.to_string())?;
+            assert_eq!(status, "pending");
+            assert!(body.contains("\"on_account\""));
+            assert!(!body.contains("\"credit\""));
+            let local: String = conn
+                .query_row("SELECT payment_method FROM sales WHERE invoice_uuid = 'inv-stuck'", [], |row| row.get(0))
+                .map_err(|err| err.to_string())?;
+            assert_eq!(local, "credit");
+            let ledger: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM customer_ledger WHERE entry_uuid = 'inv-stuck:credit'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())?;
+            assert_eq!(ledger, 1);
+            Ok(())
+        })
+        .unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn retry_fills_the_priced_option_from_the_local_menu() {
+        let path = std::env::temp_dir().join(format!("axiz-retry-option-{}-{}.db", std::process::id(), line!()));
+        let _ = std::fs::remove_file(&path);
+        let db = Db::open(&path).expect("database");
+        let product = "11111111-1111-4111-8111-111111111111";
+        let half = "22222222-2222-4222-8222-222222222222";
+        db.transaction(|tx| {
+            tx.execute(
+                "INSERT INTO products (id, store_id, sku, barcode, name, category, price_cents, currency, is_serialized, stock_quantity)
+                 VALUES (?1, 'store', 'DAAL', 'DAAL-1', 'Daal channa', 'Food', 945, 'AED', 0, 10)",
+                rusqlite::params![product],
+            )
+            .map_err(|err| err.to_string())?;
+            let menu = serde_json::json!({
+                "price_options": {
+                    product: [
+                        {"id": half, "name": "Half", "price_cents": 500, "is_active": true, "position": 0},
+                        {"id": "33333333-3333-4333-8333-333333333333", "name": "Full", "price_cents": 900, "is_active": true, "position": 1}
+                    ]
+                }
+            });
+            tx.execute(
+                "INSERT INTO menu_cache (id, body, fetched_at) VALUES (1, ?1, 0)",
+                rusqlite::params![menu.to_string()],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+        .unwrap();
+        let line = "44444444-4444-4444-8444-444444444444";
+        let payload = serde_json::json!({
+            "id": "55555555-5555-4555-8555-555555555555",
+            "store_id": "store",
+            "cashier_id": "cashier-1",
+            "currency": "AED",
+            "payment_method": "cash",
+            "subtotal_cents": 945,
+            "tax_cents": 0,
+            "total_cents": 945,
+            "invoice_number": "BADR-AL-MADINAH-R01-000049",
+            "items": [{
+                "id": line,
+                "product_id": product,
+                "quantity": 1,
+                "unit_price_cents": 945,
+                "list_price_cents": 945,
+                "tax_cents": 0,
+                "line_total_cents": 945
+            }],
+            "tenders": [{"method": "cash", "amount_cents": 945, "reference": ""}]
+        });
+        db.enqueue(
+            "batch-daal",
+            &[QueuedEvent {
+                id: "evt-daal".into(),
+                idempotency_key: "sale-daal".into(),
+                entity_type: "sale".into(),
+                operation: "upsert".into(),
+                occurred_at: "2026-11-29T16:10:00Z".into(),
+                payload,
+            }],
+        )
+        .unwrap();
+        db.read(|conn| {
+            let pending: i64 = conn
+                .query_row("SELECT COUNT(*) FROM sales WHERE invoice_number = 'BADR-AL-MADINAH-R01-000049'", [], |row| row.get(0))
+                .map_err(|err| err.to_string())?;
+            assert_eq!(pending, 1);
+            Ok(())
+        })
+        .unwrap();
+        db.transaction(|tx| {
+            let stuck = serde_json::json!({
+                "id": "55555555-5555-4555-8555-555555555555",
+                "invoice_number": "BADR-AL-MADINAH-R01-000049",
+                "total_cents": 945,
+                "payment_method": "cash",
+                "items": [{
+                    "id": line,
+                    "product_id": product,
+                    "quantity": 1,
+                    "unit_price_cents": 945,
+                    "list_price_cents": 945,
+                    "tax_cents": 0,
+                    "line_total_cents": 945
+                }]
+            });
+            tx.execute(
+                "UPDATE sync_queue SET payload = ?1 WHERE batch_id = 'batch-daal'",
+                rusqlite::params![stuck.to_string()],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+        .unwrap();
+        db.mark_batch("batch-daal", "rejected", Some("Daal channa needs a priced option.")).unwrap();
+        resolve(&db, &session(), "batch-daal", "retry").unwrap();
+        db.read(|conn| {
+            let (status, body): (String, String) = conn
+                .query_row("SELECT status, payload FROM sync_queue WHERE batch_id = 'batch-daal'", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
+                .map_err(|err| err.to_string())?;
+            assert_eq!(status, "pending");
+            assert!(body.contains(half));
+            let saved: String = conn
+                .query_row("SELECT price_option_id FROM sale_items WHERE item_uuid = ?1", rusqlite::params![line], |row| row.get(0))
+                .map_err(|err| err.to_string())?;
+            assert_eq!(saved, half);
+            Ok(())
+        })
+        .unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn retry_sanitizes_an_open_order_idempotency_key() {
+        let path = std::env::temp_dir().join(format!("axiz-retry-key-{}-{}.db", std::process::id(), line!()));
+        let _ = std::fs::remove_file(&path);
+        let db = Db::open(&path).expect("database");
+        let order = "11111111-1111-4111-8111-111111111111";
+        let first = "22222222-2222-4222-8222-222222222222";
+        let second = "33333333-3333-4333-8333-333333333333";
+        let bad = format!("open_order-{order}-{first},{second}");
+        db.enqueue(
+            "batch-open",
+            &[QueuedEvent {
+                id: "evt-open".into(),
+                idempotency_key: "open-order-placeholder".into(),
+                entity_type: "open_order".into(),
+                operation: "upsert".into(),
+                occurred_at: "2026-11-29T16:20:00Z".into(),
+                payload: serde_json::json!({
+                    "id": order,
+                    "store_id": "44444444-4444-4444-8444-444444444444",
+                    "service_type": "DINE_IN",
+                    "items": [{ "id": first }, { "id": second }]
+                }),
+            }],
+        )
+        .unwrap();
+        db.transaction(|tx| {
+            tx.execute(
+                "UPDATE sync_queue SET idempotency_key = ?1 WHERE batch_id = 'batch-open'",
+                rusqlite::params![bad],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+        .unwrap();
+        db.mark_batch(
+            "batch-open",
+            "rejected",
+            Some("Idempotency key should match pattern ^[A-Za-z0-9._:-]+$"),
+        )
+        .unwrap();
+        resolve(&db, &session(), "batch-open", "retry").unwrap();
+        db.read(|conn| {
+            let (status, key): (String, String) = conn
+                .query_row(
+                    "SELECT status, idempotency_key FROM sync_queue WHERE batch_id = 'batch-open'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(|err| err.to_string())?;
+            assert_eq!(status, "pending");
+            assert!(!key.contains(','));
+            assert!(crate::db::sanitize_idempotency_key(&bad) == key);
+            assert!(key.len() >= 8 && key.len() <= 128);
+            assert!(key.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ':' | '-')));
+            let still: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sync_queue WHERE batch_id = 'batch-open'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())?;
+            assert_eq!(still, 1);
+            Ok(())
+        })
+        .unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
 }
 
 pub fn rejected_count(db: &Db) -> Result<i64, String> {

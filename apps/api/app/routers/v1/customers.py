@@ -164,7 +164,7 @@ def customer_sales(
     )
 
 
-@router.post("/{customer_id}/payments", response_model=PaymentOut, status_code=201, dependencies=[CreditModule])
+@router.post("/{customer_id}/payments", response_model=PaymentOut, status_code=201)
 def receive_payment(customer_id: uuid.UUID, payload: PaymentCreate, db: Db, principal: CanManage) -> PaymentOut:
     return customer_service.receive_payment(db, customer_id, payload, _user_id(principal))
 

@@ -424,6 +424,7 @@ def receive_payment(db: Session, customer_id: uuid.UUID, data: PaymentCreate, us
         reference=data.reference.strip(),
         note=data.note.strip(),
         user_id=user_id,
+        sale_ids=data.invoice_ids or None,
     )
     if data.cheque is not None:
         cheque_service.record(

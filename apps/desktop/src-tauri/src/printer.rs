@@ -1500,35 +1500,72 @@ pub fn paper_columns(paper_dots: u32) -> u32 {
     if canonical_paper_dots(paper_dots) == 384 { 32 } else { 48 }
 }
 
-/// Width that will be printed. A 576-dot job is never reduced to 384.
+/// Width that will be printed. The saved roll wins: a wider raster scales down to it,
+/// and a narrower raster scales up so the slip fills that roll.
 pub fn resolved_print_width(job_width: u32, paper_dots: u32) -> u32 {
-    let job = canonical_paper_dots(job_width);
-    let paper = canonical_paper_dots(paper_dots);
-    if job == 576 { 576 } else { paper }
+    let _ = job_width;
+    canonical_paper_dots(paper_dots)
 }
 
-/// Nearest-neighbour widen. A 384-dot slip on 80 mm paper fills 576 dots instead of sitting on the left.
-pub fn scale_packed_nearest(data: &[u8], src_w: u32, dst_w: u32, height: u32) -> Result<Vec<u8>, String> {
-    if src_w == dst_w {
+/// Height that keeps the receipt's aspect ratio when the width changes to the selected roll.
+pub fn fitted_print_height(src_w: u32, src_h: u32, dst_w: u32) -> u32 {
+    if src_w == 0 || dst_w == 0 {
+        return src_h.max(1);
+    }
+    ((u64::from(src_h.max(1)) * u64::from(dst_w)) / u64::from(src_w)).max(1) as u32
+}
+
+fn sample_index(index: u32, src_len: u32, dst_len: u32) -> u32 {
+    if dst_len <= 1 || src_len <= 1 {
+        0
+    } else {
+        (u64::from(index) * u64::from(src_len - 1) / u64::from(dst_len - 1)) as u32
+    }
+}
+
+/// Nearest-neighbour scale. The first and last source pixels stay, so a shrink does not drop the right edge.
+pub fn scale_packed_box(
+    data: &[u8],
+    src_w: u32,
+    src_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+) -> Result<Vec<u8>, String> {
+    if src_w == dst_w && src_h == dst_h {
         return Ok(data.to_vec());
     }
     let src_row = src_w.div_ceil(8) as usize;
     let dst_row = dst_w.div_ceil(8) as usize;
-    if src_w == 0 || dst_w == 0 || height == 0 || data.len() != src_row.saturating_mul(height as usize) {
+    if src_w == 0
+        || dst_w == 0
+        || src_h == 0
+        || dst_h == 0
+        || data.len() != src_row.saturating_mul(src_h as usize)
+    {
         return Err("The receipt image is malformed.".into());
     }
-    let mut out = vec![0u8; dst_row * height as usize];
-    for y in 0..height as usize {
-        for x in 0..dst_w as usize {
-            let src_x = (x as u64 * u64::from(src_w)) / u64::from(dst_w);
-            let src = data[y * src_row + (src_x as usize / 8)];
+    let mut out = vec![0u8; dst_row * dst_h as usize];
+    for y in 0..dst_h {
+        let src_y = sample_index(y, src_h, dst_h) as usize;
+        for x in 0..dst_w {
+            let src_x = sample_index(x, src_w, dst_w) as usize;
+            let src = data[src_y * src_row + src_x / 8];
             if src & (0x80u8 >> (src_x & 7)) != 0 {
-                let dst = y * dst_row + x / 8;
+                let dst = y as usize * dst_row + x as usize / 8;
                 out[dst] |= 0x80u8 >> (x & 7);
             }
         }
     }
+    if black_pixels(data) > 0 && black_pixels(&out) == 0 {
+        return Err("Scaling the receipt removed every black pixel.".into());
+    }
     Ok(out)
+}
+
+/// Nearest-neighbour widen. A 384-dot slip on 80 mm paper fills 576 dots instead of sitting on the left.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn scale_packed_nearest(data: &[u8], src_w: u32, dst_w: u32, height: u32) -> Result<Vec<u8>, String> {
+    scale_packed_box(data, src_w, height, dst_w, height)
 }
 
 /// GS W sets the printable width in dots. Init leaves many 80 mm heads at their 58 mm default.
@@ -2431,7 +2468,8 @@ pub fn print_raster(db: &Db, job: &RasterJob) -> Result<(), String> {
         None
     };
     let print_width = resolved_print_width(job.width, settings.paper_dots);
-    let print_data = scale_packed_nearest(&job.data, job.width, print_width, job.height)?;
+    let print_height = fitted_print_height(job.width, job.height, print_width);
+    let print_data = scale_packed_box(&job.data, job.width, job.height, print_width, print_height)?;
     let mut kicking = planned.is_some();
     let kick_owned = planned
         .as_ref()
@@ -2446,7 +2484,7 @@ pub fn print_raster(db: &Db, job: &RasterJob) -> Result<(), String> {
     let kick: &[u8] = if kicking { &kick_owned } else { &[] };
     let printable = RasterJob {
         width: print_width,
-        height: job.height,
+        height: print_height,
         data: print_data,
         kick_drawer: kicking,
         line_count: job.line_count,
@@ -2789,7 +2827,12 @@ mod tests {
         assert_eq!(resolved_print_width(576, 576), 576);
         assert_eq!(resolved_print_width(384, 384), 384);
         assert_eq!(resolved_print_width(384, 576), 576);
-        assert_eq!(resolved_print_width(576, 384), 576);
+        assert_eq!(resolved_print_width(640, 576), 576);
+        assert_eq!(resolved_print_width(576, 384), 384);
+        assert_eq!(fitted_print_height(640, 800, 576), 800 * 576 / 640);
+        assert_eq!(fitted_print_height(384, 800, 576), 800 * 576 / 384);
+        assert_eq!(fitted_print_height(576, 900, 576), 900);
+        assert_eq!(fitted_print_height(576, 400, 384), 400 * 384 / 576);
         assert_eq!(paper_columns(384), 32);
         assert_eq!(paper_columns(576), 48);
         let _ = current_diagnostic().map(|item| item.width);
@@ -2802,6 +2845,15 @@ mod tests {
         full[0] = 0x80;
         let kept = scale_packed_nearest(&full, 576, 576, 1).unwrap();
         assert_eq!(kept, full);
+        let mut right_edge = vec![0u8; 2];
+        right_edge[1] = 0x01;
+        let shrunk = scale_packed_nearest(&right_edge, 16, 8, 1).unwrap();
+        assert!(black_pixels(&shrunk) > 0, "shrinking must not produce a blank row");
+        assert_eq!(shrunk[0] & 0x01, 0x01, "the rightmost source pixel stays inside the narrower row");
+        let mut block = vec![0u8; 2 * 4];
+        block[3 * 2 + 1] = 0x01;
+        let boxed = scale_packed_box(&block, 16, 4, 8, fitted_print_height(16, 4, 8)).unwrap();
+        assert!(black_pixels(&boxed) > 0);
         let job = RasterJob {
             width: 576,
             height: 8,

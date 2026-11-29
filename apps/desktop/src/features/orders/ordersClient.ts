@@ -1,4 +1,5 @@
 import {
+  sanitizeIdempotencyKey,
   SyncEntityType,
   SyncOperation,
   type DeliveryChannel,
@@ -255,11 +256,11 @@ export async function queueOfflineOrder(
     opened_at: input.openedAt ?? now,
     items: (input.items ?? []).map((item) => ({ ...item, sent_at: send ? now : null })),
   };
-  const itemKey = (input.items ?? []).map((item) => item.id).sort().join(",") || "seat";
+  const itemKey = (input.items ?? []).map((item) => item.id).sort().join("-") || "seat";
   try {
   await enqueueBatch(crypto.randomUUID(), [
     {
-      idempotency_key: `open_order-${input.id}-${itemKey}`,
+      idempotency_key: sanitizeIdempotencyKey(`open_order-${input.id}-${itemKey}`),
       entity_type: SyncEntityType.OpenOrder,
       operation: SyncOperation.Upsert,
       payload,
@@ -285,7 +286,7 @@ export async function queueOrderVoid(input: {
   const now = new Date().toISOString();
   await enqueueBatch(crypto.randomUUID(), [
     {
-      idempotency_key: `open_order-void-${input.id}-${crypto.randomUUID()}`,
+      idempotency_key: sanitizeIdempotencyKey(`open_order-void-${input.id}-${crypto.randomUUID()}`),
       entity_type: SyncEntityType.OpenOrder,
       operation: SyncOperation.Upsert,
       payload: {

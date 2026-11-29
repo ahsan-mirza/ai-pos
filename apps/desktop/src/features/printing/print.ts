@@ -2,6 +2,7 @@ import { paperDots, receiptPlainText, renderReceipt, slipDefault, slipLanguage, 
 import { receiptProfile } from "../checkout/currency";
 import { inTauri, openCashDrawer, printRaster, printerSettings, type PrinterSettings } from "../../lib/tauri";
 import { RENDER_FAILED, SPOOLER_ACCEPTED, inkBytes } from "./printerSelection";
+import { printWidth } from "./settingsPreview";
 
 export const BROWSER_PRINTER: PrinterSettings = {
   transport: "none",
@@ -90,7 +91,7 @@ export function shouldKickDrawer(
 export async function printExactReceipt(doc: ReceiptDoc, width: 384 | 576): Promise<PrintOutcome> {
   const settings = await loadPrinter();
   try {
-    const dots = paperDots(width);
+    const dots = inTauri() ? printWidth(settings.paper_dots, width) : paperDots(width);
     const rendered = await renderReceipt(doc, dots);
     const data = rendered.bits();
     if (data.length === 0 || inkBytes(data) === 0) {
@@ -134,7 +135,7 @@ export async function printReceipt(doc: ReceiptDoc, options: PrintRequest): Prom
     if (!options.systemDialog) {
       return { printed: false, message: "No receipt printer is configured. Open Register settings and choose a printer." };
     }
-    const dots = paperDots(settings.paper_dots);
+    const dots = printWidth(settings.paper_dots, settings.paper_dots);
     const rendered = await renderReceipt(slip, dots);
     printInBrowser(rendered.canvas, dots);
     return { printed: true, message: null };
@@ -144,7 +145,7 @@ export async function printReceipt(doc: ReceiptDoc, options: PrintRequest): Prom
     return { printed: false, message: null };
   }
   try {
-    const dots = paperDots(settings.paper_dots);
+    const dots = printWidth(settings.paper_dots, settings.paper_dots);
     const rendered = await renderReceipt(slip, dots);
     const data = rendered.bits();
     if (data.length === 0 || inkBytes(data) === 0) {

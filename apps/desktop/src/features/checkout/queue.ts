@@ -2,6 +2,7 @@ import {
   SyncEntityType,
   SyncOperation,
   productSyncPayload,
+  resolvePriceOptionId,
   type PaymentMethod,
   type QuoteUpsert,
   type SaleItemUpsert,
@@ -71,6 +72,16 @@ function manualDiscountFields(line: CartLine): Partial<SaleItemUpsert> {
   };
 }
 
+function priceOptionField(line: CartLine): { price_option_id: string } | Record<string, never> {
+  if (line.priceOption) return { price_option_id: line.priceOption.id };
+  const extras =
+    (line.modifiers ?? []).reduce((sum, choice) => sum + (choice.price_delta_cents ?? 0), 0) +
+    (line.components ?? []).reduce((sum, choice) => sum + (choice.surcharge_cents ?? 0), 0);
+  const charged = (line.listPriceCents ?? line.unitPriceCents) - extras;
+  const optionId = resolvePriceOptionId(line.product.price_options, line.product.price_cents, charged);
+  return optionId ? { price_option_id: optionId } : {};
+}
+
 export function saleItems(lines: CartLine[], policy: TaxPolicy = businessTax()): SaleItemUpsert[] {
   return lines.map((line) => {
     const tax = lineCharge(line, policy);
@@ -108,7 +119,7 @@ export function saleItems(lines: CartLine[], policy: TaxPolicy = businessTax()):
           }
         : {}),
       ...(line.modifiers?.length ? { modifiers: line.modifiers } : {}),
-      ...(line.priceOption ? { price_option_id: line.priceOption.id } : {}),
+      ...priceOptionField(line),
       ...(line.skipRecipe ? { skip_recipe: true } : {}),
       ...(line.components?.length ? { components: line.components } : {}),
     };

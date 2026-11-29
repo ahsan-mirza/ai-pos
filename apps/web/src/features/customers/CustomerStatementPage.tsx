@@ -145,9 +145,10 @@ export function CustomerStatementPage() {
               {customer.credit_hold ? "Lift credit hold" : "Place on hold"}
             </GhostButton>
           ) : null}
-          {creditModule ? (
+          {creditModule || customer.current_balance_cents > 0 ? (
           <PrimaryButton onClick={() => setDialog("payment")}>
-            <Banknote size={16} aria-hidden="true" className="-ml-2 mr-2" /> Receive payment
+            <Banknote size={16} aria-hidden="true" className="-ml-2 mr-2" />
+            {customer.current_balance_cents > 0 ? "Clear balance" : "Receive payment"}
           </PrimaryButton>
           ) : null}
         </div>

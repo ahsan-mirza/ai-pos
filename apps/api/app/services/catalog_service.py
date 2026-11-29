@@ -30,7 +30,8 @@ def _visible(row_store_id: uuid.UUID, scope: uuid.UUID | None) -> bool:
 def catalog_revision(db: Session) -> tuple[object, int, object]:
     """Catalog cursor: newest product timestamp, product count, and newest branch-stock timestamp.
 
-    A sale changes inventory without rewriting the product row. The register downloads again when any of the three moves.
+    A sale changes inventory without rewriting the product row. The register downloads again when any of
+    the three moves.
     """
     stamp, count = db.execute(select(func.max(Product.updated_at), func.count()).select_from(Product)).one()
     stock = db.scalar(select(func.max(InventoryLevel.updated_at)))

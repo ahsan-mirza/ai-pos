@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { paperDots, receiptPlainText, textColumns, type ReceiptDoc } from "@ai-pos/receipt";
+import { printWidth } from "./settingsPreview";
 
 function slip(): ReceiptDoc {
   return {
@@ -41,5 +42,12 @@ describe("receipt paper width", () => {
     expect(row(32)).toHaveLength(32);
     expect(row(48)).toHaveLength(48);
     expect(row(48)?.trimEnd().endsWith("10.00")).toBe(true);
+  });
+
+  it("prints the saved paper width after the settings modal is saved", () => {
+    expect(printWidth(576, 384)).toBe(576);
+    expect(printWidth(384, 576)).toBe(384);
+    expect(printWidth(undefined, 576)).toBe(576);
+    expect(printWidth(undefined, 384)).toBe(384);
   });
 });

@@ -195,6 +195,11 @@ pub fn flush(db: &Db, config: &DesktopConfig) -> Result<SyncReport, String> {
     );
 
     for _ in 0..MAX_BATCHES_PER_FLUSH {
+        let Some((batch_id, _)) = db.next_pending_except(&skipped)? else {
+            break;
+        };
+        // Retry and Sync now both rebuild the payload and the idempotency key before the POST.
+        db.prepare_outbound_batch(&batch_id)?;
         let Some((batch_id, events)) = db.next_pending_except(&skipped)? else {
             break;
         };

@@ -25,6 +25,29 @@ describe("productFitsRegister", () => {
     expect(productFitsRegister(product({ name: "Repair labour", category: "Services", is_service: true }), "quick_service")).toBe(false);
     expect(productFitsRegister(product({ name: "Latitude 5520", category: "General", model_number: "DELL-7441" }), "restaurant")).toBe(false);
     expect(productFitsRegister(product({ name: "Classic beef burger", category: "Burgers" }), "restaurant")).toBe(true);
+    expect(
+      productFitsRegister(
+        product({
+          name: "Chicken Karahi",
+          category: "Karahi",
+          sku: "CHK-KAR",
+          price_cents: 1200,
+          is_service: true,
+          has_recipe: false,
+          model_number: null,
+        }),
+        "restaurant",
+      ),
+    ).toBe(true);
+    expect(
+      productFitsRegister(
+        product({ name: "Daal channa", category: "Daals", sku: "DEA-CHANN", has_recipe: false, sell_without_recipe: true }),
+        "cafe",
+      ),
+    ).toBe(true);
+    expect(
+      productFitsRegister(product({ name: "Mutton Karahi", category: "", sku: "MUT-KAR", is_service: false }), "restaurant"),
+    ).toBe(true);
   });
 
   it("hides menu dishes from an electronics register", () => {

@@ -83,27 +83,80 @@ def test_retail_customer_cannot_have_credit(client) -> None:
     assert response.status_code == 422
 
 
-def test_on_account_is_refused_when_credit_is_off(client, session) -> None:
+def test_register_on_account_posts_without_the_b2b_module(client, session) -> None:
+    """A cafe cannot turn B2B credit on. A named customer's Credit tender still becomes a receivable."""
     seed(client)
     headers, _ = admin(client)
-    assert change_profile(client, headers, "retail_fashion").status_code == 200
-    customer = create_customer(client, headers, credit_limit_cents=0, payment_terms="DUE_ON_RECEIPT")
-    body = sale(
-        [line(CABLE, 1, 1500)],
-        customer_id=customer["id"],
-        payment_method="on_account",
-        tenders=[{"method": "on_account", "amount_cents": 1500}],
+    switched = change_profile(client, headers, "cafe")
+    assert switched.status_code == 200, switched.text
+    assert "b2b_credit" not in switched.json()["capabilities"]
+    customer = create_customer(
+        client, headers, name="Ahsan", customer_type="RETAIL", credit_limit_cents=0, payment_terms="DUE_ON_RECEIPT"
     )
-    refused = push(client, [event("no-credit", "sale", body)])
+    body = sale(
+        [line(CABLE, 1, 945)],
+        customer_id=customer["id"],
+        payment_method="credit",
+        tenders=[{"method": "credit", "amount_cents": 945}],
+    )
+    posted = push(client, [event("cafe-credit", "sale", body)])
+    assert posted.status_code == 200, posted.text
+    assert posted.json()["results"][0]["status"] == "applied"
+    stored = client.get(f"/api/v1/sales/{body['id']}", headers=device()).json()
+    assert stored["payment_method"] == "on_account"
+    assert stored["due_balance_cents"] == 945
+    assert stored["payment_status"] == "ON_ACCOUNT_UNPAID"
+    session.expire_all()
+    entries = session.query(CustomerLedgerEntry).filter_by(customer_id=uuid.UUID(customer["id"])).all()
+    assert len(entries) == 1
+    assert entries[0].entry_type == "INVOICE"
+    assert entries[0].amount_cents == 945
+    again = push(client, [event("cafe-credit", "sale", body)])
+    assert again.status_code == 200, again.text
+    assert again.json()["results"][0]["status"] == "duplicate"
+    session.expire_all()
+    assert session.query(CustomerLedgerEntry).filter_by(customer_id=uuid.UUID(customer["id"])).count() == 1
+    walk_in = sale(
+        [line(CABLE, 1, 945)],
+        payment_method="on_account",
+        tenders=[{"method": "on_account", "amount_cents": 945}],
+    )
+    refused = push(client, [event("cafe-credit-no-customer", "sale", walk_in)])
     assert refused.status_code == 422
-    assert session.query(CustomerLedgerEntry).count() == 0
-    blocked = client.post(
+    assert "customer" in refused.json()["error"]["message"]
+    collected = client.post(
         f"/api/v1/customers/{customer['id']}/payments",
         headers=headers,
         json={"amount_cents": 100, "method": "cash"},
     )
-    assert blocked.status_code == 403
-    assert blocked.json()["error"]["code"] == "capability_disabled"
+    assert collected.status_code == 201, collected.text
+
+
+def test_register_credit_sale_syncs_as_on_account(client, session) -> None:
+    seed(client)
+    headers, _ = admin(client)
+    customer = create_customer(
+        client, headers, name="Ahsan", customer_type="RETAIL", credit_limit_cents=0, payment_terms="DUE_ON_RECEIPT"
+    )
+    body = sale(
+        [line(CABLE, 1, 945)],
+        customer_id=customer["id"],
+        payment_method="credit",
+        tenders=[{"method": "credit", "amount_cents": 945}],
+    )
+    response = push(client, [event("credit-as-account", "sale", body)])
+    assert response.status_code == 200, response.text
+    stored = client.get(f"/api/v1/sales/{body['id']}", headers=device()).json()
+    assert stored["payment_method"] == "on_account"
+    assert stored["tenders"][0]["method"] == "on_account"
+    assert stored["due_balance_cents"] == 945
+    assert stored["payment_status"] == "ON_ACCOUNT_UNPAID"
+    session.expire_all()
+    entries = session.query(CustomerLedgerEntry).filter_by(customer_id=uuid.UUID(customer["id"])).all()
+    assert len(entries) == 1
+    assert entries[0].amount_cents == 945
+    refreshed = client.get(f"/api/v1/customers/{customer['id']}", headers=headers).json()
+    assert refreshed["current_balance_cents"] == 945
 
 
 def test_cash_sale_keeps_history_and_points_off_the_debt_ledger(client, session) -> None:
@@ -195,6 +248,79 @@ def test_return_reduces_an_unpaid_balance_once(client, session) -> None:
     history = client.get(f"/api/v1/customers/{customer['id']}/history", headers=device()).json()
     assert history[0]["quantity_refunded"] == 1
     assert history[0]["sale_status"] == "partially_refunded"
+
+
+def test_ledger_settlement_syncs_full_and_partial_without_the_credit_module(client, session) -> None:
+    seed(client)
+    headers, _ = admin(client)
+    customer = create_customer(client, headers, credit_limit_cents=100_000)
+    first = credit_sale(client, customer["id"], "settle-sale-1", 2)
+    second = credit_sale(client, customer["id"], "settle-sale-2", 4)
+    switched = change_profile(client, headers, "retail_fashion")
+    assert switched.status_code == 200, switched.text
+    assert "b2b_credit" not in switched.json()["capabilities"]
+
+    partial_id = str(uuid.uuid4())
+    partial = push(
+        client,
+        [
+            event(
+                f"settle-{partial_id}",
+                "customer_ledger",
+                {
+                    "id": partial_id,
+                    "customer_id": customer["id"],
+                    "amount_cents": 1000,
+                    "method": "qr",
+                    "reference": "QR-1",
+                    "note": "counter",
+                    "invoice_ids": [first["id"]],
+                    "cashier_id": CASHIER_ID,
+                },
+            )
+        ],
+    )
+    assert partial.status_code == 200, partial.text
+    assert partial.json()["results"][0]["status"] == "applied"
+    again = push(
+        client,
+        [
+            event(
+                f"settle-replay-{partial_id}",
+                "customer_ledger",
+                {
+                    "id": partial_id,
+                    "customer_id": customer["id"],
+                    "amount_cents": 1000,
+                    "method": "qr",
+                    "reference": "QR-1",
+                    "note": "counter",
+                    "invoice_ids": [first["id"]],
+                    "cashier_id": CASHIER_ID,
+                },
+            )
+        ],
+    )
+    assert again.status_code == 200, again.text
+    session.expire_all()
+    assert session.query(CustomerLedgerEntry).filter_by(entry_type="PAYMENT").count() == 1
+    first_sale = session.get(Sale, uuid.UUID(first["id"]))
+    second_sale = session.get(Sale, uuid.UUID(second["id"]))
+    assert first_sale.payment_status == "PARTIAL"
+    assert first_sale.due_balance_cents == 2000
+    assert second_sale.due_balance_cents == 6000
+
+    paid = client.post(
+        f"/api/v1/customers/{customer['id']}/payments",
+        headers=headers,
+        json={"amount_cents": 8000, "method": "cash", "reference": "FULL"},
+    )
+    assert paid.status_code == 201, paid.text
+    session.expire_all()
+    assert session.get(Sale, uuid.UUID(first["id"])).payment_status == "PAID"
+    assert session.get(Sale, uuid.UUID(second["id"])).payment_status == "PAID"
+    assert session.get(Sale, uuid.UUID(first["id"])).due_balance_cents == 0
+    assert session.get(Sale, uuid.UUID(second["id"])).due_balance_cents == 0
 
 
 def test_customer_sync_is_available_to_registers(client) -> None:

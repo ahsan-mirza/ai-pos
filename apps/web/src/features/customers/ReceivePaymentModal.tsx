@@ -10,9 +10,10 @@ const methods = [
   { value: "cheque", label: "Cheque / PDC" },
   { value: "cash", label: "Cash" },
   { value: "card", label: "Card" },
+  { value: "qr", label: "QR" },
 ] as const;
 
-type Method = CollectionMethod | "cheque";
+type Method = CollectionMethod | "cheque" | "qr";
 
 const today = () => new Date().toISOString().slice(0, 10);
 

@@ -239,6 +239,28 @@ export async function saveSession(session: TableSession, userId?: string): Promi
   return next;
 }
 
+/** Sessions that keep this table occupied: the same order, the same table id, or the same table name. */
+export function sessionsForTable(
+  sessions: readonly TableSession[],
+  table: { id: string; table_id?: string | null; table_label?: string | null },
+): TableSession[] {
+  const label = (table.table_label ?? "").trim().toLowerCase();
+  return sessions.filter((session) => {
+    if (session.status === "CLOSED") return false;
+    if (session.server_order_id === table.id || session.id === table.id) return true;
+    if (table.table_id && session.table_id && session.table_id === table.table_id) return true;
+    return label.length > 0 && session.table_number.trim().toLowerCase() === label && session.order_mode === "dine_in";
+  });
+}
+
+export async function clearTableSessions(
+  storeId: string,
+  table: { id: string; table_id?: string | null; table_label?: string | null },
+): Promise<void> {
+  const matches = sessionsForTable(await listSessions(storeId), table);
+  for (const session of matches) await closeSession(session.id);
+}
+
 export async function closeSession(id: string): Promise<void> {
   const closed = await invoke<boolean>("close_table_session", { id });
   if (closed !== null) return;

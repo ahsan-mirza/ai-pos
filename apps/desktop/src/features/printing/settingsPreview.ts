@@ -28,6 +28,12 @@ export function paperLabel(dots: number): "58 mm" | "80 mm" {
   return layoutWidth(dots) === 384 ? "58 mm" : "80 mm";
 }
 
+/** Width sent to the printer. A saved 384 or 576 wins over a stale caller. */
+export function printWidth(savedDots: number | null | undefined, requested: number): 384 | 576 {
+  if (savedDots === 384 || savedDots === 576) return savedDots;
+  return layoutWidth(requested);
+}
+
 /**
  * Sample invoice for the Register Settings preview and the matching test print.
  * Amounts are fixed sample figures. They are not a second tax calculation.

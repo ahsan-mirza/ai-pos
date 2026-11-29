@@ -16,6 +16,7 @@ EntityType = Literal[
     "cash_movement",
     "time_entry",
     "customer",
+    "customer_ledger",
     "open_order",
     "laundry_order",
 ]
@@ -38,7 +39,16 @@ PaymentMethod = Literal[
     "gift_card",
     # Cash the rider still has to bring back. It is not register cash and not customer credit.
     "cod",
+    # Older registers named a customer receivable "credit". It is accepted and stored as on_account.
+    "credit",
 ]
+
+
+def _receivable_method(value: object) -> object:
+    """The register's Credit tender is a customer receivable. Business Pro stores that as on_account."""
+    if value == "credit":
+        return "on_account"
+    return value
 TaxCategory = Literal["STANDARD", "ZERO", "EXEMPT"]
 Emirate = Literal["AUH", "DXB", "SHJ", "AJM", "UAQ", "RAK", "FUJ"]
 SerialKind = Literal["imei", "serial"]
@@ -297,6 +307,11 @@ class SaleTenderPayload(ApiModel):
     # A card taken on a standalone machine at a store whose terminals are integrated: the manager who allowed it.
     manual_override: PriceOverridePayload | None = None
 
+    @field_validator("method", mode="before")
+    @classmethod
+    def credit_is_on_account(cls, value: object) -> object:
+        return _receivable_method(value)
+
     @model_validator(mode="after")
     def method_details(self) -> Self:
         if self.payment_intent_id is not None and self.method not in ("qr", "card", "bnpl"):
@@ -371,6 +386,11 @@ class SalePayload(ApiModel):
     # The stylist who served the customer, when it is not the cashier; commissions credit them.
     sales_associate_id: UUID | None = None
     allocations: list[AllocationConsumptionPayload] = Field(default_factory=list, max_length=100)
+
+    @field_validator("payment_method", mode="before")
+    @classmethod
+    def credit_is_on_account(cls, value: object) -> object:
+        return _receivable_method(value)
 
     @field_validator("currency")
     @classmethod

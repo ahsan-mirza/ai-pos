@@ -53,7 +53,7 @@ pub fn refresh(db: &Db, config: &DesktopConfig) -> Result<Value, String> {
                 .map_err(|err| err.to_string())?;
                 Ok(())
             })?;
-            Ok(menu)
+            Ok(fill_option_prices(db, menu))
         }
         Err(_) => {
             let cached: Option<String> = db.read(|conn| {
@@ -66,9 +66,42 @@ pub fn refresh(db: &Db, config: &DesktopConfig) -> Result<Value, String> {
             let cached = cached
                 .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
                 .unwrap_or_else(|| serde_json::json!({ "groups": [], "products": {} }));
-            Ok(overlay_price_options(db, cached))
+            Ok(fill_option_prices(db, overlay_price_options(db, cached)))
         }
     }
+}
+
+/// An option saved at zero uses the item's own price, so the register never offers a blank portion.
+fn fill_option_prices(db: &Db, mut menu: Value) -> Value {
+    let Some(groups) = menu.get_mut("price_options").and_then(|value| value.as_object_mut()) else {
+        return menu;
+    };
+    let prices: std::collections::HashMap<String, i64> = db
+        .read(|conn| {
+            let mut statement = conn.prepare("SELECT id, price_cents FROM products").map_err(|err| err.to_string())?;
+            let rows = statement
+                .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+                .map_err(|err| err.to_string())?;
+            rows.collect::<Result<_, _>>().map_err(|err: rusqlite::Error| err.to_string())
+        })
+        .unwrap_or_default();
+    for (product_id, rows) in groups {
+        let Some(shelf) = prices.get(product_id).copied() else {
+            continue;
+        };
+        let Some(list) = rows.as_array_mut() else {
+            continue;
+        };
+        for option in list {
+            let cents = option.get("price_cents").and_then(|value| value.as_i64()).unwrap_or(0);
+            if cents <= 0 && shelf > 0 {
+                if let Some(object) = option.as_object_mut() {
+                    object.insert("price_cents".into(), Value::from(shelf));
+                }
+            }
+        }
+    }
+    menu
 }
 
 /// Older menu documents omit priced options. The signed register_menu rows fill that gap offline.

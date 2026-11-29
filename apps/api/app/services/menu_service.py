@@ -334,9 +334,10 @@ def register_menu(db: Session) -> RegisterMenu:
     from app.services import combo_service
 
     priced: dict[str, list[PriceOptionOut]] = defaultdict(list)
+    shelf = {product.id: int(product.price_cents) for product in db.scalars(select(Product))}
     active_options = select(MenuPriceOption).where(MenuPriceOption.is_active.is_(True))
     for option in db.scalars(active_options.order_by(MenuPriceOption.position, MenuPriceOption.name)):
-        priced[str(option.product_id)].append(_price_out(option))
+        priced[str(option.product_id)].append(_price_out(option, shelf.get(option.product_id, 0)))
     return RegisterMenu(
         groups=out,
         products=dict(products),
@@ -395,12 +396,15 @@ def price_choices(db: Session, product: Product, choices: list[ModifierChoice]) 
     return sum(option.price_delta_cents for options in picked.values() for option in options), snapshot or None
 
 
-def _price_out(option: MenuPriceOption) -> PriceOptionOut:
+def _price_out(option: MenuPriceOption, shelf_cents: int | None = None) -> PriceOptionOut:
+    cents = int(option.price_cents)
+    if cents <= 0 and shelf_cents:
+        cents = shelf_cents
     return PriceOptionOut(
         id=option.id,
         product_id=option.product_id,
         name=option.name,
-        price_cents=option.price_cents,
+        price_cents=cents,
         sku=option.sku,
         is_active=option.is_active,
         position=option.position,
@@ -510,30 +514,58 @@ def published_option_prices(db: Session, option_id: uuid.UUID) -> set[int]:
     return prices
 
 
+def _option_price(option: MenuPriceOption, shelf_cents: int) -> int:
+    """A zero option price means "use the item price". A positive price is that portion's own price."""
+    cents = int(option.price_cents)
+    return cents if cents > 0 else shelf_cents
+
+
+def _default_option(active: list[MenuPriceOption]) -> MenuPriceOption | None:
+    if not active:
+        return None
+    return min(active, key=lambda row: (int(row.position), row.name))
+
+
 def resolve_price_option(
     db: Session, product: Product, option_id: uuid.UUID | None, submitted_base: int
 ) -> dict | None:
     """The chosen base price, or None when the item has a single price.
 
-    A price is accepted when it is the option's current price or a price already published to registers.
-    Any other amount is rejected. The option must belong to this product.
+    A price is accepted when it is the option's current price, a price already published to registers,
+    or the item's own price when that option has no separate price. An offline register that charged
+    the item price without naming a portion is posted on the default portion.
     """
     rows = list(db.scalars(select(MenuPriceOption).where(MenuPriceOption.product_id == product.id)).all())
     active = [row for row in rows if row.is_active]
+    shelf = int(product.price_cents)
+
+    def accepted(row: MenuPriceOption) -> set[int]:
+        prices = {int(row.price_cents), *published_option_prices(db, row.id)}
+        prices.add(_option_price(row, shelf))
+        return prices
+
     if option_id is None:
         if len(active) < 2:
             return None
         # A register that charged one of the menu prices can be matched to that option.
         # Two options at the same price still need the id the cashier chose.
-        matches = [row for row in rows if submitted_base in {int(row.price_cents), *published_option_prices(db, row.id)}]
+        matches = [row for row in active if submitted_base in accepted(row)]
         if len(matches) == 1:
             chosen = matches[0]
             return {"id": str(chosen.id), "name": chosen.name, "price_cents": submitted_base}
+        # Two portions at the same price still need the cashier's id. The shelf price is the
+        # default only when it matches no portion of its own.
+        default = _default_option(active)
+        if not matches and default is not None and submitted_base == shelf:
+            return {"id": str(default.id), "name": default.name, "price_cents": submitted_base}
         raise SyncRejected(f"{product.name} needs a priced option.")
     option = next((row for row in rows if row.id == option_id), None)
     if option is None:
         raise SyncRejected(f"The priced option on {product.name} is not on this menu.")
-    allowed = {int(option.price_cents), *published_option_prices(db, option.id)}
+    allowed = accepted(option)
+    default = _default_option(active)
+    if default is not None and option.id == default.id:
+        allowed.add(shelf)
     if submitted_base not in allowed:
         raise SyncRejected(f"The price for {option.name} on {product.name} does not match the menu.")
     return {"id": str(option.id), "name": option.name, "price_cents": submitted_base}

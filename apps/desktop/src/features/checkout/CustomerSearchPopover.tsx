@@ -7,17 +7,31 @@ import { searchCustomers } from "./wholesaleClient";
 
 interface CustomerSearchPopoverProps {
   disabled?: boolean;
+  /** Opens the result list as soon as the picker is shown. */
+  startOpen?: boolean;
+  /** Keeps matches in the layout, so a modal does not clip the dropdown. */
+  inlineResults?: boolean;
+  /** Credit checkout asks for `Add "query" as New Customer`. */
+  quoteNewCustomer?: boolean;
   onSelect: (customer: RegisterCustomer) => void;
   /** Called with the typed text when nobody matches and the cashier chooses to add them. */
   onQuickAdd: (query: string) => void;
 }
 
 /** Finds a customer by name, phone, code, company or TRN in the register's cache; offers to add one when none match. */
-export function CustomerSearchPopover({ disabled = false, onSelect, onQuickAdd }: CustomerSearchPopoverProps) {
+export function CustomerSearchPopover({
+  disabled = false,
+  startOpen = false,
+  inlineResults = false,
+  quoteNewCustomer = false,
+  onSelect,
+  onQuickAdd,
+}: CustomerSearchPopoverProps) {
   const { t } = useLocale();
   const listId = useId();
+  const inputId = `${listId}-input`;
   const [query, setQuery] = useState("");
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen);
   const [results, setResults] = useState<RegisterCustomer[]>([]);
   const [active, setActive] = useState(0);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -67,16 +81,16 @@ export function CustomerSearchPopover({ disabled = false, onSelect, onQuickAdd }
 
   return (
     <div ref={boxRef} className="relative">
-      <label htmlFor="customer-search" className="sr-only">
+      <label htmlFor={inputId} className="sr-only">
         {t("Search customer")}
       </label>
       <Search
         size={15}
         aria-hidden="true"
-        className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-zinc-500 dark:text-white/50"
+        className="pointer-events-none absolute start-2.5 top-1/2 z-10 -translate-y-1/2 text-zinc-500 dark:text-zinc-300"
       />
       <input
-        id="customer-search"
+        id={inputId}
         role="combobox"
         aria-expanded={open}
         aria-controls={listId}
@@ -112,7 +126,7 @@ export function CustomerSearchPopover({ disabled = false, onSelect, onQuickAdd }
         <ul
           id={listId}
           role="listbox"
-          className="absolute inset-x-0 top-full z-30 mt-1.5 max-h-72 overflow-y-auto rounded-2xl bg-white p-1.5 text-charcoal shadow-2xl dark:bg-zinc-900 dark:text-zinc-100"
+          className={`${inlineResults ? "static mt-1.5" : "absolute inset-x-0 top-full z-30 mt-1.5"} max-h-72 overflow-y-auto rounded-2xl bg-white p-1.5 text-charcoal shadow-2xl dark:bg-zinc-900 dark:text-zinc-100`}
         >
           {results.length === 0 ? (
             <li className="px-3 py-2.5 text-sm text-charcoal/60 dark:text-zinc-400">
@@ -129,7 +143,11 @@ export function CustomerSearchPopover({ disabled = false, onSelect, onQuickAdd }
                 className="flex w-full items-center gap-2 rounded-xl bg-primary/10 px-3 py-2.5 text-left text-sm font-semibold text-primary transition-colors hover:bg-primary hover:text-white"
               >
                 <Plus size={16} aria-hidden="true" className="shrink-0" />
-                <span className="min-w-0 truncate">{t("Add {name} as a new customer", { name: trimmed })}</span>
+                <span className="min-w-0 truncate">
+                  {quoteNewCustomer
+                    ? `Add "${trimmed}" as New Customer`
+                    : t("Add {name} as a new customer", { name: trimmed })}
+                </span>
               </button>
             </li>
           ) : null}

@@ -64,6 +64,7 @@ EntityType = Literal[
     "cash_movement",
     "time_entry",
     "customer",
+    "customer_ledger",
     "open_order",
     "laundry_order",
 ]

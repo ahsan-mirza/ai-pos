@@ -301,6 +301,7 @@ export const paymentLabels: Record<Receipt["payment_method"], string> = {
   bnpl: "Pay later",
   gift_card: "Gift card",
   cod: "Cash on delivery",
+  credit: "Credit",
 };
 
 /** Where the returned unit goes, matching how the API updates serial status and stock. */

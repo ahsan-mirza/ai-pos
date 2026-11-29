@@ -7,6 +7,7 @@ const ELECTRONICS_CATEGORIES = new Set(["phones", "accessories", "computers", "l
 const FASHION_CATEGORIES = new Set(["tops", "bottoms", "footwear", "modest wear"]);
 const FOOD_CATEGORIES = new Set(["starters", "mains", "burgers", "sides", "drinks", "beverages", "desserts", "combos"]);
 const RETAIL_SAMPLE = /pixel|usb-c|repair labour|repair labor|\bimei\b/i;
+const RETAIL_DEVICE = /latitude|macbook|iphone|galaxy|pixel|charger|usb-c/i;
 
 export function isFnBProfile(profile: BusinessProfile): boolean {
   return FNB.has(profile);
@@ -28,11 +29,12 @@ function categoryOf(product: ProductUpsert): string {
 export function productFitsRegister(product: ProductUpsert, profile: BusinessProfile): boolean {
   const category = categoryOf(product);
   if (isFnBProfile(profile)) {
-    if (product.is_serialized || product.is_service) return false;
+    // A made-to-order dish can be a service (a meal) and can use the kitchen's own category name.
+    // An empty category still belongs on All dishes. Only retail sample stock is left off the menu.
+    if (product.is_serialized) return false;
     if (ELECTRONICS_CATEGORIES.has(category) || FASHION_CATEGORIES.has(category)) return false;
     if (RETAIL_SAMPLE.test(product.name) || RETAIL_SAMPLE.test(product.sku)) return false;
-    // A model number or a computer-style name is retail stock filed under a generic category.
-    if (!FOOD_CATEGORIES.has(category) && !product.has_recipe && (product.model_number || /latitude|macbook|iphone|galaxy|pixel|charger|usb-c/i.test(product.name))) {
+    if (RETAIL_DEVICE.test(product.name) || RETAIL_DEVICE.test(product.model_number ?? "") || RETAIL_DEVICE.test(product.sku)) {
       return false;
     }
     return true;

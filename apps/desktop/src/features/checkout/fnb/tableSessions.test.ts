@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isIssuedTag, isPlaceholderTag, keptServiceTag, occupyAreas, openSession, orderHeader, uuidV7, type TableSession } from "./tableSessions";
+import { isIssuedTag, isPlaceholderTag, keptServiceTag, occupyAreas, openSession, orderHeader, sessionsForTable, uuidV7, type TableSession } from "./tableSessions";
 import type { DiningArea } from "@ai-pos/shared-types";
 
 function session(overrides: Partial<TableSession> = {}): TableSession {
@@ -116,6 +116,13 @@ describe("delivery order header", () => {
     expect(painted[0]?.tables[0]?.status).toBe("seated");
     expect(painted[0]?.tables[0]?.order_id).toBe(ticket.id);
     expect(occupyAreas(areas, [{ ...ticket, created_by_user_id: "22222222-2222-4222-8222-222222222222" }])[0]?.tables[0]?.status).toBe("seated");
+  });
+
+  it("clears the seating that belongs to this table and leaves other tables", () => {
+    const here = session({ id: "here", order_mode: "dine_in", table_number: "C1", table_id: "table-c1", server_order_id: "order-1" });
+    const other = session({ id: "other", order_mode: "dine_in", table_number: "C2", table_id: "table-c2" });
+    const closed = session({ id: "old", order_mode: "dine_in", table_number: "C1", status: "CLOSED" });
+    expect(sessionsForTable([here, other, closed], { id: "order-1", table_id: "table-c1", table_label: "C1" }).map((row) => row.id)).toEqual(["here"]);
   });
 
   it("does not treat a takeaway phone as a delivery address", () => {

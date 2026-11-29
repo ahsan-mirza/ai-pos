@@ -1118,6 +1118,69 @@ impl Db {
         Ok(())
     }
 
+    /// Rewrites a rejected batch so the server sees `on_account` while this till keeps `credit`.
+    pub fn prepare_outbound_batch(&self, batch_id: &str) -> Result<(), String> {
+        self.transaction(|tx| {
+            rewrite_idempotency_keys(tx, batch_id)?;
+            let mut statement = tx
+                .prepare("SELECT id, entity_type, payload FROM sync_queue WHERE batch_id = ?1")
+                .map_err(|err| err.to_string())?;
+            let rows = statement
+                .query_map(params![batch_id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+                })
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+            drop(statement);
+            for (id, entity, payload) in &rows {
+                if !matches!(entity.as_str(), "sale" | "sale_return" | "customer_ledger") {
+                    continue;
+                }
+                let mut value: serde_json::Value = serde_json::from_str(payload).map_err(|err| err.to_string())?;
+                normalize_outbound_payment(&mut value);
+                if entity == "sale" || entity == "sale_return" {
+                    attach_priced_options(tx, &mut value)?;
+                }
+                let encoded = serde_json::to_string(&value).map_err(|err| err.to_string())?;
+                tx.execute("UPDATE sync_queue SET payload = ?1 WHERE id = ?2", params![encoded, id])
+                    .map_err(|err| err.to_string())?;
+            }
+            let mut outbox = tx
+                .prepare(
+                    "SELECT event_uuid, entity_type, payload_json FROM sync_outbox
+                     WHERE event_uuid IN (SELECT id FROM sync_queue WHERE batch_id = ?1)
+                        OR event_uuid IN (SELECT id || ':ledger' FROM sync_queue WHERE batch_id = ?1)",
+                )
+                .map_err(|err| err.to_string())?;
+            let copies = outbox
+                .query_map(params![batch_id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+                })
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+            drop(outbox);
+            for (event_uuid, entity, payload) in &copies {
+                if !matches!(entity.as_str(), "sale" | "sale_return" | "customer_ledger") {
+                    continue;
+                }
+                let mut value: serde_json::Value = serde_json::from_str(payload).map_err(|err| err.to_string())?;
+                normalize_outbound_payment(&mut value);
+                if entity == "sale" || entity == "sale_return" {
+                    attach_priced_options(tx, &mut value)?;
+                }
+                let encoded = serde_json::to_string(&value).map_err(|err| err.to_string())?;
+                tx.execute(
+                    "UPDATE sync_outbox SET payload_json = ?1 WHERE event_uuid = ?2",
+                    params![encoded, event_uuid],
+                )
+                .map_err(|err| err.to_string())?;
+            }
+            Ok(())
+        })
+    }
+
     /// Pull a rejected batch's timestamps back to the server clock and queue it again.
     /// Returns false when the batch is already stamped at `stamp`, or the server clock is not earlier.
     pub fn restamp_batch(&self, batch_id: &str, stamp: &str) -> Result<bool, String> {
@@ -1922,6 +1985,262 @@ fn floor_is_other_branch(store_id: &str, payload: Option<&str>) -> bool {
         .is_none_or(|owner| owner != store_id)
 }
 
+struct Portion {
+    id: String,
+    price: i64,
+    position: i64,
+    name: String,
+}
+
+fn portion_from(value: &serde_json::Value) -> Option<Portion> {
+    if value.get("is_active").and_then(|item| item.as_bool()) == Some(false) {
+        return None;
+    }
+    let id = value.get("id").and_then(|item| item.as_str()).unwrap_or("").trim().to_string();
+    if id.is_empty() {
+        return None;
+    }
+    Some(Portion {
+        id,
+        price: value.get("price_cents").and_then(|item| item.as_i64()).unwrap_or(0),
+        position: value.get("position").and_then(|item| item.as_i64()).unwrap_or(0),
+        name: value.get("name").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+    })
+}
+
+fn menu_portions(tx: &rusqlite::Transaction<'_>, product_id: &str) -> Vec<Portion> {
+    let mut found: Vec<Portion> = Vec::new();
+    let cached: Option<String> = tx
+        .query_row("SELECT body FROM menu_cache WHERE id = 1", [], |row| row.get(0))
+        .optional()
+        .ok()
+        .flatten();
+    if let Some(raw) = cached {
+        if let Ok(body) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(rows) = body
+                .get("price_options")
+                .and_then(|item| item.get(product_id))
+                .and_then(|item| item.as_array())
+            {
+                found.extend(rows.iter().filter_map(portion_from));
+            }
+        }
+    }
+    if found.len() < 2 {
+        if let Ok(mut statement) = tx.prepare(
+            "SELECT payload FROM register_menu WHERE operation != 'delete' AND payload IS NOT NULL",
+        ) {
+            if let Ok(rows) = statement.query_map([], |row| row.get::<_, String>(0)) {
+                for raw in rows.flatten() {
+                    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                        continue;
+                    };
+                    if value.get("kind").and_then(|item| item.as_str()) != Some("price_option") {
+                        continue;
+                    }
+                    if value.get("product_id").and_then(|item| item.as_str()) != Some(product_id) {
+                        continue;
+                    }
+                    if let Some(portion) = portion_from(&value) {
+                        if !found.iter().any(|item| item.id == portion.id) {
+                            found.push(portion);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+fn line_base(item: &serde_json::Value) -> i64 {
+    let listed = item
+        .get("list_price_cents")
+        .and_then(|value| value.as_i64())
+        .or_else(|| item.get("unit_price_cents").and_then(|value| value.as_i64()))
+        .unwrap_or(0);
+    let extras = ["modifiers", "components"]
+        .into_iter()
+        .filter_map(|key| item.get(key).and_then(|value| value.as_array()))
+        .flatten()
+        .map(|choice| {
+            choice
+                .get("price_delta_cents")
+                .or_else(|| choice.get("surcharge_cents"))
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0)
+        })
+        .sum::<i64>();
+    listed - extras
+}
+
+/// A line that omitted its portion is filled from the menu cached on this till.
+/// An option priced at zero uses the item's own price. The charged amount is not changed.
+fn attach_priced_options(tx: &rusqlite::Transaction<'_>, payload: &mut serde_json::Value) -> Result<(), String> {
+    let invoice_id = payload.get("id").and_then(|value| value.as_str()).unwrap_or("").to_string();
+    let Some(items) = payload.get_mut("items").and_then(|value| value.as_array_mut()) else {
+        return Ok(());
+    };
+    for item in items {
+        let existing = item.get("price_option_id").and_then(|value| value.as_str()).unwrap_or("").trim();
+        if !existing.is_empty() {
+            continue;
+        }
+        let product_id = item.get("product_id").and_then(|value| value.as_str()).unwrap_or("").to_string();
+        if product_id.is_empty() {
+            continue;
+        }
+        let item_id = item.get("id").and_then(|value| value.as_str()).unwrap_or("").to_string();
+        let stored: Option<String> = if item_id.is_empty() {
+            None
+        } else {
+            tx.query_row(
+                "SELECT price_option_id FROM sale_items WHERE item_uuid = ?1 AND price_option_id != ''",
+                params![item_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap_or(None)
+        };
+        if let Some(option_id) = stored.filter(|value| !value.is_empty()) {
+            if let Some(object) = item.as_object_mut() {
+                object.insert("price_option_id".into(), serde_json::Value::String(option_id));
+            }
+            continue;
+        }
+        let portions = menu_portions(tx, &product_id);
+        if portions.len() < 2 {
+            continue;
+        }
+        let shelf: i64 = tx
+            .query_row("SELECT price_cents FROM products WHERE id = ?1", params![product_id], |row| row.get(0))
+            .optional()
+            .unwrap_or(None)
+            .unwrap_or(0);
+        let base = line_base(item);
+        let effective = |price: i64| if price > 0 { price } else { shelf };
+        let matches: Vec<&Portion> = portions.iter().filter(|portion| effective(portion.price) == base).collect();
+        let chosen = if matches.len() == 1 {
+            Some(matches[0])
+        } else if matches.is_empty() && shelf > 0 && base == shelf {
+            portions.iter().min_by_key(|portion| (portion.position, portion.name.as_str()))
+        } else {
+            None
+        };
+        let Some(chosen) = chosen else {
+            continue;
+        };
+        if let Some(object) = item.as_object_mut() {
+            object.insert("price_option_id".into(), serde_json::Value::String(chosen.id.clone()));
+        }
+        if !invoice_id.is_empty() && !item_id.is_empty() {
+            let _ = tx.execute(
+                "UPDATE sale_items SET price_option_id = ?1 WHERE item_uuid = ?2 AND invoice_uuid = ?3",
+                params![chosen.id, item_id, invoice_id],
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The till says `credit`. The server stores that receivable as `on_account`.
+pub fn normalize_outbound_payment(payload: &mut serde_json::Value) {
+    let Some(object) = payload.as_object_mut() else {
+        return;
+    };
+    if let Some(method) = object.get_mut("payment_method") {
+        receivable_label(method);
+    }
+    if let Some(method) = object.get_mut("method") {
+        receivable_label(method);
+    }
+    if let Some(serde_json::Value::Array(tenders)) = object.get_mut("tenders") {
+        for tender in tenders {
+            if let Some(method) = tender.as_object_mut().and_then(|item| item.get_mut("method")) {
+                receivable_label(method);
+            }
+        }
+    }
+}
+
+fn receivable_label(value: &mut serde_json::Value) {
+    if value.as_str() == Some("credit") {
+        *value = serde_json::Value::String("on_account".into());
+    }
+}
+
+fn idempotency_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ':' | '-')
+}
+
+/// Business Pro rejects anything outside `^[A-Za-z0-9._:-]+$`, and keys longer than 128.
+/// A key that already uses those characters is left as stored, including the short keys
+/// older tests and tills already queued.
+pub fn sanitize_idempotency_key(raw: &str) -> String {
+    let mut changed = false;
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if idempotency_char(ch) {
+            out.push(ch);
+        } else {
+            changed = true;
+            out.push('-');
+        }
+    }
+    if out.is_empty() {
+        changed = true;
+        out.push_str("sync-event");
+    }
+    if changed {
+        while out.len() < 8 {
+            out.push('-');
+        }
+    }
+    if out.len() > 128 {
+        let mut hash: u128 = 0;
+        for byte in out.bytes() {
+            hash = hash.wrapping_mul(16777619).wrapping_add(u128::from(byte));
+        }
+        let rendered = format!("{hash:x}");
+        let suffix = if rendered.len() > 8 { &rendered[rendered.len() - 8..] } else { rendered.as_str() };
+        out.truncate(119);
+        out.push('-');
+        out.push_str(suffix);
+    }
+    out
+}
+
+fn idempotency_key_ok(key: &str) -> bool {
+    !key.is_empty() && key.len() <= 128 && key.chars().all(idempotency_char)
+}
+
+fn rewrite_idempotency_keys(tx: &rusqlite::Transaction<'_>, batch_id: &str) -> Result<(), String> {
+    let mut statement = tx
+        .prepare("SELECT id, idempotency_key FROM sync_queue WHERE batch_id = ?1")
+        .map_err(|err| err.to_string())?;
+    let rows = statement
+        .query_map(params![batch_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+        .map_err(|err| err.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| err.to_string())?;
+    drop(statement);
+    for (id, key) in rows {
+        if idempotency_key_ok(&key) {
+            continue;
+        }
+        let next = sanitize_idempotency_key(&key);
+        if tx
+            .execute("UPDATE sync_queue SET idempotency_key = ?1 WHERE id = ?2", params![next, id])
+            .is_err()
+        {
+            let alt = sanitize_idempotency_key(&format!("{next}-{id}"));
+            tx.execute("UPDATE sync_queue SET idempotency_key = ?1 WHERE id = ?2", params![alt, id])
+                .map_err(|err| err.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 pub fn insert_events(
     tx: &rusqlite::Transaction<'_>,
     batch_id: &str,
@@ -1932,14 +2251,22 @@ pub fn insert_events(
         .map(|event| event.occurred_at.clone())
         .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_string());
     for event in events {
-        let payload = serde_json::to_string(&event.payload).map_err(|err| err.to_string())?;
+        let mut outbound = event.payload.clone();
+        if matches!(event.entity_type.as_str(), "sale" | "sale_return" | "customer_ledger") {
+            normalize_outbound_payment(&mut outbound);
+        }
+        if event.entity_type == "sale" || event.entity_type == "sale_return" {
+            attach_priced_options(tx, &mut outbound)?;
+        }
+        let payload = serde_json::to_string(&outbound).map_err(|err| err.to_string())?;
+        let idempotency_key = sanitize_idempotency_key(&event.idempotency_key);
         tx.execute(
             "INSERT INTO sync_queue (id, batch_id, idempotency_key, entity_type, operation, payload, occurred_at, status, attempts, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', 0, ?8)",
             params![
                 event.id,
                 batch_id,
-                event.idempotency_key,
+                idempotency_key,
                 event.entity_type,
                 event.operation,
                 payload,
@@ -2161,6 +2488,30 @@ fn utc_stamp() -> String {
         (tod % 3600) / 60,
         tod % 60
     )
+}
+
+#[cfg(test)]
+mod idempotency_key_tests {
+    use super::sanitize_idempotency_key;
+
+    fn allowed(key: &str) -> bool {
+        (8..=128).contains(&key.len())
+            && key.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ':' | '-'))
+    }
+
+    #[test]
+    fn commas_spaces_and_empty_keys_match_the_sync_pattern() {
+        let order = "11111111-1111-4111-8111-111111111111";
+        let items = "22222222-2222-4222-8222-222222222222,33333333-3333-4333-8333-333333333333";
+        let sanitized = sanitize_idempotency_key(&format!("open_order-{order}-{items}"));
+        assert!(allowed(&sanitized), "{sanitized}");
+        assert!(!sanitized.contains(','));
+        assert!(allowed(&sanitize_idempotency_key("")));
+        assert!(allowed(&sanitize_idempotency_key("a b")));
+        assert!(allowed(&sanitize_idempotency_key(&"x".repeat(200))));
+        assert_eq!(sanitize_idempotency_key("sale-stuck"), "sale-stuck");
+        assert_eq!(sanitize_idempotency_key("sale-1"), "sale-1");
+    }
 }
 
 #[cfg(test)]

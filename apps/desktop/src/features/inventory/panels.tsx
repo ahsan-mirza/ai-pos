@@ -13,6 +13,7 @@ import { beginRequest, PosIconButton, useDebouncedSearch } from "../../component
 import { useConfirm } from "../../components/ConfirmDialog";
 import { branchForReplenishment } from "./branchScope";
 import { catalogNameError, useAutoCode } from "./catalogRecord";
+import { requestCatalogueSync } from "../checkout/catalog";
 import { cachedProducts, inTauri } from "../../lib/tauri";
 import { activeStore } from "../checkout/currency";
 import {
@@ -362,6 +363,7 @@ export function ProductsPanel(access: WorkspaceAccess) {
     try {
       await inventoryApi.updateProduct(product.id, { is_active: active });
       setMessage(active ? `${product.name} is active and can be sold.` : `${product.name} is inactive and hidden on the register.`);
+      requestCatalogueSync();
       reload();
     } catch (caught) {
       setActionError(inventoryError(caught, "Could not update this product."));
@@ -384,6 +386,7 @@ export function ProductsPanel(access: WorkspaceAccess) {
     try {
       await inventoryApi.deleteProduct(product.id);
       setMessage(`${product.name} was deleted.`);
+      requestCatalogueSync();
       reload();
     } catch (caught) {
       setActionError(inventoryError(caught, "Could not delete this product."));
@@ -460,6 +463,7 @@ export function ProductsPanel(access: WorkspaceAccess) {
           onSaved={(text) => {
             setEditing(null);
             setMessage(text);
+            requestCatalogueSync();
             reload();
           }}
         />

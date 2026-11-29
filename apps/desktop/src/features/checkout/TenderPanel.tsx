@@ -6,6 +6,7 @@ import {
   Bike,
   BookUser,
   CalendarClock,
+  HandCoins,
   CreditCard,
   FileCheck2,
   Minus,
@@ -57,6 +58,7 @@ const tenderIcons: Record<TenderChoice, LucideIcon> = {
   qr: QrCode,
   bnpl: CalendarClock,
   on_account: BookUser,
+  credit: HandCoins,
   split: Users,
   channel: Truck,
   cod: Bike,
@@ -70,6 +72,7 @@ const shortLabels: Record<TenderChoice, string> = {
   qr: "QR",
   bnpl: "Later",
   on_account: "Account",
+  credit: "Credit",
   split: "Split",
   channel: "App",
   cod: "COD",
@@ -163,6 +166,8 @@ interface TenderPanelProps {
   disabled: boolean;
   onChange: (draft: PaymentDraft) => void;
   onRequestCreditApproval: () => void;
+  /** Opens the customer picker for a credit sale. */
+  onRequestCreditCustomer: () => void;
   canTradeIn: boolean;
   cashierId: string;
   products: ProductUpsert[];
@@ -230,6 +235,7 @@ export function TenderPanel({
   disabled,
   onChange,
   onRequestCreditApproval,
+  onRequestCreditCustomer,
   canTradeIn,
   cashierId,
   products,
@@ -330,13 +336,14 @@ export function TenderPanel({
                     : "Your role cannot sell on account."
                   : option.label
               }
-              onClick={() =>
+              onClick={() => {
                 onChange({
                   ...draft,
                   choice: option.value,
                   guests: option.value === "split" && !(draft.guests?.length) ? splitEqually(dueCents, 2) : draft.guests,
-                })
-              }
+                });
+                if (option.value === "credit" && customer === null) onRequestCreditCustomer();
+              }}
               className={`flex min-h-12 min-w-[4.5rem] flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 active:scale-[0.98] disabled:opacity-30 ${
                 active ? "bg-primary text-white shadow-md shadow-primary/25" : "text-zinc-600 dark:text-white/70 hover:bg-white dark:hover:bg-white/5 hover:text-zinc-900 dark:hover:text-white"
               }`}
@@ -440,6 +447,54 @@ export function TenderPanel({
               </button>
             ))}
           </div>
+        </div>
+      ) : null}
+
+      {draft.choice === "credit" ? (
+        <div className="space-y-2 rounded-2xl border border-zinc-200 bg-white/[0.03] p-3 dark:border-white/[0.08]">
+          {customer ? (
+            <>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-zinc-950 dark:text-white">
+                    {customer.company_name ?? customer.name}
+                  </p>
+                  <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
+                    {[customer.code, customer.phone].filter(Boolean).join(" · ") || "No phone on file"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={onRequestCreditCustomer}
+                  className="shrink-0 rounded-full border border-zinc-200 px-3 py-1 text-xs font-semibold text-zinc-700 transition hover:border-primary hover:text-primary disabled:opacity-40 dark:border-white/10 dark:text-zinc-200"
+                >
+                  Change customer
+                </button>
+              </div>
+              <div className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="text-zinc-500 dark:text-zinc-400">Current balance</span>
+                <span className="font-semibold tabular-nums text-zinc-950 dark:text-white">
+                  {formatMoney(customer.current_balance_cents, currency)}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="text-zinc-500 dark:text-zinc-400">After this sale</span>
+                <span className="font-semibold tabular-nums text-zinc-950 dark:text-white">
+                  {formatMoney(customer.current_balance_cents + dueCents, currency)}
+                </span>
+              </div>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={onRequestCreditCustomer}
+              className="flex h-11 w-full items-center justify-center rounded-xl bg-primary text-sm font-semibold text-white transition hover:bg-primary/90 disabled:opacity-40"
+            >
+              Select customer
+            </button>
+          )}
         </div>
       ) : null}
 

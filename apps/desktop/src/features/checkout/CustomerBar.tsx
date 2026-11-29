@@ -1,6 +1,6 @@
 import { PAYMENT_TERMS_LABELS, PRICE_TIER_LABELS } from "@ai-pos/shared-types";
 import { Building2, UserRound, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { customerCoupons, customerHistory, type IssuedCoupon } from "../../lib/api";
 import type { RegisterCustomer } from "../../lib/tauri";
 import type { CashierSession } from "../auth/session";
@@ -51,6 +51,55 @@ function CustomerProfile({ customer }: { customer: RegisterCustomer }) {
       {customer.notes ? <p className="line-clamp-2">{customer.notes}</p> : null}
       {recent.length ? <p className="line-clamp-2">Last: {recent.join(", ")}</p> : null}
       {coupons.length ? <p className="line-clamp-2">Coupons: {coupons.map((row) => row.code).join(", ")}</p> : null}
+    </div>
+  );
+}
+
+/** Picks the customer who will owe a credit sale, and creates one from the typed search when nobody matches. */
+export function CreditCustomerModal({
+  session,
+  onClose,
+  onSelect,
+}: {
+  session: CashierSession;
+  onClose: () => void;
+  onSelect: (customer: RegisterCustomer) => void;
+}) {
+  const titleId = useId();
+  const [adding, setAdding] = useState<string | null>(null);
+  return (
+    <div className="modal-backdrop" onMouseDown={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="modal-card max-w-md overflow-visible"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <h2 id={titleId} className="text-lg font-semibold text-zinc-950 dark:text-white">
+          Customer for this credit sale
+        </h2>
+        <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">Search by name, phone, or code.</p>
+        <div className="relative mt-4 min-h-72">
+          <CustomerSearchPopover startOpen inlineResults quoteNewCustomer onSelect={onSelect} onQuickAdd={setAdding} />
+        </div>
+        <div className="mt-4 flex justify-end">
+          <button type="button" onClick={onClose} className="modal-cancel">
+            Cancel
+          </button>
+        </div>
+        {adding !== null ? (
+          <QuickAddCustomerModal
+            session={session}
+            query={adding}
+            onClose={() => setAdding(null)}
+            onCreated={(created) => {
+              setAdding(null);
+              onSelect(created);
+            }}
+          />
+        ) : null}
+      </div>
     </div>
   );
 }

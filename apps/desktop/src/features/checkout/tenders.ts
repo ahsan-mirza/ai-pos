@@ -2,7 +2,7 @@ import type { PaymentIntentStatus, PaymentMethod, SaleTender } from "@ai-pos/sha
 import type { RegisterCustomer } from "../../lib/tauri";
 import { foreignValue } from "./fx";
 
-export type TenderChoice = "cash" | "card" | "transfer" | "cheque" | "qr" | "bnpl" | "on_account" | "split" | "channel" | "cod";
+export type TenderChoice = "cash" | "card" | "transfer" | "cheque" | "qr" | "bnpl" | "on_account" | "credit" | "split" | "channel" | "cod";
 
 /** One guest's part of a split bill, collected guest by guest; each becomes its own tender. */
 export interface GuestShare {
@@ -104,6 +104,7 @@ export const tenderOptions: { value: TenderChoice; label: string }[] = [
   { value: "transfer", label: "Bank transfer" },
   { value: "cheque", label: "Cheque / PDC" },
   { value: "qr", label: "QR payment" },
+  { value: "credit", label: "Credit" },
   { value: "bnpl", label: "Pay later (Tabby, Tamara)" },
   { value: "on_account", label: "On Account" },
   { value: "split", label: "Split between guests" },
@@ -231,7 +232,11 @@ function planWithoutCredits(draft: PaymentDraft, totalCents: number, customer: R
     holdReason: null,
   };
   if (totalCents === 0) {
-    return { ...base, paymentMethod: draft.choice === "on_account" || draft.choice === "split" ? "cash" : draft.choice, tenders: [] };
+    return {
+      ...base,
+      paymentMethod: draft.choice === "on_account" || draft.choice === "split" || draft.choice === "credit" ? "cash" : draft.choice,
+      tenders: [],
+    };
   }
   switch (draft.choice) {
     case "channel":
@@ -442,6 +447,27 @@ function planWithoutCredits(draft: PaymentDraft, totalCents: number, customer: R
             : null,
         overLimitCents: Math.max(0, projected - customer.credit_limit_cents),
         holdReason: onAccount > 0 && customer.credit_hold ? (customer.credit_hold_reason ?? "Account on credit hold") : null,
+      };
+    }
+    case "credit": {
+      if (customer === null) {
+        return {
+          ...base,
+          paidCents: 0,
+          onAccountCents: totalCents,
+          paymentMethod: "credit",
+          tenders: [],
+          blocker: "Select a customer to put this sale on credit.",
+        };
+      }
+      return {
+        ...base,
+        paidCents: 0,
+        onAccountCents: totalCents,
+        changeCents: null,
+        paymentMethod: "credit",
+        tenders: [{ method: "credit", amount_cents: totalCents, reference: "" }],
+        holdReason: customer.credit_hold ? (customer.credit_hold_reason ?? "Account on credit hold") : null,
       };
     }
   }

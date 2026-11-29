@@ -1,6 +1,5 @@
 import { actionHoverClass, AxizTabs, formatDateTime } from "@ai-pos/ui";
 import {
-  Capability,
   PAYMENT_TERMS_LABELS,
   PRICE_TIER_LABELS,
   formatMoney,
@@ -8,16 +7,20 @@ import {
   type CustomerStatement,
   type ExpenseSupplier,
   type PayablesSummary,
+  type PaymentResult,
 } from "@ai-pos/shared-types";
 import { FileSpreadsheet, Plus, Send, SquarePen, UserPlus, Users } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { DataTable, type DataTableColumn } from "../../components/DataTable";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { PageFrame } from "../../components/shell/RegisterShell";
-import { useCapabilities } from "../../lib/capabilities";
 import { RetailRequestError, retailCall, retailPage } from "../../lib/retailClient";
-import { useApiReachable, useBusinessCurrency } from "../checkout/currency";
+import { currentSession, flushSync, inTauri, pendingCustomerSettlements, settleCustomerBalance } from "../../lib/tauri";
+import { receiptProfile, useApiReachable, useBusinessCurrency } from "../checkout/currency";
 import { PrimaryButton } from "../inventory/ui";
+import { printReceipt } from "../printing/print";
+import { applySettlement, canClearBalance, invoiceDueLabel, ledgerDelta, ledgerText, postedFromPayment, settlementCommand, settlementReceipt, type SettlementDraft } from "./balanceSettlement";
+import { ClearBalanceModal } from "./ClearBalanceModal";
 import { CustomerFormModal, SupplierFormModal } from "./DirectoryForms";
 import { clearPendingCustomer, pendingCustomerId } from "./pendingCustomer";
 import {
@@ -60,8 +63,6 @@ function moneyOrDash(cents: number | null, currency: string): string {
 }
 
 export function CustomerCreditPage() {
-  const { enabled } = useCapabilities();
-  const creditOn = enabled.has(Capability.B2bCredit);
   const currency = useBusinessCurrency();
   const online = useApiReachable();
   const confirm = useConfirm();
@@ -78,9 +79,7 @@ export function CustomerCreditPage() {
   const [supplierError, setSupplierError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Customer | null>(null);
   const [statement, setStatement] = useState<CustomerStatement | null>(null);
-  const [amount, setAmount] = useState("");
-  const [method, setMethod] = useState<"cash" | "card" | "transfer">("cash");
-  const [note, setNote] = useState("");
+  const [settleOpen, setSettleOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState<Customer | "new" | null>(null);
@@ -144,6 +143,12 @@ export function CustomerCreditPage() {
     void loadSuppliers();
   }, [loadCustomers, loadSuppliers]);
 
+  const readStatement = useCallback(async (customerId: string) => {
+    const remote = await retailCall<CustomerStatement>("GET", `/api/v1/customers/${customerId}/statement`);
+    const pending = await pendingCustomerSettlements(customerId).catch(() => []);
+    return pending.reduce((current, row) => applySettlement(current, row), remote);
+  }, []);
+
   useEffect(() => {
     const id = pendingCustomerId();
     if (!id || !customers) return;
@@ -153,7 +158,7 @@ export function CustomerCreditPage() {
     setSelected(found);
     setQuery(found.company_name ?? found.name);
     setStatement(null);
-    void retailCall<CustomerStatement>("GET", `/api/v1/customers/${found.id}/statement`)
+    void readStatement(found.id)
       .then((value) => {
         if (cancelled) return;
         setStatement(value);
@@ -165,7 +170,7 @@ export function CustomerCreditPage() {
     return () => {
       cancelled = true;
     };
-  }, [customers]);
+  }, [customers, readStatement]);
 
   const customerRows = useMemo(
     () => visibleCustomers(customers ?? [], query, type, inactive),
@@ -177,38 +182,77 @@ export function CustomerCreditPage() {
   async function openStatement(customer: Customer) {
     setSelected(customer);
     setStatement(null);
+    setSettleOpen(false);
     setNotice(null);
     try {
-      setStatement(await retailCall<CustomerStatement>("GET", `/api/v1/customers/${customer.id}/statement`));
+      setStatement(await readStatement(customer.id));
     } catch (caught) {
       setCustomerError(problem(caught, "The statement could not be loaded."));
     }
   }
 
-  async function receive(event: FormEvent) {
-    event.preventDefault();
-    if (!selected || !creditOn || busy) return;
-    const cents = Math.round(Number(amount) * 100);
-    if (!Number.isFinite(cents) || cents < 1) {
-      setNotice("Enter the amount received.");
-      return;
-    }
+  async function clearBalance(draft: SettlementDraft) {
+    if (!selected || !statement || busy) return;
     setBusy(true);
     setNotice(null);
+    const occurredAt = new Date().toISOString();
+    const entryId = crypto.randomUUID();
+    const moneyCurrency = statement.currency || currency;
     try {
-      await retailCall("POST", `/api/v1/customers/${selected.id}/payments`, {
-        amount_cents: cents,
-        method,
-        reference: "",
-        note,
-      });
-      setAmount("");
-      setNote("");
-      setStatement(await retailCall<CustomerStatement>("GET", `/api/v1/customers/${selected.id}/statement`));
-      setNotice("Payment recorded on the customer ledger and applied to the oldest open invoice.");
-      void loadCustomers();
+      const posted = inTauri()
+        ? await settleCustomerBalance(settlementCommand(selected.id, entryId, occurredAt, draft))
+        : postedFromPayment(
+            await retailCall<PaymentResult>("POST", `/api/v1/customers/${selected.id}/payments`, {
+              amount_cents: draft.amountCents,
+              method: draft.method,
+              reference: draft.reference,
+              note: draft.note,
+              ...(draft.mode === "partial" && draft.invoiceIds.length > 0 ? { invoice_ids: draft.invoiceIds } : {}),
+            }),
+          );
+      const next = applySettlement(statement, posted);
+      setStatement(next);
+      setSelected(next.customer);
+      setCustomers((rows) => rows?.map((row) => (row.id === next.customer.id ? next.customer : row)) ?? rows);
+      setSettleOpen(false);
+      setNotice(`Recorded ${formatMoney(draft.amountCents, moneyCurrency)} on the customer ledger.`);
+      if (draft.printReceipt) {
+        try {
+          const session = await currentSession().catch(() => null);
+          const profile = receiptProfile();
+          const outcome = await printReceipt(
+            settlementReceipt({
+              storeName: profile?.store?.name ?? "AxizPOS",
+              cashier: session?.user.full_name ?? "Cashier",
+              customer: next.customer.company_name ?? next.customer.name,
+              currency: moneyCurrency,
+              amountCents: draft.amountCents,
+              method: draft.method,
+              reference: draft.reference,
+              occurredAt,
+              invoiceNumbers: posted.allocations.map((row) => row.invoice_number),
+            }),
+            { kickDrawer: draft.method === "cash", manual: true },
+          );
+          if (!outcome.printed && outcome.message) {
+            setNotice(`Payment recorded. ${outcome.message}`);
+          }
+        } catch {
+          setNotice("Payment recorded. The receipt was not printed.");
+        }
+      }
+      const customerId = selected.id;
+      const refresh = () =>
+        readStatement(customerId)
+          .then((remote) => {
+            setStatement(remote);
+            void loadCustomers();
+          })
+          .catch(() => undefined);
+      if (inTauri()) void flushSync().then(refresh).catch(() => undefined);
+      else void refresh();
     } catch (caught) {
-      setNotice(problem(caught, "The payment was not recorded."));
+      setNotice(problem(caught, "The balance was not cleared."));
     } finally {
       setBusy(false);
     }
@@ -352,90 +396,72 @@ export function CustomerCreditPage() {
   ];
 
   const statementCurrency = statement?.currency ?? currency;
+  const outstanding = statement?.customer.current_balance_cents ?? 0;
   const drawer =
     statement && selected ? (
-      <aside className="flex max-h-[40vh] w-full min-w-0 flex-col overflow-auto border-t border-zinc-200 bg-white p-4 lg:max-h-none lg:w-[24rem] lg:border-s lg:border-t-0 dark:border-zinc-800 dark:bg-zinc-900">
-        <h2 className="text-lg font-semibold">{statement.customer.company_name ?? statement.customer.name}</h2>
-        <p className="text-sm text-zinc-600 dark:text-zinc-300">
-          {statement.customer.code} · {statement.customer.phone ?? "No mobile"} · {statement.customer.customer_type === "WHOLESALE" ? "Wholesale" : "Retail"}
-        </p>
-        <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
-          <div>
-            <dt className="text-zinc-500">Purchased</dt>
-            <dd className="font-semibold tabular-nums">{formatMoney(statement.total_invoiced_cents, statementCurrency)}</dd>
+      <aside className="flex max-h-[46vh] w-full min-w-0 flex-col overflow-hidden border-t border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950 lg:max-h-none lg:w-[22.5rem] lg:border-s lg:border-t-0">
+        <div className="flex items-start justify-between gap-3 px-4 pb-3 pt-4">
+          <div className="min-w-0">
+            <h2 className="truncate text-base font-semibold leading-tight">{statement.customer.company_name ?? statement.customer.name}</h2>
+            <p className="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">
+              {statement.customer.code} · {statement.customer.phone ?? "No mobile"} · {statement.customer.customer_type === "WHOLESALE" ? "Wholesale" : "Retail"}
+            </p>
           </div>
-          <div>
-            <dt className="text-zinc-500">Paid</dt>
-            <dd className="font-semibold tabular-nums">{formatMoney(statement.total_paid_cents, statementCurrency)}</dd>
-          </div>
-          <div>
-            <dt className="text-zinc-500">Outstanding</dt>
-            <dd className="font-semibold tabular-nums text-amber-800 dark:text-amber-200">{formatMoney(statement.customer.current_balance_cents, statementCurrency)}</dd>
-          </div>
-          <div>
-            <dt className="text-zinc-500">Credit left</dt>
-            <dd className="tabular-nums">{formatMoney(statement.customer.available_credit_cents, statementCurrency)}</dd>
-          </div>
-        </dl>
-        <h3 className="mt-4 text-sm font-semibold">Open invoices</h3>
-        <ul className="mt-1 space-y-1 text-sm">
-          {statement.open_invoices.map((invoice) => (
-            <li key={invoice.invoice} className="flex justify-between gap-2">
-              <span>
-                {invoice.invoice} · {invoice.payment_status}
-              </span>
-              <span className="tabular-nums">Due {formatMoney(invoice.due_balance_cents, statementCurrency)}</span>
-            </li>
-          ))}
-          {statement.open_invoices.length === 0 ? <li className="text-zinc-500">No open invoice.</li> : null}
-        </ul>
-        <h3 className="mt-4 text-sm font-semibold">Ledger</h3>
-        <ul className="mt-1 max-h-48 space-y-1 overflow-auto text-sm">
-          {statement.entries.map((entry) => (
-            <li key={entry.id} className="flex justify-between gap-2">
-              <span>
-                {formatDateTime(entry.created_at)} · {entry.entry_type} {entry.invoice ?? ""}
-              </span>
-              <span className="tabular-nums">{formatMoney(entry.amount_cents, statementCurrency)}</span>
-            </li>
-          ))}
-        </ul>
-        {creditOn ? (
-          <form className="mt-4 space-y-2" onSubmit={(event) => void receive(event)}>
-            <h3 className="text-sm font-semibold">Receive credit payment</h3>
-            <p className="text-xs text-zinc-500">Applied to the oldest open invoice. The original credit entry stays on the ledger.</p>
-            <div className="flex flex-wrap gap-2">
-              <input
-                className="h-10 w-32 rounded-xl border border-zinc-200 px-3 text-sm dark:border-zinc-700 dark:bg-zinc-950"
-                inputMode="decimal"
-                placeholder="0.00"
-                value={amount}
-                onChange={(event) => setAmount(event.target.value)}
-              />
-              <select
-                className="h-10 rounded-xl border border-zinc-200 px-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
-                value={method}
-                onChange={(event) => setMethod(event.target.value as "cash" | "card" | "transfer")}
-              >
-                <option value="cash">Cash</option>
-                <option value="card">Card</option>
-                <option value="transfer">Transfer</option>
-              </select>
-              <input
-                className="h-10 min-w-40 flex-1 rounded-xl border border-zinc-200 px-3 text-sm dark:border-zinc-700 dark:bg-zinc-950"
-                placeholder="Note"
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-              />
-            </div>
-            <button type="submit" disabled={busy} className="h-10 rounded-full bg-zinc-900 px-4 text-sm font-semibold text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900">
-              Receive payment
-            </button>
-          </form>
-        ) : (
-          <p className="mt-4 text-sm text-amber-800 dark:text-amber-200">Customer account credit is not enabled for this business. Repayment stays closed until that module is turned on.</p>
-        )}
-        {notice ? <p className="mt-2 text-sm">{notice}</p> : null}
+          <button
+            type="button"
+            disabled={!canClearBalance(outstanding) || busy}
+            onClick={() => {
+              setNotice(null);
+              setSettleOpen(true);
+            }}
+            className="h-9 shrink-0 rounded-full bg-zinc-900 px-3 text-xs font-semibold text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
+          >
+            Clear balance
+          </button>
+        </div>
+        <div className="mx-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-zinc-200 bg-zinc-200 dark:border-zinc-800 dark:bg-zinc-800">
+          <Metric label="Purchased" value={formatMoney(statement.total_invoiced_cents, statementCurrency)} />
+          <Metric label="Paid" value={formatMoney(statement.total_paid_cents, statementCurrency)} />
+          <Metric label="Outstanding" value={formatMoney(outstanding, statementCurrency)} tone={outstanding > 0 ? "due" : "plain"} />
+          <Metric label="Credit left" value={formatMoney(statement.customer.available_credit_cents, statementCurrency)} />
+        </div>
+        {notice ? <p className="mx-4 mt-3 text-xs text-zinc-700 dark:text-zinc-300">{notice}</p> : null}
+        <div className="mt-3 min-h-0 flex-1 space-y-3 overflow-auto px-4 pb-4">
+          <section>
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Open invoices</h3>
+            <ul className="mt-1 divide-y divide-zinc-100 dark:divide-zinc-800">
+              {statement.open_invoices.map((invoice) => (
+                <li key={invoice.sale_id} className="flex items-center justify-between gap-3 py-1.5 text-xs">
+                  <span className="min-w-0">
+                    <span className="block truncate font-mono">{invoice.invoice}</span>
+                    <span className={invoice.days_overdue > 0 ? "text-amber-700 dark:text-amber-300" : "text-zinc-500"}>{invoiceDueLabel(invoice)}</span>
+                  </span>
+                  <span className="shrink-0 font-semibold tabular-nums">{formatMoney(invoice.due_balance_cents, statementCurrency)}</span>
+                </li>
+              ))}
+              {statement.open_invoices.length === 0 ? <li className="py-1.5 text-xs text-zinc-500">No open invoice.</li> : null}
+            </ul>
+          </section>
+          <section>
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Ledger</h3>
+            <ul className="mt-1 divide-y divide-zinc-100 dark:divide-zinc-800">
+              {statement.entries.map((entry) => {
+                const delta = ledgerDelta(entry);
+                return (
+                  <li key={entry.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-1.5 text-xs">
+                    <span className="text-zinc-500">{formatDateTime(entry.created_at)}</span>
+                    <span className={`text-end font-semibold tabular-nums ${delta.credit ? "text-emerald-700 dark:text-emerald-300" : ""}`}>
+                      {delta.credit ? `−${formatMoney(delta.credit, statementCurrency)}` : formatMoney(delta.debit ?? 0, statementCurrency)}
+                    </span>
+                    <span className="truncate text-zinc-800 dark:text-zinc-200">{ledgerText(entry) || entry.note}</span>
+                    <span className="text-end tabular-nums text-zinc-500">{formatMoney(entry.balance_after_cents, statementCurrency)}</span>
+                  </li>
+                );
+              })}
+              {statement.entries.length === 0 ? <li className="py-1.5 text-xs text-zinc-500">No ledger entries.</li> : null}
+            </ul>
+          </section>
+        </div>
       </aside>
     ) : null;
 
@@ -471,14 +497,14 @@ export function CustomerCreditPage() {
           {tab === "customers" ? (
             <>
               <div className="grid gap-4 md:grid-cols-3">
-                <article className="rounded-2xl bg-zinc-900 p-6 text-white">
+                <article className="@container min-w-0 rounded-2xl bg-zinc-900 p-6 text-white">
                   <p className="text-sm text-white/60">Receivables on account</p>
-                  <p className="mt-4 text-4xl font-semibold tabular-nums">{formatMoney(stats.receivable, currency)}</p>
+                  <CardMoney cents={stats.receivable} currency={currency} />
                   <p className="mt-2 text-xs text-white/50">{stats.utilisation}% of extended credit in use</p>
                 </article>
-                <article className="rounded-2xl bg-accent p-6 text-white">
+                <article className="@container min-w-0 rounded-2xl bg-accent p-6 text-white">
                   <p className="text-sm text-white/80">Overdue debt</p>
-                  <p className="mt-4 text-4xl font-semibold tabular-nums">{formatMoney(stats.overdue, currency)}</p>
+                  <CardMoney cents={stats.overdue} currency={currency} />
                   <p className="mt-2 text-xs text-white/80">
                     {stats.overdueAccounts} {stats.overdueAccounts === 1 ? "account is" : "accounts are"} past their terms
                   </p>
@@ -552,18 +578,14 @@ export function CustomerCreditPage() {
           ) : (
             <>
               <div className="grid gap-4 md:grid-cols-3">
-                <article className="rounded-2xl bg-zinc-900 p-6 text-white">
+                <article className="@container min-w-0 rounded-2xl bg-zinc-900 p-6 text-white">
                   <p className="text-sm text-white/60">Owed to suppliers</p>
-                  <p className="mt-4 text-4xl font-semibold tabular-nums">
-                    {payableSummary ? formatMoney(payableSummary.outstanding_cents, currency) : "—"}
-                  </p>
+                  {payableSummary ? <CardMoney cents={payableSummary.outstanding_cents} currency={currency} /> : <p className="mt-4 text-4xl font-semibold">—</p>}
                   <p className="mt-2 text-xs text-white/50">Unpaid bills across every supplier</p>
                 </article>
-                <article className="rounded-2xl bg-accent p-6 text-white">
+                <article className="@container min-w-0 rounded-2xl bg-accent p-6 text-white">
                   <p className="text-sm text-white/80">Overdue</p>
-                  <p className="mt-4 text-4xl font-semibold tabular-nums">
-                    {payableSummary ? formatMoney(payableSummary.overdue_cents, currency) : "—"}
-                  </p>
+                  {payableSummary ? <CardMoney cents={payableSummary.overdue_cents} currency={currency} /> : <p className="mt-4 text-4xl font-semibold">—</p>}
                   <p className="mt-2 text-xs text-white/80">Past the supplier's credit terms</p>
                 </article>
                 <article className="rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
@@ -625,6 +647,42 @@ export function CustomerCreditPage() {
           }}
         />
       ) : null}
+      {settleOpen && statement ? (
+        <ClearBalanceModal
+          customerName={statement.customer.company_name ?? statement.customer.name}
+          currency={statementCurrency}
+          outstandingCents={outstanding}
+          invoices={statement.open_invoices}
+          busy={busy}
+          error={notice}
+          onClose={() => setSettleOpen(false)}
+          onSubmit={(draft) => void clearBalance(draft)}
+        />
+      ) : null}
     </PageFrame>
+  );
+}
+
+function CardMoney({ cents, currency }: { cents: number; currency: string }) {
+  const amount = (Math.abs(cents) / 100).toLocaleString("en-AE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return (
+    <p
+      className="mt-4 min-w-0 max-w-full overflow-visible text-3xl font-semibold leading-none tracking-tight tabular-nums"
+      style={{ fontSize: "clamp(1.35rem, 11cqi, 2.25rem)" }}
+      aria-label={formatMoney(cents, currency)}
+    >
+      {cents < 0 ? "−" : ""}
+      <sub className="bottom-0 mr-1 align-sub text-[0.42em] font-semibold leading-none tracking-normal">{currency}</sub>
+      {amount}
+    </p>
+  );
+}
+
+function Metric({ label, value, tone = "plain" }: { label: string; value: string; tone?: "plain" | "due" }) {
+  return (
+    <div className="bg-white px-3 py-2 dark:bg-zinc-950">
+      <p className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">{label}</p>
+      <p className={`mt-0.5 text-sm font-semibold tabular-nums ${tone === "due" ? "text-amber-700 dark:text-amber-300" : ""}`}>{value}</p>
+    </div>
   );
 }

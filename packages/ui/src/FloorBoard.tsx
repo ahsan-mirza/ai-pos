@@ -3,7 +3,7 @@ import { useMemo, useRef, useState, type MouseEvent, type PointerEvent, type Rea
 import { floorCounts, matchesFloorFilter, type FloorFilter, type FloorMatch } from "./floorStatus";
 import { useLocale } from "./LocaleSwitch";
 
-export const floorTableGridClass = "grid grid-cols-[repeat(auto-fill,minmax(9.75rem,1fr))] gap-2";
+export const floorTableGridClass = "grid grid-cols-[repeat(auto-fill,minmax(7.25rem,1fr))] gap-1.5";
 
 const FILTERS: { id: FloorFilter; label: string; tone: string; active: string }[] = [
   { id: "all", label: "All", tone: "var(--primary)", active: "border-transparent bg-primary text-white" },
@@ -132,7 +132,7 @@ export function FloorBoard<T extends FloorMatch>({
         </p>
       ) : (
         <div
-          className={`overflow-x-hidden rounded-2xl border border-[var(--table-card-line)] p-2 ${floorTableGridClass}`}
+          className={`overflow-x-hidden rounded-2xl border border-[var(--table-card-line)] p-1.5 ${floorTableGridClass}`}
           style={{ background: "var(--table-floor-bg)" }}
           aria-label="Tables"
         >

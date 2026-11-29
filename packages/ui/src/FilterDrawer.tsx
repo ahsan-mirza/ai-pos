@@ -89,7 +89,7 @@ export function TableToolbar({ search, filters = [], actions, extra, onFiltersCo
       {search ? (
         <label htmlFor={searchId} className="relative min-w-0 flex-1 basis-[12rem]">
           <span className="sr-only">{search.label ?? t("Search")}</span>
-          <Search aria-hidden="true" className="pointer-events-none absolute start-4 top-1/2 h-4 w-4 -translate-y-1/2 text-charcoal/40" />
+          <Search aria-hidden="true" size={16} className="pointer-events-none absolute start-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-zinc-500 dark:text-zinc-300" />
           <input
             id={searchId}
             type="search"

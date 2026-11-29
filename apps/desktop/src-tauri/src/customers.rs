@@ -248,6 +248,7 @@ pub fn search(db: &Db, query: &str, limit: i64) -> Result<Vec<Value>, String> {
 
 fn with_pending(db: &Db, customers: Vec<Value>) -> Result<Vec<Value>, String> {
     let pending = pending_on_account(db)?;
+    let settled = pending_settlements(db)?;
     Ok(customers
         .into_iter()
         .map(|mut customer| {
@@ -258,11 +259,17 @@ fn with_pending(db: &Db, customers: Vec<Value>) -> Result<Vec<Value>, String> {
                 .to_string();
             let extra = pending.get(&id).copied().unwrap_or(0);
             if let Some(object) = customer.as_object_mut() {
+                let includes = object
+                    .get("balance_includes_pending_settlements")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let relief = if includes { 0 } else { settled.get(&id).copied().unwrap_or(0) };
                 let balance = object
                     .get("current_balance_cents")
                     .and_then(Value::as_i64)
                     .unwrap_or(0)
-                    + extra;
+                    + extra
+                    - relief;
                 let limit = object
                     .get("credit_limit_cents")
                     .and_then(Value::as_i64)
@@ -279,6 +286,24 @@ fn with_pending(db: &Db, customers: Vec<Value>) -> Result<Vec<Value>, String> {
         .collect())
 }
 
+/// Payments recorded on this register that the server has not accepted yet.
+fn pending_settlements(db: &Db) -> Result<HashMap<String, i64>, String> {
+    db.read(|conn| {
+        let mut statement = conn
+            .prepare(
+                "SELECT customer_id, COALESCE(SUM(-amount), 0)
+                 FROM customer_ledger
+                 WHERE entry_type = 'credit' AND amount < 0 AND sync_status != 'synced'
+                 GROUP BY customer_id",
+            )
+            .map_err(|err| err.to_string())?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+            .map_err(|err| err.to_string())?;
+        rows.collect::<rusqlite::Result<HashMap<_, _>>>().map_err(|err| err.to_string())
+    })
+}
+
 /// On-account amounts per customer in sales queued on this register but not yet accepted by the API.
 fn pending_on_account(db: &Db) -> Result<HashMap<String, i64>, String> {
     db.read(|conn| {
@@ -287,7 +312,7 @@ fn pending_on_account(db: &Db) -> Result<HashMap<String, i64>, String> {
                 "SELECT json_extract(q.payload, '$.customer_id'), SUM(json_extract(t.value, '$.amount_cents'))
                  FROM sync_queue q, json_each(q.payload, '$.tenders') t
                  WHERE q.entity_type = 'sale' AND q.status = 'pending'
-                   AND json_extract(t.value, '$.method') = 'on_account'
+                   AND json_extract(t.value, '$.method') IN ('on_account', 'credit')
                    AND json_extract(q.payload, '$.customer_id') IS NOT NULL
                  GROUP BY 1",
             )

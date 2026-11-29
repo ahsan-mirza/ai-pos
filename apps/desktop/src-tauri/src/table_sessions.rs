@@ -562,8 +562,8 @@ fn enqueue_order(tx: &rusqlite::Transaction<'_>, session: &TableSession) -> Resu
         .map(|item| item.id.as_str())
         .collect();
     item_ids.sort_unstable();
-    let fingerprint = if item_ids.is_empty() { "seat".to_string() } else { item_ids.join(",") };
-    let key = format!("open_order-{order_id}-{fingerprint}");
+    let fingerprint = if item_ids.is_empty() { "seat".to_string() } else { item_ids.join("-") };
+    let key = crate::db::sanitize_idempotency_key(&format!("open_order-{order_id}-{fingerprint}"));
     let action = if item_ids.is_empty() { "create" } else { "add_item" };
     let items = session
         .items

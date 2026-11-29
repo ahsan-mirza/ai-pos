@@ -298,6 +298,56 @@ def test_priced_options_are_required_and_snapshotted(client, session: Session) -
     assert replayed.status_code == 200, replayed.text
 
 
+def test_item_price_posts_on_the_default_portion_when_no_option_matches(client, session: Session) -> None:
+    """Daal channa charged at the item price, with no portion id, still syncs onto the default portion."""
+    seed_catalog(client)
+    token = admin_token(client)
+    as_cafe(client, token)
+    created = client.put(
+        f"/api/v1/menu/products/{CABLE_ID}/price-options",
+        headers=bearer(token),
+        json={
+            "options": [
+                {"name": "Half", "price_cents": 500},
+                {"name": "Full", "price_cents": 900},
+            ]
+        },
+    )
+    assert created.status_code == 200, created.text
+    options = created.json()
+    shelf = sale_with([], 1500)
+    recorded = push(client, "sale", shelf)
+    assert recorded.status_code == 200, recorded.text
+    item = session.scalar(select(SaleItem).where(SaleItem.id == uuid.UUID(shelf["items"][0]["id"])))
+    assert item.price_option_id == uuid.UUID(options[0]["id"])
+    assert item.price_option_name == "Half"
+    assert item.price_option_cents == 1500
+    assert item.unit_price_cents == 1500
+    refused = push(client, "sale", sale_with([], 1))
+    assert refused.status_code == 422 and "priced option" in refused.json()["error"]["message"]
+
+    inherited = client.put(
+        f"/api/v1/menu/products/{CABLE_ID}/price-options",
+        headers=bearer(token),
+        json={
+            "options": [
+                {"id": options[0]["id"], "name": "Half", "price_cents": 500},
+                {"id": options[1]["id"], "name": "Full", "price_cents": 0},
+            ]
+        },
+    )
+    assert inherited.status_code == 200, inherited.text
+    menu = client.get("/api/v1/menu/register", headers=bearer(token)).json()
+    published = {row["name"]: row["price_cents"] for row in menu["price_options"][CABLE_ID]}
+    assert published["Full"] == 1500
+    full = sale_with([], 1500)
+    posted = push(client, "sale", full)
+    assert posted.status_code == 200, posted.text
+    line = session.scalar(select(SaleItem).where(SaleItem.id == uuid.UUID(full["items"][0]["id"])))
+    assert line.price_option_name == "Full"
+    assert line.price_option_cents == 1500
+
+
 def test_portion_prices_keep_identity_history_and_reject_bad_writes(client, session: Session) -> None:
     """Business Pro and the register write the same menu_price_options rows."""
     seed_catalog(client)

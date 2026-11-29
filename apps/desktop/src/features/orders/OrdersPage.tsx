@@ -42,7 +42,8 @@ import { printKitchenTickets } from "./kitchenPrint";
 import { SplitChecksModal } from "./SplitChecksModal";
 import { IncomingDeliveries } from "./IncomingDeliveries";
 import { TableConflictPanel } from "./TableConflictPanel";
-import { OrderRequestError, channelsApi, ordersApi, queueOfflineOrder } from "./ordersClient";
+import { OrderRequestError, channelsApi, ordersApi, queueOfflineOrder, queueOrderVoid } from "./ordersClient";
+import { clearTableSessions } from "../checkout/fnb/tableSessions";
 import { presentOrderLines, type PresentedLine } from "./tableQuantity";
 import { listenForTableEvents } from "./tableSync";
 import { startSettlement } from "./settlement";
@@ -289,6 +290,7 @@ export function OrdersPage({ session }: { session: CashierSession }) {
   const [mergeFrom, setMergeFrom] = useState<Order | null>(null);
   const [moving, setMoving] = useState<Order | null>(null);
   const [splitting, setSplitting] = useState(false);
+  const [clearing, setClearing] = useState<null | "confirm" | "approve">(null);
   const splitOn = capabilities.enabled.has(Capability.SplitBills);
   const channelsOn = capabilities.enabled.has(Capability.DeliveryChannels);
   const [busy, setBusy] = useState(false);
@@ -401,6 +403,59 @@ export function OrdersPage({ session }: { session: CashierSession }) {
     },
     [refresh],
   );
+
+  async function forceClearTable(approverId: string | null) {
+    if (!selected?.table_id) return;
+    const order = selected;
+    const openLines = order.items.filter((item) => item.voided_at === null && !item.paid_sale_id);
+    const sent = openLines.some((item) => item.sent_at);
+    if (sent && !approverId) {
+      setClearing("approve");
+      return;
+    }
+    const label = order.table_label ? `Table ${tableDisplayNumber(order.table_label)}` : "The table";
+    setBusy(true);
+    try {
+      await clearTableSessions(storeId, order);
+      const paid = order.items.some((item) => item.paid_sale_id);
+      if (!paid) {
+        try {
+          await ordersApi.voidOrder(order, userId, "Force cleared at the table", approverId);
+        } catch (caught) {
+          if (caught instanceof OrderRequestError && caught.offline) {
+            await queueOrderVoid({
+              id: order.id,
+              storeId,
+              userId,
+              serviceType: order.service_type,
+              openedAt: order.opened_at,
+              reason: "Force cleared at the table",
+              items: openLines.map((item) => ({
+                id: item.id,
+                product_id: item.product_id,
+                quantity: item.quantity,
+                unit_price_cents: item.unit_price_cents,
+                sent: item.sent_at !== null,
+              })),
+            });
+          } else if (!(caught instanceof OrderRequestError) || caught.status !== 404) {
+            throw caught;
+          }
+        }
+      }
+      setDraft([]);
+      setAdding(false);
+      setSelectedId(null);
+      setClearing(null);
+      setOrders((current) => current.filter((item) => item.id !== order.id));
+      setNotice(paid ? `${label} seating was cleared. Completed sales stay in Sale History.` : `${label} is free.`);
+      void refresh();
+    } catch (caught) {
+      setNotice(caught instanceof Error ? caught.message : "The table could not be cleared.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function openTab(serviceType: ServiceType, table: DiningTable | null, covers = 0) {
     const id = crypto.randomUUID();
@@ -1019,6 +1074,11 @@ export function OrdersPage({ session }: { session: CashierSession }) {
                     <Receipt size={15} aria-hidden="true" /> Bill
                   </button>
                 </div>
+                {selected.table_id ? (
+                  <button type="button" disabled={busy} onClick={() => setClearing("confirm")} className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-2xl border border-red-200 bg-red-50 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-40 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
+                    <Trash2 size={15} aria-hidden="true" /> Force clear table
+                  </button>
+                ) : null}
               </div>
             </>
           )}
@@ -1235,6 +1295,36 @@ export function OrdersPage({ session }: { session: CashierSession }) {
           onPayEqually={(guests) => {
             setSplitting(false);
             pay(unpaid.map((item) => item.id), `order #${selected.number}, ${guests} ways`, guests);
+          }}
+        />
+      ) : null}
+
+      {clearing === "confirm" && selected?.table_id ? (
+        <div className="modal-backdrop" role="presentation">
+          <div className="modal-card max-w-sm space-y-3" role="dialog" aria-modal="true" aria-labelledby="force-clear-title">
+            <h2 id="force-clear-title" className="text-lg font-semibold">
+              Clear {selected.table_label ? `Table ${tableDisplayNumber(selected.table_label)}` : "this table"}?
+            </h2>
+            <p className="text-sm text-zinc-600 dark:text-zinc-300">
+              Order #{selected.number} is cancelled and the table becomes free. Items on this order are removed.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="modal-cancel" onClick={() => setClearing(null)}>Cancel</button>
+              <button type="button" className="inline-flex items-center justify-center rounded-full bg-red-600 px-8 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-40" disabled={busy} onClick={() => void forceClearTable(null)}>
+                Clear table
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {clearing === "approve" && selected ? (
+        <ManagerApprovalModal
+          reasons={[`Clear Table ${selected.table_label ? tableDisplayNumber(selected.table_label) : selected.number}`]}
+          subtitle="Items were already sent to the kitchen. A manager allowed to void sent items must approve."
+          verify={(username, pin) => verifyManager(session, username, pin, Permission.PosVoidSentItem)}
+          onClose={() => setClearing(null)}
+          onApproved={(approver) => {
+            void forceClearTable(approver.id);
           }}
         />
       ) : null}

@@ -3,10 +3,10 @@
 //! updated later by the existing outbox flush and by a background pull. Amounts are integer cents.
 
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::db::{Db, QueuedEvent};
+use crate::db::{insert_events, Db, QueuedEvent};
 use crate::sync::DesktopConfig;
 
 const RETENTION_DAYS: &str = "-90 days";
@@ -60,10 +60,58 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
             FOREIGN KEY(invoice_uuid) REFERENCES sales(invoice_uuid) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS ix_sale_payments_invoice ON sale_payments(invoice_uuid);
+        CREATE TABLE IF NOT EXISTS customer_ledger (
+            entry_uuid TEXT PRIMARY KEY,
+            customer_id TEXT NOT NULL,
+            invoice_uuid TEXT NOT NULL,
+            entry_type TEXT NOT NULL,
+            amount INTEGER NOT NULL,
+            balance_after INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            sync_status TEXT NOT NULL DEFAULT 'pending'
+        );
+        CREATE INDEX IF NOT EXISTS ix_customer_ledger_customer ON customer_ledger(customer_id, created_at);
         ",
     )
     .map_err(|err| err.to_string())?;
+    ledger_columns(conn)?;
+    sale_item_columns(conn)?;
     backfill(conn)
+}
+
+fn sale_item_columns(conn: &Connection) -> Result<(), String> {
+    let present = conn
+        .prepare("SELECT 1 FROM pragma_table_info('sale_items') WHERE name = 'price_option_id'")
+        .map_err(|err| err.to_string())?
+        .exists(params![])
+        .map_err(|err| err.to_string())?;
+    if !present {
+        conn.execute(
+            "ALTER TABLE sale_items ADD COLUMN price_option_id TEXT NOT NULL DEFAULT ''",
+            [],
+        )
+        .map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+/// Settlement rows keep the method, reference, and note. Existing debit rows stay valid.
+fn ledger_columns(conn: &Connection) -> Result<(), String> {
+    for (name, ddl) in [
+        ("method", "ALTER TABLE customer_ledger ADD COLUMN method TEXT NOT NULL DEFAULT ''"),
+        ("reference", "ALTER TABLE customer_ledger ADD COLUMN reference TEXT NOT NULL DEFAULT ''"),
+        ("note", "ALTER TABLE customer_ledger ADD COLUMN note TEXT NOT NULL DEFAULT ''"),
+    ] {
+        let present = conn
+            .prepare("SELECT 1 FROM pragma_table_info('customer_ledger') WHERE name = ?1")
+            .map_err(|err| err.to_string())?
+            .exists(params![name])
+            .map_err(|err| err.to_string())?;
+        if !present {
+            conn.execute(ddl, []).map_err(|err| err.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 /// Writes the bill rows for sale and return events. Called from the queue insert, so a failure
@@ -136,6 +184,35 @@ pub fn note_synced(conn: &Connection, batch_id: &str) -> Result<(), String> {
             WHERE open.entity_uuid = sales.invoice_uuid AND open.sync_status != 'synced'
          )",
         params![batch_id],
+    )
+    .map_err(|err| err.to_string())?;
+    // The sale is the cloud write. Accepting it posts the receivable once, so the local ledger row
+    // and its outbox event are marked synced with that same batch.
+    conn.execute(
+        "UPDATE customer_ledger SET sync_status = 'synced'
+         WHERE invoice_uuid IN (
+            SELECT entity_uuid FROM sync_outbox
+            WHERE entity_type = 'sale' AND sync_status = 'synced'
+              AND event_uuid IN (SELECT id FROM sync_queue WHERE batch_id = ?1)
+         )",
+        params![batch_id],
+    )
+    .map_err(|err| err.to_string())?;
+    conn.execute(
+        "UPDATE customer_ledger SET sync_status = 'synced'
+         WHERE entry_uuid IN (
+            SELECT entity_uuid FROM sync_outbox
+            WHERE entity_type = 'customer_ledger' AND sync_status = 'synced'
+              AND event_uuid IN (SELECT id FROM sync_queue WHERE batch_id = ?1)
+         )",
+        params![batch_id],
+    )
+    .map_err(|err| err.to_string())?;
+    conn.execute(
+        "UPDATE sync_outbox SET sync_status = 'synced'
+         WHERE entity_type = 'customer_ledger'
+           AND entity_uuid IN (SELECT entry_uuid FROM customer_ledger WHERE sync_status = 'synced')",
+        params![],
     )
     .map_err(|err| err.to_string())?;
     Ok(())
@@ -301,7 +378,447 @@ fn write_queued_sale(tx: &rusqlite::Transaction<'_>, event: &QueuedEvent) -> Res
         return Ok(());
     }
     write_sale(tx, &event.payload, &id, &event.occurred_at, "pending", true)?;
-    mirror_outbox(tx, &event.id, &event.payload, "sale", &id, &event.occurred_at, "pending")
+    mirror_outbox(tx, &event.id, &event.payload, "sale", &id, &event.occurred_at, "pending")?;
+    post_customer_credit(tx, event, &id)
+}
+
+/// A credit sale debits the customer for the sale total in the same transaction as the bill and the
+/// sale outbox row. The ledger outbox uses its own id so it does not keep the sale pending.
+fn post_customer_credit(tx: &rusqlite::Transaction<'_>, event: &QueuedEvent, invoice_id: &str) -> Result<(), String> {
+    let amount = credit_amount(&event.payload);
+    if amount <= 0 {
+        return Ok(());
+    }
+    let customer_id = text(&event.payload, "customer_id");
+    if customer_id.is_empty() {
+        return Ok(());
+    }
+    let entry_id = format!("{invoice_id}:credit");
+    let prior: i64 = tx
+        .query_row(
+            "SELECT COALESCE(SUM(amount), 0) FROM customer_ledger WHERE customer_id = ?1",
+            params![customer_id],
+            |row| row.get(0),
+        )
+        .map_err(|err| err.to_string())?;
+    let inserted = tx
+        .execute(
+            "INSERT OR IGNORE INTO customer_ledger (
+                entry_uuid, customer_id, invoice_uuid, entry_type, amount, balance_after, created_at, sync_status
+             ) VALUES (?1, ?2, ?3, 'debit', ?4, ?5, ?6, 'pending')",
+            params![entry_id, customer_id, invoice_id, amount, prior + amount, event.occurred_at],
+        )
+        .map_err(|err| err.to_string())?;
+    if inserted == 0 {
+        return Ok(());
+    }
+    let ledger_event = format!("{}:ledger", event.id);
+    mirror_outbox(tx, &ledger_event, &event.payload, "customer_ledger", &entry_id, &event.occurred_at, "pending")
+}
+
+fn credit_amount(payload: &Value) -> i64 {
+    let from_tenders = payload
+        .get("tenders")
+        .and_then(Value::as_array)
+        .map(|tenders| {
+            tenders
+                .iter()
+                .filter(|tender| text(tender, "method") == "credit")
+                .map(|tender| number(tender, "amount_cents"))
+                .sum()
+        })
+        .unwrap_or(0);
+    if from_tenders > 0 {
+        return from_tenders;
+    }
+    if text(payload, "payment_method") == "credit" {
+        number(payload, "total_cents")
+    } else {
+        0
+    }
+}
+
+const SETTLEMENT_METHODS: [&str; 4] = ["cash", "card", "transfer", "qr"];
+
+#[derive(Deserialize)]
+pub struct BalanceSettlement {
+    pub entry_id: String,
+    pub customer_id: String,
+    pub amount_cents: i64,
+    pub method: String,
+    #[serde(default)]
+    pub reference: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub invoice_ids: Vec<String>,
+    pub occurred_at: String,
+}
+
+#[derive(Clone, Serialize)]
+pub struct SettlementAllocation {
+    pub invoice_uuid: String,
+    pub invoice_number: String,
+    pub applied_cents: i64,
+    pub remaining_cents: i64,
+    pub payment_status: String,
+}
+
+#[derive(Clone, Serialize)]
+pub struct SettlementResult {
+    pub entry_id: String,
+    pub amount_cents: i64,
+    pub balance_after_cents: i64,
+    pub outstanding_cents: i64,
+    pub allocations: Vec<SettlementAllocation>,
+    pub unapplied_cents: i64,
+    pub method: String,
+    pub reference: String,
+    pub note: String,
+    pub occurred_at: String,
+    pub duplicate: bool,
+}
+
+/// Clears a customer's outstanding balance in one transaction. The ledger row is append-only.
+/// A repeated entry id returns the original settlement and does not post it again.
+/// Receipt printing is not part of this write, so skipping a receipt cannot roll it back.
+pub fn settle(db: &Db, cashier_id: &str, store_id: &str, input: &BalanceSettlement) -> Result<SettlementResult, String> {
+    let entry_id = input.entry_id.trim();
+    if !sync_key(entry_id) {
+        return Err("Settlement id is not valid.".into());
+    }
+    let customer_id = input.customer_id.trim();
+    if customer_id.is_empty() || customer_id.len() > 64 {
+        return Err("Choose a customer.".into());
+    }
+    if input.amount_cents < 1 {
+        return Err("Enter the amount received.".into());
+    }
+    let method = input.method.trim().to_ascii_lowercase();
+    if !SETTLEMENT_METHODS.contains(&method.as_str()) {
+        return Err("Choose cash, card, transfer, or QR.".into());
+    }
+    let occurred_at = input.occurred_at.trim();
+    if occurred_at.is_empty() {
+        return Err("Settlement time is missing.".into());
+    }
+    let reference = clip(input.reference.trim(), 120);
+    let note = clip(input.note.trim(), 255);
+    db.transaction(|tx| {
+        if let Some(existing) = load_settlement(tx, entry_id)? {
+            return Ok(existing);
+        }
+        if let Some(balance) = customer_balance(tx, customer_id)? {
+            if balance > 0 && input.amount_cents > balance {
+                return Err("Amount is more than the outstanding balance.".into());
+            }
+        }
+        let open = open_sales(tx, customer_id)?;
+        let targets = settlement_targets(&open, &input.invoice_ids);
+        let mut remaining = input.amount_cents;
+        let mut allocations = Vec::new();
+        for sale in targets {
+            if remaining == 0 {
+                break;
+            }
+            let applied = remaining.min(sale.due);
+            if applied <= 0 {
+                continue;
+            }
+            let paid = sale.paid + applied;
+            let due = sale.due - applied;
+            let status = settled_status(sale.total, paid);
+            tx.execute(
+                "UPDATE sales SET paid_cents = ?1, due_cents = ?2, payment_status = ?3, updated_at = ?4
+                 WHERE invoice_uuid = ?5",
+                params![paid, due, status, occurred_at, sale.id],
+            )
+            .map_err(|err| err.to_string())?;
+            tx.execute(
+                "INSERT INTO sale_payments (payment_uuid, invoice_uuid, method, amount, reference, paid_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![format!("{entry_id}:{}", sale.id), sale.id, method, applied, reference, occurred_at],
+            )
+            .map_err(|err| err.to_string())?;
+            allocations.push(SettlementAllocation {
+                invoice_uuid: sale.id.clone(),
+                invoice_number: sale.number.clone(),
+                applied_cents: applied,
+                remaining_cents: due,
+                payment_status: status.to_string(),
+            });
+            remaining -= applied;
+        }
+        let applied_total = input.amount_cents - remaining;
+        let prior: i64 = tx
+            .query_row(
+                "SELECT COALESCE(SUM(amount), 0) FROM customer_ledger WHERE customer_id = ?1",
+                params![customer_id],
+                |row| row.get(0),
+            )
+            .map_err(|err| err.to_string())?;
+        let balance_after = prior - input.amount_cents;
+        let invoice_uuid = allocations.first().map(|row| row.invoice_uuid.clone()).unwrap_or_default();
+        let inserted = tx
+            .execute(
+                "INSERT OR IGNORE INTO customer_ledger (
+                    entry_uuid, customer_id, invoice_uuid, entry_type, amount, balance_after, created_at, sync_status,
+                    method, reference, note
+                 ) VALUES (?1, ?2, ?3, 'credit', ?4, ?5, ?6, 'pending', ?7, ?8, ?9)",
+                params![
+                    entry_id,
+                    customer_id,
+                    invoice_uuid,
+                    -input.amount_cents,
+                    balance_after,
+                    occurred_at,
+                    method,
+                    reference,
+                    note
+                ],
+            )
+            .map_err(|err| err.to_string())?;
+        if inserted == 0 {
+            return load_settlement(tx, entry_id)?.ok_or_else(|| "Settlement was already recorded.".to_string());
+        }
+        let outstanding = apply_customer_totals(tx, customer_id, input.amount_cents, applied_total)?;
+        let payload = serde_json::json!({
+            "id": entry_id,
+            "customer_id": customer_id,
+            "amount_cents": input.amount_cents,
+            "method": method,
+            "reference": reference,
+            "note": note,
+            "invoice_ids": input.invoice_ids,
+            "cashier_id": cashier_id,
+            "store_id": store_id,
+        });
+        let event_id = entry_id.to_string();
+        insert_events(
+            tx,
+            &format!("ledger-{entry_id}"),
+            &[QueuedEvent {
+                id: event_id.clone(),
+                idempotency_key: event_id.clone(),
+                entity_type: "customer_ledger".into(),
+                operation: "upsert".into(),
+                payload: payload.clone(),
+                occurred_at: occurred_at.to_string(),
+            }],
+        )?;
+        mirror_outbox(tx, &event_id, &payload, "customer_ledger", entry_id, occurred_at, "pending")?;
+        Ok(SettlementResult {
+            entry_id: entry_id.to_string(),
+            amount_cents: input.amount_cents,
+            balance_after_cents: balance_after,
+            outstanding_cents: outstanding.unwrap_or(balance_after),
+            allocations,
+            unapplied_cents: remaining,
+            method,
+            reference,
+            note,
+            occurred_at: occurred_at.to_string(),
+            duplicate: false,
+        })
+    })
+}
+
+pub fn pending_settlements(db: &Db, customer_id: &str) -> Result<Vec<SettlementResult>, String> {
+    db.read(|conn| {
+        let mut statement = conn
+            .prepare(
+                "SELECT entry_uuid FROM customer_ledger
+                 WHERE customer_id = ?1 AND entry_type = 'credit' AND sync_status != 'synced'
+                 ORDER BY created_at",
+            )
+            .map_err(|err| err.to_string())?;
+        let ids = statement
+            .query_map(params![customer_id], |row| row.get::<_, String>(0))
+            .map_err(|err| err.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| err.to_string())?;
+        drop(statement);
+        ids.into_iter()
+            .map(|id| load_settlement(conn, &id)?.ok_or_else(|| "Settlement row is missing.".to_string()))
+            .collect()
+    })
+}
+
+struct OpenSale {
+    id: String,
+    number: String,
+    total: i64,
+    paid: i64,
+    due: i64,
+}
+
+fn settlement_targets<'a>(open: &'a [OpenSale], invoice_ids: &[String]) -> Vec<&'a OpenSale> {
+    if invoice_ids.is_empty() {
+        return open.iter().collect();
+    }
+    invoice_ids
+        .iter()
+        .filter_map(|id| open.iter().find(|sale| sale.id == *id))
+        .collect()
+}
+
+fn settled_status(total: i64, paid: i64) -> &'static str {
+    if total <= 0 || paid >= total {
+        "PAID"
+    } else if paid > 0 {
+        "PARTIAL"
+    } else {
+        "ON_ACCOUNT_UNPAID"
+    }
+}
+
+fn open_sales(conn: &Connection, customer_id: &str) -> Result<Vec<OpenSale>, String> {
+    let mut statement = conn
+        .prepare(
+            "SELECT invoice_uuid, invoice_number, grand_total, paid_cents, due_cents
+             FROM sales
+             WHERE customer_id = ?1 AND due_cents > 0
+               AND status NOT IN ('voided', 'cancelled', 'quote')
+             ORDER BY created_at, invoice_uuid",
+        )
+        .map_err(|err| err.to_string())?;
+    let rows = statement
+        .query_map(params![customer_id], |row| {
+            Ok(OpenSale {
+                id: row.get(0)?,
+                number: row.get(1)?,
+                total: row.get(2)?,
+                paid: row.get(3)?,
+                due: row.get(4)?,
+            })
+        })
+        .map_err(|err| err.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| err.to_string())?;
+    Ok(rows)
+}
+
+fn customer_balance(conn: &Connection, customer_id: &str) -> Result<Option<i64>, String> {
+    let raw: Option<String> = conn
+        .query_row("SELECT payload FROM customers WHERE id = ?1", params![customer_id], |row| row.get(0))
+        .optional()
+        .map_err(|err| err.to_string())?;
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let value: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+    Ok(Some(value.get("current_balance_cents").and_then(Value::as_i64).unwrap_or(0)))
+}
+
+/// Lowers outstanding and raises paid. Returns the stored outstanding after the write.
+fn apply_customer_totals(conn: &Connection, customer_id: &str, amount: i64, applied: i64) -> Result<Option<i64>, String> {
+    let raw: Option<String> = conn
+        .query_row("SELECT payload FROM customers WHERE id = ?1", params![customer_id], |row| row.get(0))
+        .optional()
+        .map_err(|err| err.to_string())?;
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let mut value: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+    let Some(object) = value.as_object_mut() else {
+        return Ok(None);
+    };
+    let balance = object.get("current_balance_cents").and_then(Value::as_i64).unwrap_or(0) - amount;
+    let limit = object.get("credit_limit_cents").and_then(Value::as_i64).unwrap_or(0);
+    let paid = object.get("paid_cents").and_then(Value::as_i64).unwrap_or(0) + applied;
+    let open: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sales WHERE customer_id = ?1 AND due_cents > 0 AND status NOT IN ('voided', 'cancelled', 'quote')",
+            params![customer_id],
+            |row| row.get(0),
+        )
+        .map_err(|err| err.to_string())?;
+    let local_sales: i64 = conn
+        .query_row("SELECT COUNT(*) FROM sales WHERE customer_id = ?1", params![customer_id], |row| row.get(0))
+        .map_err(|err| err.to_string())?;
+    object.insert("current_balance_cents".into(), Value::from(balance));
+    object.insert("available_credit_cents".into(), Value::from(limit - balance));
+    object.insert("paid_cents".into(), Value::from(paid));
+    object.insert("balance_includes_pending_settlements".into(), Value::from(true));
+    if local_sales > 0 {
+        object.insert("open_invoice_count".into(), Value::from(open));
+    }
+    let encoded = serde_json::to_string(&value).map_err(|err| err.to_string())?;
+    conn.execute("UPDATE customers SET payload = ?1 WHERE id = ?2", params![encoded, customer_id])
+        .map_err(|err| err.to_string())?;
+    Ok(Some(balance))
+}
+
+fn load_settlement(conn: &Connection, entry_id: &str) -> Result<Option<SettlementResult>, String> {
+    let row: Option<(i64, i64, String, String, String, String)> = conn
+        .query_row(
+            "SELECT amount, balance_after, method, reference, note, created_at
+             FROM customer_ledger WHERE entry_uuid = ?1",
+            params![entry_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+        )
+        .optional()
+        .map_err(|err| err.to_string())?;
+    let Some((amount, balance_after, method, reference, note, occurred_at)) = row else {
+        return Ok(None);
+    };
+    let mut statement = conn
+        .prepare(
+            "SELECT p.invoice_uuid, COALESCE(s.invoice_number, ''), p.amount, COALESCE(s.due_cents, 0), COALESCE(s.payment_status, '')
+             FROM sale_payments p
+             LEFT JOIN sales s ON s.invoice_uuid = p.invoice_uuid
+             WHERE instr(p.payment_uuid, ?1) = 1
+             ORDER BY p.payment_uuid",
+        )
+        .map_err(|err| err.to_string())?;
+    let allocations = statement
+        .query_map(params![format!("{entry_id}:")], |row| {
+            Ok(SettlementAllocation {
+                invoice_uuid: row.get(0)?,
+                invoice_number: row.get(1)?,
+                applied_cents: row.get(2)?,
+                remaining_cents: row.get(3)?,
+                payment_status: row.get(4)?,
+            })
+        })
+        .map_err(|err| err.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| err.to_string())?;
+    drop(statement);
+    let amount_cents = -amount;
+    let applied: i64 = allocations.iter().map(|row| row.applied_cents).sum();
+    let outstanding = customer_balance(conn, &customer_of(conn, entry_id)?)?.unwrap_or(balance_after);
+    Ok(Some(SettlementResult {
+        entry_id: entry_id.to_string(),
+        amount_cents,
+        balance_after_cents: balance_after,
+        outstanding_cents: outstanding,
+        unapplied_cents: amount_cents - applied,
+        allocations,
+        method,
+        reference,
+        note,
+        occurred_at,
+        duplicate: true,
+    }))
+}
+
+fn customer_of(conn: &Connection, entry_id: &str) -> Result<String, String> {
+    conn.query_row(
+        "SELECT customer_id FROM customer_ledger WHERE entry_uuid = ?1",
+        params![entry_id],
+        |row| row.get(0),
+    )
+    .map_err(|err| err.to_string())
+}
+
+fn sync_key(value: &str) -> bool {
+    let len = value.len();
+    (8..=128).contains(&len) && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '.' | '-'))
+}
+
+fn clip(value: &str, max: usize) -> String {
+    value.chars().take(max).collect()
 }
 
 fn write_sale(
@@ -425,8 +942,8 @@ fn write_sale(
             let product_id = text(item, "product_id");
             tx.execute(
                 "INSERT INTO sale_items (
-                    item_uuid, invoice_uuid, product_id, product_name, qty, unit_price, tax_amount, line_total
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    item_uuid, invoice_uuid, product_id, product_name, qty, unit_price, tax_amount, line_total, price_option_id
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     item_id,
                     invoice_id,
@@ -436,6 +953,7 @@ fn write_sale(
                     number(item, "unit_price_cents"),
                     number(item, "tax_cents"),
                     number(item, "line_total_cents"),
+                    text(item, "price_option_id"),
                 ],
             )
             .map_err(|err| err.to_string())?;
@@ -479,7 +997,11 @@ fn mirror_outbox(
     sync_status: &str,
 ) -> Result<(), String> {
     let event_uuid = if event_id.is_empty() { entity_uuid.to_string() } else { event_id.to_string() };
-    let encoded = serde_json::to_string(payload).map_err(|err| err.to_string())?;
+    let mut outbound = payload.clone();
+    if entity_type == "sale" || entity_type == "sale_return" || entity_type == "customer_ledger" {
+        crate::db::normalize_outbound_payment(&mut outbound);
+    }
+    let encoded = serde_json::to_string(&outbound).map_err(|err| err.to_string())?;
     let actor = text(payload, "cashier_id");
     let branch = text(payload, "store_id");
     tx.execute(
@@ -758,7 +1280,7 @@ fn payments_of(payload: &Value, total: i64) -> (i64, i64, String) {
         if method.is_empty() {
             method = name.clone();
         }
-        if name == "on_account" {
+        if name == "on_account" || name == "credit" {
             on_account += amount;
         } else {
             paid += amount;
@@ -940,6 +1462,316 @@ mod tests {
         let kept = page(&db, "", "", "", "").unwrap();
         assert!(kept.bills.iter().any(|bill| bill.id == "inv-old"));
         assert!(kept.bills.iter().all(|bill| bill.id != "inv-1"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_credit_sale_debits_the_customer_in_the_same_transaction() {
+        let path = std::env::temp_dir().join(format!("axiz-credit-{}-{}.db", std::process::id(), line!()));
+        let _ = std::fs::remove_file(&path);
+        let db = Db::open(&path).expect("database");
+        db.enqueue(
+            "batch-credit",
+            &[QueuedEvent {
+                id: "evt-credit".into(),
+                idempotency_key: "sale-credit".into(),
+                entity_type: "sale".into(),
+                operation: "upsert".into(),
+                occurred_at: "2026-11-29T12:00:00Z".into(),
+                payload: serde_json::json!({
+                    "id": "inv-credit",
+                    "store_id": "branch-1",
+                    "cashier_id": "cashier-1",
+                    "customer_id": "cust-1",
+                    "currency": "AED",
+                    "payment_method": "credit",
+                    "subtotal_cents": 2000,
+                    "tax_cents": 100,
+                    "total_cents": 2100,
+                    "invoice_number": "CR-1",
+                    "items": [{
+                        "id": "line-1",
+                        "product_id": "prod-1",
+                        "description": "Shawarma",
+                        "quantity": 1,
+                        "unit_price_cents": 2000,
+                        "tax_cents": 100,
+                        "line_total_cents": 2100
+                    }],
+                    "tenders": [{"method": "credit", "amount_cents": 2100, "reference": ""}]
+                }),
+            }],
+        )
+        .unwrap();
+        let bill = page(&db, "branch-1", "", "", "shawarma").unwrap();
+        assert_eq!(bill.bills.len(), 1);
+        assert_eq!(bill.bills[0].payment_method, "credit");
+        assert_eq!(bill.bills[0].amount_paid_cents, 0);
+        assert_eq!(bill.bills[0].sync_status, "pending");
+        db.read(|conn| {
+            let (amount, balance, status): (i64, i64, String) = conn
+                .query_row(
+                    "SELECT amount, balance_after, sync_status FROM customer_ledger WHERE entry_uuid = 'inv-credit:credit'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .map_err(|err| err.to_string())?;
+            assert_eq!(amount, 2100);
+            assert_eq!(balance, 2100);
+            assert_eq!(status, "pending");
+            let queued: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sync_queue WHERE entity_type = 'sale' AND status = 'pending'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())?;
+            let ledger_outbox: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sync_outbox WHERE entity_type = 'customer_ledger' AND entity_uuid = 'inv-credit:credit' AND sync_status = 'pending'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())?;
+            let sale_outbox: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sync_outbox WHERE entity_type = 'sale' AND entity_uuid = 'inv-credit' AND sync_status = 'pending'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())?;
+            assert_eq!(queued, 1);
+            assert_eq!(ledger_outbox, 1);
+            assert_eq!(sale_outbox, 1);
+            let queued_payload: String = conn
+                .query_row(
+                    "SELECT payload FROM sync_queue WHERE entity_type = 'sale'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())?;
+            assert!(queued_payload.contains("\"on_account\""));
+            assert!(!queued_payload.contains("\"credit\""));
+            let outbox_payload: String = conn
+                .query_row(
+                    "SELECT payload_json FROM sync_outbox WHERE entity_type = 'sale'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())?;
+            assert!(outbox_payload.contains("\"on_account\""));
+            assert!(!outbox_payload.contains("\"credit\""));
+            let local_method: String = conn
+                .query_row("SELECT payment_method FROM sales WHERE invoice_uuid = 'inv-credit'", [], |row| row.get(0))
+                .map_err(|err| err.to_string())?;
+            assert_eq!(local_method, "credit");
+            Ok(())
+        })
+        .unwrap();
+        db.mark_batch("batch-credit", "synced", None).unwrap();
+        db.read(|conn| {
+            let status: String = conn
+                .query_row(
+                    "SELECT sync_status FROM customer_ledger WHERE entry_uuid = 'inv-credit:credit'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())?;
+            assert_eq!(status, "synced");
+            Ok(())
+        })
+        .unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    fn settlement_db(name: &str) -> (Db, std::path::PathBuf) {
+        let path = std::env::temp_dir().join(format!("axiz-{name}-{}-{}.db", std::process::id(), line!()));
+        let _ = std::fs::remove_file(&path);
+        (Db::open(&path).expect("database"), path)
+    }
+
+    fn seed_customer(db: &Db, id: &str, balance: i64) {
+        let payload = serde_json::json!({
+            "id": id,
+            "name": "Walk In",
+            "current_balance_cents": balance,
+            "credit_limit_cents": 0,
+            "paid_cents": 0,
+            "open_invoice_count": 1
+        });
+        db.transaction(|tx| {
+            tx.execute(
+                "INSERT INTO customers (id, search_text, customer_type, payload, fetched_at, local_only)
+                 VALUES (?1, 'walk in', 'RETAIL', ?2, 0, 0)",
+                params![id, payload.to_string()],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn seed_invoice(db: &Db, id: &str, number: &str, customer: &str, total: i64, at: &str) {
+        db.transaction(|tx| {
+            tx.execute(
+                "INSERT INTO sales (
+                    invoice_uuid, invoice_number, branch_id, tenant_id, customer_id, customer_name,
+                    subtotal, tax_total, discount_total, grand_total, payment_method, payment_status,
+                    status, created_by_user_id, created_at, sync_status, currency, channel, paid_cents, due_cents, updated_at
+                 ) VALUES (?1, ?2, 'branch-1', '', ?3, 'Walk In', ?4, 0, 0, ?4, 'credit', 'ON_ACCOUNT_UNPAID',
+                           'completed', 'cashier', ?5, 'synced', 'AED', 'RETAIL', 0, ?4, ?5)",
+                params![id, number, customer, total, at],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn settlement(entry_id: &str, amount: i64, invoices: &[&str]) -> BalanceSettlement {
+        BalanceSettlement {
+            entry_id: entry_id.into(),
+            customer_id: "cust-1".into(),
+            amount_cents: amount,
+            method: "cash".into(),
+            reference: "RCPT-1".into(),
+            note: "counter".into(),
+            invoice_ids: invoices.iter().map(|id| (*id).to_string()).collect(),
+            occurred_at: "2026-11-29T15:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn full_balance_clearing_pays_every_open_invoice_and_queues_sync() {
+        let (db, path) = settlement_db("full-clear");
+        seed_customer(&db, "cust-1", 6720);
+        seed_invoice(&db, "inv-a", "INV-A", "cust-1", 3000, "2026-11-01T08:00:00Z");
+        seed_invoice(&db, "inv-b", "INV-B", "cust-1", 3720, "2026-11-02T08:00:00Z");
+        let posted = settle(&db, "cashier-1", "branch-1", &settlement("settle-full-0001", 6720, &[])).unwrap();
+        assert!(!posted.duplicate);
+        assert_eq!(posted.unapplied_cents, 0);
+        assert_eq!(posted.outstanding_cents, 0);
+        assert_eq!(posted.allocations.len(), 2);
+        assert!(posted.allocations.iter().all(|row| row.payment_status == "PAID" && row.remaining_cents == 0));
+        let again = settle(&db, "cashier-1", "branch-1", &settlement("settle-full-0001", 6720, &[])).unwrap();
+        assert!(again.duplicate);
+        assert_eq!(again.outstanding_cents, 0);
+        db.read(|conn| {
+            let (due, status): (i64, String) = conn
+                .query_row("SELECT SUM(due_cents), MAX(payment_status) FROM sales WHERE customer_id = 'cust-1'", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
+                .map_err(|err| err.to_string())?;
+            assert_eq!(due, 0);
+            assert_eq!(status, "PAID");
+            let ledger: i64 = conn
+                .query_row("SELECT COUNT(*) FROM customer_ledger WHERE entry_uuid = 'settle-full-0001'", [], |row| row.get(0))
+                .map_err(|err| err.to_string())?;
+            let queued: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sync_queue WHERE entity_type = 'customer_ledger' AND id = 'settle-full-0001'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())?;
+            let outbox: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sync_outbox WHERE entity_type = 'customer_ledger' AND entity_uuid = 'settle-full-0001' AND sync_status = 'pending'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())?;
+            assert_eq!(ledger, 1);
+            assert_eq!(queued, 1);
+            assert_eq!(outbox, 1);
+            let payload: String = conn
+                .query_row("SELECT payload FROM customers WHERE id = 'cust-1'", [], |row| row.get(0))
+                .map_err(|err| err.to_string())?;
+            let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
+            assert_eq!(value["current_balance_cents"], 0);
+            assert_eq!(value["paid_cents"], 6720);
+            assert_eq!(value["open_invoice_count"], 0);
+            Ok(())
+        })
+        .unwrap();
+        db.mark_batch("ledger-settle-full-0001", "synced", None).unwrap();
+        db.read(|conn| {
+            let status: String = conn
+                .query_row("SELECT sync_status FROM customer_ledger WHERE entry_uuid = 'settle-full-0001'", [], |row| row.get(0))
+                .map_err(|err| err.to_string())?;
+            assert_eq!(status, "synced");
+            Ok(())
+        })
+        .unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn partial_balance_clearing_leaves_the_remainder_and_is_idempotent() {
+        let (db, path) = settlement_db("partial-clear");
+        seed_customer(&db, "cust-1", 6720);
+        seed_invoice(&db, "inv-old", "INV-OLD", "cust-1", 4000, "2026-11-01T08:00:00Z");
+        seed_invoice(&db, "inv-new", "INV-NEW", "cust-1", 2720, "2026-11-02T08:00:00Z");
+        let posted = settle(&db, "cashier-1", "branch-1", &settlement("settle-part-0001", 2000, &[])).unwrap();
+        assert_eq!(posted.allocations.len(), 1);
+        assert_eq!(posted.allocations[0].invoice_uuid, "inv-old");
+        assert_eq!(posted.allocations[0].payment_status, "PARTIAL");
+        assert_eq!(posted.allocations[0].remaining_cents, 2000);
+        assert_eq!(posted.outstanding_cents, 4720);
+        assert_eq!(posted.unapplied_cents, 0);
+        let selected = settle(&db, "cashier-1", "branch-1", &settlement("settle-part-0002", 2720, &["inv-new"])).unwrap();
+        assert_eq!(selected.allocations.len(), 1);
+        assert_eq!(selected.allocations[0].invoice_uuid, "inv-new");
+        assert_eq!(selected.allocations[0].payment_status, "PAID");
+        assert_eq!(selected.outstanding_cents, 2000);
+        let replay = settle(&db, "cashier-1", "branch-1", &settlement("settle-part-0002", 2720, &["inv-new"])).unwrap();
+        assert!(replay.duplicate);
+        assert_eq!(replay.outstanding_cents, 2000);
+        db.read(|conn| {
+            let (old_due, old_status, new_due, rows, outbox): (i64, String, i64, i64, i64) = conn
+                .query_row(
+                    "SELECT
+                        (SELECT due_cents FROM sales WHERE invoice_uuid = 'inv-old'),
+                        (SELECT payment_status FROM sales WHERE invoice_uuid = 'inv-old'),
+                        (SELECT due_cents FROM sales WHERE invoice_uuid = 'inv-new'),
+                        (SELECT COUNT(*) FROM customer_ledger WHERE customer_id = 'cust-1' AND entry_type = 'credit'),
+                        (SELECT COUNT(*) FROM sync_outbox WHERE entity_type = 'customer_ledger' AND sync_status = 'pending')",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                )
+                .map_err(|err| err.to_string())?;
+            assert_eq!(old_due, 2000);
+            assert_eq!(old_status, "PARTIAL");
+            assert_eq!(new_due, 0);
+            assert_eq!(rows, 2);
+            assert_eq!(outbox, 2);
+            Ok(())
+        })
+        .unwrap();
+        assert!(settle(&db, "cashier-1", "branch-1", &settlement("settle-part-0003", 5000, &[])).is_err());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn settlement_without_local_invoices_still_posts_the_ledger_and_outbox() {
+        let (db, path) = settlement_db("unapplied-clear");
+        seed_customer(&db, "cust-1", 1500);
+        let posted = settle(&db, "cashier-1", "branch-1", &settlement("settle-open-0001", 1500, &[])).unwrap();
+        assert_eq!(posted.allocations.len(), 0);
+        assert_eq!(posted.unapplied_cents, 1500);
+        assert_eq!(posted.outstanding_cents, 0);
+        db.read(|conn| {
+            let outbox: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sync_outbox WHERE entity_uuid = 'settle-open-0001' AND sync_status = 'pending'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())?;
+            assert_eq!(outbox, 1);
+            Ok(())
+        })
+        .unwrap();
         let _ = std::fs::remove_file(&path);
     }
 }

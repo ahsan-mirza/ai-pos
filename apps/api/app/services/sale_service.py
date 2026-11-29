@@ -768,9 +768,14 @@ def record_sale(
         if order is None or order.channel_id is None:
             raise SyncRejected("Delivery-app tenders only settle delivery-app orders.")
     on_account = sum(tender.amount_cents for tender in tenders if tender.method == "on_account")
+    credit = sum(tender.amount_cents for tender in tenders if tender.method == "credit")
     cod = sum(tender.amount_cents for tender in tenders if tender.method == "cod")
-    if cod and on_account:
+    if cod and (on_account or credit):
         raise SyncRejected("Cash on delivery cannot also be charged to a customer account.")
+    if credit and on_account:
+        raise SyncRejected("A credit sale is the whole balance. It cannot also be a wholesale on-account sale.")
+    if credit and customer is None:
+        raise SyncRejected("Credit sales need a customer.")
     if data.order_id is not None:
         linked_order = db.get(OpenOrder, data.order_id)
         if linked_order is not None and linked_order.service_type == "DELIVERY":
@@ -788,35 +793,39 @@ def record_sale(
     loyalty_cents = sum(tender.amount_cents for tender in tenders if tender.method == "loyalty")
     if loyalty_cents or data.loyalty_points_redeemed:
         loyalty_service.check_redemption(db, customer, data.loyalty_points_redeemed, loyalty_cents)
-    paid = data.total_cents - on_account - cod
+    paid = data.total_cents - on_account - credit - cod
     credit_approver: User | None = None
     if on_account:
-        if not has_capability(db, Capability.B2B_CREDIT):
-            raise SyncRejected("On-account sales need B2B credit turned on.")
-        if customer is None or customer.customer_type != "WHOLESALE":
+        if customer is None:
             raise SyncRejected("On-account sales need a wholesale customer.")
-        if Permission.POS_CREDIT_SALE.value not in cashier.permissions:
-            raise SyncRejected("Cashier cannot sell on account.")
-        if data.credit_override is not None:
-            credit_approver = _approver(
-                db,
-                data.credit_override.approved_by_id,
-                permission=Permission.CUSTOMERS_MANAGE,
-                store_id=data.store_id,
-                label="credit limit override",
-            )
-        credit_service.refresh(db, settings, customer)
-        if customer.credit_hold:
-            # Registers sell offline, so a held account is recorded and flagged rather than rejected after the fact.
-            audit(
-                db,
-                store_id=data.store_id,
-                actor_id=data.cashier_id,
-                approver_id=credit_approver.id if credit_approver is not None else None,
-                action="credit_hold_override" if credit_approver is not None else "credit_hold_bypassed",
-                entity_id=data.id,
-                details={"customer_id": str(customer.id), "reason": customer.credit_hold_reason or ""},
-            )
+        # Credit limits, holds, and the wholesale cashier permission belong to the B2B module.
+        # A register Credit tender is still a customer receivable when that module is off, which
+        # is every restaurant and cafe: those business types cannot turn B2B credit on.
+        if has_capability(db, Capability.B2B_CREDIT):
+            if Permission.POS_CREDIT_SALE.value not in cashier.permissions:
+                raise SyncRejected("Cashier cannot sell on account.")
+            if customer.customer_type == "WHOLESALE":
+                if data.credit_override is not None:
+                    credit_approver = _approver(
+                        db,
+                        data.credit_override.approved_by_id,
+                        permission=Permission.CUSTOMERS_MANAGE,
+                        store_id=data.store_id,
+                        label="credit limit override",
+                    )
+                credit_service.refresh(db, settings, customer)
+                if customer.credit_hold:
+                    # Registers sell offline, so a held account is recorded and flagged rather than
+                    # rejected after the fact.
+                    audit(
+                        db,
+                        store_id=data.store_id,
+                        actor_id=data.cashier_id,
+                        approver_id=credit_approver.id if credit_approver is not None else None,
+                        action="credit_hold_override" if credit_approver is not None else "credit_hold_bypassed",
+                        entity_id=data.id,
+                        details={"customer_id": str(customer.id), "reason": customer.credit_hold_reason or ""},
+                    )
 
     # A meal draws nothing itself: each component it was sold with draws its own stock or recipe.
     parts = _meal_parts(db, priced.lines)
@@ -948,7 +957,7 @@ def record_sale(
             else ledger_service.payment_status(data.total_cents, paid)
         ),
         amount_paid_cents=paid,
-        due_balance_cents=on_account + cod,
+        due_balance_cents=on_account + credit + cod,
         due_date=ledger_service.due_date_for(customer, sold_at) if customer is not None else None,
         order_id=data.order_id,
         service_charge_cents=data.service_charge_cents,
@@ -1134,11 +1143,18 @@ def record_sale(
     )
 
     if customer is not None:
-        if on_account:
+        if on_account or credit:
             balance_before = customer.current_balance_cents
-            paid_method = next((tender.method for tender in tenders if tender.method != "on_account"), None)
+            paid_method = next(
+                (tender.method for tender in tenders if tender.method not in {"on_account", "credit"}),
+                None,
+            )
             ledger_service.post_sale(db, customer, sale, paid_method=paid_method, user_id=data.cashier_id)
-            if balance_before + on_account > customer.credit_limit_cents:
+            if (
+                on_account
+                and customer.customer_type == "WHOLESALE"
+                and balance_before + on_account > customer.credit_limit_cents
+            ):
                 audit(
                     db,
                     store_id=data.store_id,
@@ -1156,6 +1172,7 @@ def record_sale(
         earned_on = (
             data.total_cents
             - on_account
+            - credit
             - cod
             - loyalty_cents
             - sum(tender.amount_cents for tender in tenders if tender.method == "deposit")

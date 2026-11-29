@@ -118,11 +118,19 @@ def receive_payment(
     reference: str,
     note: str,
     user_id: uuid.UUID | None,
+    sale_ids: list[uuid.UUID] | None = None,
 ) -> tuple[CustomerLedgerEntry, list[tuple[Sale, int]]]:
-    """Allocates oldest invoice first. Anything left over stays on the account as a credit balance."""
+    """Allocates oldest invoice first. A chosen invoice list is allocated in that order only.
+
+    Anything left over stays on the account as a credit balance. Historical ledger rows are not rewritten.
+    """
     remaining = amount_cents
     allocations: list[tuple[Sale, int]] = []
-    for sale in open_invoices(db, customer.id):
+    targets = open_invoices(db, customer.id)
+    if sale_ids:
+        order = {sale_id: index for index, sale_id in enumerate(sale_ids)}
+        targets = sorted((sale for sale in targets if sale.id in order), key=lambda sale: order[sale.id])
+    for sale in targets:
         if remaining == 0:
             break
         applied = min(remaining, sale.due_balance_cents)

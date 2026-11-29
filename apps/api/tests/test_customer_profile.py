@@ -68,7 +68,10 @@ def test_channel_consent_needs_axiz_reach(client, session):
         json={"name": "No Reach", "customer_type": "RETAIL", "whatsapp_opt_in": True},
     )
     assert refused.status_code == 422, refused.text
-    assert refused.json()["error"]["details"]["fields"]["whatsapp_opt_in"] == "AxizReach is required for WhatsApp, SMS, and email."
+    assert (
+        refused.json()["error"]["details"]["fields"]["whatsapp_opt_in"]
+        == "AxizReach is required for WhatsApp, SMS, and email."
+    )
 
     created = client.post("/api/v1/customers", headers=headers, json={"name": "Quiet", "customer_type": "RETAIL"})
     assert created.status_code == 201, created.text
@@ -84,7 +87,13 @@ def test_channel_consent_needs_axiz_reach(client, session):
     opened = client.post(
         "/api/v1/customers",
         headers=headers,
-        json={"name": "Reached", "customer_type": "RETAIL", "phone": "+971501112244", "whatsapp_opt_in": True, "email_opt_in": False},
+        json={
+            "name": "Reached",
+            "customer_type": "RETAIL",
+            "phone": "+971501112244",
+            "whatsapp_opt_in": True,
+            "email_opt_in": False,
+        },
     )
     assert opened.status_code == 201, opened.text
     assert opened.json()["whatsapp_opt_in"] is True

@@ -59,6 +59,17 @@ def seed_store_and_product(client) -> None:
     assert response.status_code == 200, response.text
 
 
+def test_idempotency_key_must_match_the_sync_pattern(client) -> None:
+    order = "11111111-1111-4111-8111-111111111111"
+    first = "22222222-2222-4222-8222-222222222222"
+    second = "33333333-3333-4333-8333-333333333333"
+    rejected = push(client, [event(f"open_order-{order}-{first},{second}", "store", store_payload())])
+    assert rejected.status_code == 422, rejected.text
+    assert "pattern" in rejected.json()["error"]["message"]
+    accepted = push(client, [event(f"open_order-{order}-{first}-{second}", "store", store_payload())])
+    assert accepted.status_code == 200, accepted.text
+
+
 def test_health(client) -> None:
     response = client.get("/health")
     assert response.status_code == 200
@@ -111,7 +122,11 @@ def test_cash_checkout_decrements_stock_once(client) -> None:
     numbered = sale_payload(quantity=1)
     numbered["invoice_number"] = "BAY-S-000090"
     assert push(client, [event("inv-filter-key", "sale", numbered)]).status_code == 200
-    by_invoice = client.get("/api/v1/sales", headers=headers(), params={"invoice": "BAY-S-000090", "branch_id": STORE_ID})
+    by_invoice = client.get(
+        "/api/v1/sales",
+        headers=headers(),
+        params={"invoice": "BAY-S-000090", "branch_id": STORE_ID},
+    )
     assert by_invoice.status_code == 200, by_invoice.text
     assert [row["invoice_number"] for row in by_invoice.json()] == ["BAY-S-000090"]
     future = client.get("/api/v1/sales", headers=headers(), params={"updated_after": "2999-01-01T00:00:00Z"})

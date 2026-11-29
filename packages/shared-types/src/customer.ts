@@ -162,9 +162,11 @@ export type CollectionMethod = "cash" | "card" | "transfer";
 
 export interface PaymentCreate {
   amount_cents: number;
-  method: CollectionMethod | "cheque";
+  method: CollectionMethod | "cheque" | "qr";
   reference?: string;
   note?: string;
+  /** When set, the payment is applied to these invoices in order. Empty means the oldest invoice first. */
+  invoice_ids?: string[];
   cheque?: { cheque_number: string; bank: string; cheque_date: string } | null;
 }
 

@@ -272,9 +272,10 @@ class StatementOut(ApiModel):
 
 class PaymentCreate(ApiModel):
     amount_cents: int = Field(ge=1, le=10_000_000_000)
-    method: Literal["cash", "card", "transfer", "cheque"]
+    method: Literal["cash", "card", "transfer", "cheque", "qr"]
     reference: str = Field(default="", max_length=120)
     note: str = Field(default="", max_length=255)
+    invoice_ids: list[UUID] = Field(default_factory=list)
     cheque: ChequeDetails | None = None
 
     @model_validator(mode="after")

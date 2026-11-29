@@ -423,6 +423,25 @@ fn create_customer(
 }
 
 #[tauri::command]
+fn settle_customer_balance(
+    state: tauri::State<AppState>,
+    input: local_bills::BalanceSettlement,
+) -> Result<local_bills::SettlementResult, String> {
+    let Some(session) = state.session()? else {
+        return Err("Unlock the register before settling a balance.".into());
+    };
+    local_bills::settle(&state.db, &session.user.id, &state.config.store_id, &input)
+}
+
+#[tauri::command]
+fn pending_customer_settlements(
+    state: tauri::State<AppState>,
+    customer_id: String,
+) -> Result<Vec<local_bills::SettlementResult>, String> {
+    local_bills::pending_settlements(&state.db, &customer_id)
+}
+
+#[tauri::command]
 async fn refresh_serials(
     state: tauri::State<'_, AppState>,
 ) -> Result<serials::SerialRefresh, String> {
@@ -2089,6 +2108,8 @@ pub fn run() {
             refresh_customers,
             search_customers,
             create_customer,
+            settle_customer_balance,
+            pending_customer_settlements,
             refresh_serials,
             available_serials,
             count_serials,

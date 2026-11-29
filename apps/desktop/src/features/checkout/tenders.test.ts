@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { RegisterCustomer } from "../../lib/tauri";
 import { emptyPayment, equalShares, planTenders, quickCashAmounts, splitEqually } from "./tenders";
 import { normalizeVoucher } from "./storeCredit";
 
@@ -126,6 +127,21 @@ describe("store credit", () => {
     expect(plan.tenders).toEqual([
       { method: "store_credit", amount_cents: 1200, reference: voucher.code, store_credit_code: voucher.code },
     ]);
+  });
+
+  it("puts the whole sale on the selected customer's account", () => {
+    const customer = { credit_hold: false } as RegisterCustomer;
+    const missing = planTenders({ ...emptyPayment, choice: "credit" }, 2100, null);
+    expect(missing.blocker).toBe("Select a customer to put this sale on credit.");
+    expect(missing.tenders).toEqual([]);
+    expect(missing.changeCents).toBeNull();
+    const plan = planTenders({ ...emptyPayment, choice: "credit" }, 2100, customer);
+    expect(plan.blocker).toBeNull();
+    expect(plan.paymentMethod).toBe("credit");
+    expect(plan.paidCents).toBe(0);
+    expect(plan.onAccountCents).toBe(2100);
+    expect(plan.changeCents).toBeNull();
+    expect(plan.tenders).toEqual([{ method: "credit", amount_cents: 2100, reference: "" }]);
   });
 
   it("reads typed or scanned codes", () => {

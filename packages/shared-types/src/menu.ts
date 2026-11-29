@@ -107,6 +107,25 @@ export function requiresPriceOption(options: readonly MenuPriceOption[] | undefi
   return activePriceOptions(options).length >= 2;
 }
 
+/**
+ * The portion id for a line that was charged without one.
+ * A zero option price means the item's own price. When the charge is that shelf price and no
+ * portion has its own matching price, the first portion is the default.
+ */
+export function resolvePriceOptionId(
+  options: readonly MenuPriceOption[] | undefined,
+  shelfCents: number,
+  chargedCents: number,
+): string | null {
+  const active = activePriceOptions(options);
+  if (active.length < 2) return null;
+  const priceOf = (option: MenuPriceOption) => (option.price_cents > 0 ? option.price_cents : shelfCents);
+  const matches = active.filter((option) => priceOf(option) === chargedCents);
+  if (matches.length === 1) return matches[0]?.id ?? null;
+  if (matches.length === 0 && shelfCents > 0 && chargedCents === shelfCents) return active[0]?.id ?? null;
+  return null;
+}
+
 /** The lowest active option price, for a "From" label. Null when the item has one base price. */
 export function fromPriceCents(options: readonly MenuPriceOption[] | undefined): number | null {
   const active = activePriceOptions(options);
