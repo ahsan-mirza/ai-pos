@@ -214,7 +214,15 @@ def _load(db: Session, *, lock: bool) -> tuple[BusinessSettings, bool]:
         return placeholder, False
     first_store = db.scalar(select(Store).order_by(Store.created_at).limit(1))
     row = BusinessSettings(
-        id=BUSINESS_SETTINGS_ID if placeholder is None else uuid.uuid5(active, "business-settings"),
+        # The fixed id belongs to the default tenant's migration placeholder. Other
+        # tenants must use their own id even if RLS hides that placeholder lookup;
+        # otherwise a PK conflict is mistaken for a concurrent insert and the
+        # tenant-scoped re-query below cannot see the row that owns the id.
+        id=(
+            BUSINESS_SETTINGS_ID
+            if active == DEFAULT_TENANT_ID and placeholder is None
+            else uuid.uuid5(active, "business-settings")
+        ),
         currency=first_store.currency if first_store is not None else DEFAULT_CURRENCY,
     )
     if not race.add_if_absent(db, [row]):
