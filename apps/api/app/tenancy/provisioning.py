@@ -267,7 +267,8 @@ def provision(request_id: uuid.UUID, settings: Settings) -> None:
             STEP_FUNCTIONS[key](job)
         except Exception as error:
             logger.exception("Provisioning %s failed at %s", job.slug, key)
-            _mark(settings, request_id, key, "failed", status="FAILED", error=f"{key}: {error}"[:500])
+            detail = str(error).strip() or type(error).__name__
+            _mark(settings, request_id, key, "failed", status="FAILED", error=f"{key}: {detail}"[:500])
             return
         if key != "ready":
             _mark(settings, request_id, key, "done")
