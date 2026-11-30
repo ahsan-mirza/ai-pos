@@ -24,8 +24,7 @@ pub fn paper_size_tenths(width_dots: u32, height_dots: u32) -> (i16, i16) {
 pub fn gdi_destination(src_w: u32, src_h: u32, dpi: i32, _printable: i32) -> (i32, i32) {
     let dpi = if dpi <= 0 { 203 } else { dpi };
     let scale = |dots: u32| -> i32 {
-        ((u64::from(dots) * dpi as u64 + 101) / 203)
-            .clamp(1, i32::MAX as u64) as i32
+        ((u64::from(dots) * dpi as u64 + 101) / 203).clamp(1, i32::MAX as u64) as i32
     };
     (scale(src_w), scale(src_h))
 }
@@ -192,7 +191,10 @@ pub fn slip_page_dots(line_count: u32, paper_dots: u32) -> u32 {
     let columns = if paper <= 384 { 32 } else { 48 };
     let char_w = ((paper - 20) / columns).max(1);
     let char_h = (char_w * 5 / 3).clamp(8, 48) as u32;
-    line_count.max(1).saturating_mul(char_h).saturating_add(LINE_GAP * 2)
+    line_count
+        .max(1)
+        .saturating_mul(char_h)
+        .saturating_add(LINE_GAP * 2)
 }
 
 /// Fit a bitmap into the printable width. A source that already fits is centered.
@@ -232,14 +234,24 @@ pub fn text_origin(page_w: i32, text_w: i32) -> i32 {
 /// Device pixels for a raster on the driver's real page.
 /// The bitmap starts at the top-left. A roll-sized page is filled across its width and the
 /// height stays in proportion. A taller page does not drop the block to the bottom.
-pub fn placed_destination(page_w: i32, page_h: i32, src_w: u32, src_h: u32, dpi: i32) -> (i32, i32, i32, i32) {
+pub fn placed_destination(
+    page_w: i32,
+    page_h: i32,
+    src_w: u32,
+    src_h: u32,
+    dpi: i32,
+) -> (i32, i32, i32, i32) {
     let _ = page_h;
     let (src_px_w, src_px_h) = gdi_destination(src_w, src_h, dpi, page_w);
     let page_w = page_w.max(1);
     let src_px_w = src_px_w.max(1);
     let src_px_h = src_px_h.max(1);
     let roll_page = page_w <= src_px_w + src_px_w / 4;
-    let dest_w = if src_px_w > page_w || roll_page { page_w } else { src_px_w };
+    let dest_w = if src_px_w > page_w || roll_page {
+        page_w
+    } else {
+        src_px_w
+    };
     let dest_h = ((i64::from(src_px_h) * i64::from(dest_w)) / i64::from(src_px_w)).max(1) as i32;
     (0, 0, dest_w, dest_h)
 }
@@ -300,7 +312,13 @@ pub fn band_with_margin(
 /// One portrait page, bottom-up. A short slice sits at the bottom of the page, which is
 /// the region this driver prints. White padding stays at the visual top.
 #[cfg_attr(not(test), allow(dead_code))]
-pub fn feed_page(width: u32, packed: &[u8], start: u32, rows: u32, feed: u32) -> Result<Vec<u8>, String> {
+pub fn feed_page(
+    width: u32,
+    packed: &[u8],
+    start: u32,
+    rows: u32,
+    feed: u32,
+) -> Result<Vec<u8>, String> {
     let content = band_1bit(width, packed, start, rows)?;
     let stride = (width as usize).div_ceil(32) * 4;
     let feed = feed.max(rows);
@@ -312,7 +330,13 @@ pub fn feed_page(width: u32, packed: &[u8], start: u32, rows: u32, feed: u32) ->
 /// Where an 80 mm slip sits. The roll feeds from the top, so y stays 0. Parking the slip
 /// at the bottom of a taller form puts the ink below the cutter and the page comes out blank.
 /// A bitmap wider or taller than the driver page is fitted inside it; otherwise it stays 1:1.
-pub fn wide_placed(page_w: i32, page_h: i32, src_w: u32, src_h: u32, dpi: i32) -> (i32, i32, i32, i32) {
+pub fn wide_placed(
+    page_w: i32,
+    page_h: i32,
+    src_w: u32,
+    src_h: u32,
+    dpi: i32,
+) -> (i32, i32, i32, i32) {
     let (src_px_w, src_px_h) = gdi_destination(src_w, src_h, dpi, page_w);
     let page_w = page_w.max(1);
     let page_h = page_h.max(1);
@@ -395,8 +419,12 @@ pub fn band_1bit(width: u32, packed: &[u8], start: u32, rows: u32) -> Result<Vec
 
 /// True when graphic bytes appear before the feed and cut commands.
 pub fn graphics_precede_cut(bytes: &[u8]) -> bool {
-    let image = bytes.windows(4).position(|window| window == [0x1d, b'v', b'0', 0]);
-    let cut = bytes.windows(3).position(|window| window == [0x1d, b'V', 66]);
+    let image = bytes
+        .windows(4)
+        .position(|window| window == [0x1d, b'v', b'0', 0]);
+    let cut = bytes
+        .windows(3)
+        .position(|window| window == [0x1d, b'V', 66]);
     match (image, cut) {
         (Some(image), Some(cut)) => image < cut && bytes[image..cut].iter().any(|byte| *byte != 0),
         _ => false,
@@ -406,8 +434,8 @@ pub fn graphics_precede_cut(bytes: &[u8]) -> bool {
 #[cfg(windows)]
 fn set_band_paper(bytes: &mut [u8], width: u32, height: u32) {
     use windows_sys::Win32::Graphics::Gdi::{
-        DEVMODEW, DM_ORIENTATION, DM_PAPERLENGTH, DM_PAPERSIZE, DM_PAPERWIDTH, DM_PRINTQUALITY,
-        DM_SCALE, DM_YRESOLUTION, DMPAPER_USER,
+        DEVMODEW, DMPAPER_USER, DM_ORIENTATION, DM_PAPERLENGTH, DM_PAPERSIZE, DM_PAPERWIDTH,
+        DM_PRINTQUALITY, DM_SCALE, DM_YRESOLUTION,
     };
     if bytes.len() < std::mem::size_of::<DEVMODEW>() {
         return;
@@ -567,7 +595,6 @@ fn set_band_paper(bytes: &mut [u8], width: u32, height: u32) {
 //     }
 // }
 
-
 /// One band, fitted to the device page and centered across the roll. Black stays black.
 #[cfg(windows)]
 fn paint_page(
@@ -577,8 +604,8 @@ fn paint_page(
     pixels: &[u8],
 ) -> Result<(), String> {
     use windows_sys::Win32::Graphics::Gdi::{
-        GetDeviceCaps, SetDIBitsToDevice, SetStretchBltMode, StretchDIBits, BITMAPINFOHEADER, BLACKONWHITE,
-        DIB_RGB_COLORS, HORZRES, LOGPIXELSX, RGBQUAD, SRCCOPY, VERTRES,
+        GetDeviceCaps, SetDIBitsToDevice, SetStretchBltMode, StretchDIBits, BITMAPINFOHEADER,
+        BLACKONWHITE, DIB_RGB_COLORS, HORZRES, LOGPIXELSX, RGBQUAD, SRCCOPY, VERTRES,
     };
 
     #[repr(C)]
@@ -607,15 +634,33 @@ fn paint_page(
             biClrImportant: 2,
         },
         colors: [
-            RGBQUAD { rgbBlue: 255, rgbGreen: 255, rgbRed: 255, rgbReserved: 0 },
-            RGBQUAD { rgbBlue: 0, rgbGreen: 0, rgbRed: 0, rgbReserved: 0 },
+            RGBQUAD {
+                rgbBlue: 255,
+                rgbGreen: 255,
+                rgbRed: 255,
+                rgbReserved: 0,
+            },
+            RGBQUAD {
+                rgbBlue: 0,
+                rgbGreen: 0,
+                rgbRed: 0,
+                rgbReserved: 0,
+            },
         ],
     };
     let reported_w = unsafe { GetDeviceCaps(hdc, HORZRES as i32) };
     let reported_h = unsafe { GetDeviceCaps(hdc, VERTRES as i32) };
     let dpi = unsafe { GetDeviceCaps(hdc, LOGPIXELSX as i32) };
-    let page_w = if reported_w > 0 { reported_w } else { width as i32 };
-    let page_h = if reported_h > 0 { reported_h } else { height as i32 };
+    let page_w = if reported_w > 0 {
+        reported_w
+    } else {
+        width as i32
+    };
+    let page_h = if reported_h > 0 {
+        reported_h
+    } else {
+        height as i32
+    };
     let (x, y, dest_w, dest_h) = placed_destination(page_w, page_h, width, height, dpi);
     let copied = unsafe {
         SetStretchBltMode(hdc, BLACKONWHITE as i32);
@@ -765,7 +810,6 @@ fn paint_page(
 //     }
 // }
 
-
 #[cfg(windows)]
 fn hardware_origin_offset(hdc: windows_sys::Win32::Graphics::Gdi::HDC) -> (i32, i32) {
     use windows_sys::Win32::Graphics::Gdi::GetDeviceCaps;
@@ -775,9 +819,6 @@ fn hardware_origin_offset(hdc: windows_sys::Win32::Graphics::Gdi::HDC) -> (i32, 
     let offset_y = unsafe { GetDeviceCaps(hdc, PHYSICALOFFSETY_IDX) };
     (offset_x.max(0), offset_y.max(0))
 }
-
-
-
 
 #[cfg(windows)]
 pub fn print_gdi(
@@ -789,8 +830,8 @@ pub fn print_gdi(
 ) -> Result<(), String> {
     use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::Graphics::Gdi::{
-        CreateDCW, DeleteDC, ResetDCW, SetMapMode, SetViewportOrgEx, SetWindowOrgEx, MM_TEXT,
-        DEVMODEW,
+        CreateDCW, DeleteDC, ResetDCW, SetMapMode, SetViewportOrgEx, SetWindowOrgEx, DEVMODEW,
+        MM_TEXT,
     };
     use windows_sys::Win32::Graphics::Printing::{ClosePrinter, OpenPrinterW, PRINTER_HANDLE};
     use windows_sys::Win32::Storage::Xps::{EndDoc, EndPage, StartDocW, StartPage, DOCINFOW};
@@ -815,18 +856,10 @@ pub fn print_gdi(
         }
 
         let wide_slip = width > 384;
-        let page_rows = height
-            .saturating_add(LINE_GAP)
-            .saturating_add(LINE_GAP);
+        let page_rows = height.saturating_add(LINE_GAP).saturating_add(LINE_GAP);
 
         // Create a custom roll-paper DEVMODE for BOTH paper sizes.
-        let mut devmode = prepare_devmode(
-            handle,
-            printer.as_ptr(),
-            width,
-            page_rows,
-            false,
-        );
+        let mut devmode = prepare_devmode(handle, printer.as_ptr(), width, page_rows, false);
 
         if let Some(bytes) = devmode.as_mut() {
             set_band_paper(bytes, width, page_rows);
@@ -835,9 +868,7 @@ pub fn print_gdi(
         // A wide receipt MUST NOT silently use the driver's default paper form.
         if wide_slip && devmode.is_none() {
             ClosePrinter(handle);
-            return Err(
-                "Unable to create the custom 80mm receipt paper configuration.".into(),
-            );
+            return Err("Unable to create the custom 80mm receipt paper configuration.".into());
         }
 
         let devmode_ptr = devmode
@@ -877,14 +908,7 @@ pub fn print_gdi(
                 ));
             }
 
-            let page = band_with_margin(
-                width,
-                packed,
-                0,
-                height,
-                LINE_GAP,
-                LINE_GAP,
-            )?;
+            let page = band_with_margin(width, packed, 0, height, LINE_GAP, LINE_GAP)?;
 
             for _ in 0..copies.max(1) {
                 // Keep the existing 58mm ResetDC behavior.
@@ -951,9 +975,8 @@ fn paint_wide_slip(
     pixels: &[u8],
 ) -> Result<(), String> {
     use windows_sys::Win32::Graphics::Gdi::{
-        GetDeviceCaps, SetStretchBltMode, StretchDIBits, BITMAPINFOHEADER,
-        COLORONCOLOR, DIB_RGB_COLORS, HORZRES, LOGPIXELSX, LOGPIXELSY,
-        RGBQUAD, SRCCOPY,
+        GetDeviceCaps, SetStretchBltMode, StretchDIBits, BITMAPINFOHEADER, COLORONCOLOR,
+        DIB_RGB_COLORS, HORZRES, LOGPIXELSX, LOGPIXELSY, RGBQUAD, SRCCOPY,
     };
 
     #[repr(C)]
@@ -990,11 +1013,7 @@ fn paint_wide_slip(
     let dpi_x = unsafe { GetDeviceCaps(hdc, LOGPIXELSX as i32) };
     let dpi_y = unsafe { GetDeviceCaps(hdc, LOGPIXELSY as i32) };
 
-    let dest_w = if horz_res > 0 {
-        horz_res
-    } else {
-        width as i32
-    };
+    let dest_w = if horz_res > 0 { horz_res } else { width as i32 };
 
     let effective_dpi_x = if dpi_x > 0 { dpi_x } else { 203 };
     let effective_dpi_y = if dpi_y > 0 { dpi_y } else { 203 };
@@ -1038,13 +1057,7 @@ fn paint_wide_slip(
 
     eprintln!(
         "[gdi:80mm:metrics] source={}x{} destination={}x{} HORZRES={} dpiX={} dpiY={}",
-        width,
-        height,
-        dest_w,
-        dest_h,
-        horz_res,
-        dpi_x,
-        dpi_y
+        width, height, dest_w, dest_h, horz_res, dpi_x, dpi_y
     );
 
     unsafe {
@@ -1068,9 +1081,7 @@ fn paint_wide_slip(
 
         eprintln!(
             "[gdi:80mm:complete] copied={} source_height={} destination_height={}",
-            copied,
-            height,
-            dest_h
+            copied, height, dest_h
         );
 
         if copied > 0 {
@@ -1095,8 +1106,8 @@ fn paint_wide_strips(
     pixels: &[u8],
 ) -> Result<(), String> {
     use windows_sys::Win32::Graphics::Gdi::{
-        GetDeviceCaps, StretchDIBits, BITMAPINFOHEADER, DIB_RGB_COLORS, HORZRES,
-        LOGPIXELSX, LOGPIXELSY, RGBQUAD, SRCCOPY, VERTRES,
+        GetDeviceCaps, StretchDIBits, BITMAPINFOHEADER, DIB_RGB_COLORS, HORZRES, LOGPIXELSX,
+        LOGPIXELSY, RGBQUAD, SRCCOPY, VERTRES,
     };
 
     #[repr(C)]
@@ -1157,20 +1168,15 @@ fn paint_wide_strips(
     let dpi_y = if dpi_y > 0 { dpi_y } else { 203 };
 
     if horz_res <= 0 {
-        return Err(format!(
-            "Invalid GDI printable width HORZRES={}.",
-            horz_res
-        ));
+        return Err(format!("Invalid GDI printable width HORZRES={}.", horz_res));
     }
 
     // Source raster is 203 DPI. Scale the receipt width to printable width.
     let dest_w = horz_res;
 
-    let ppm_x = (dpi_x as i64 * 10_000 / 254)
-        .clamp(1, i32::MAX as i64) as i32;
+    let ppm_x = (dpi_x as i64 * 10_000 / 254).clamp(1, i32::MAX as i64) as i32;
 
-    let ppm_y = (dpi_y as i64 * 10_000 / 254)
-        .clamp(1, i32::MAX as i64) as i32;
+    let ppm_y = (dpi_y as i64 * 10_000 / 254).clamp(1, i32::MAX as i64) as i32;
 
     eprintln!(
         "[gdi:80mm:metrics] \
@@ -1180,16 +1186,7 @@ fn paint_wide_strips(
         LOGPIXELSX={} LOGPIXELSY={} \
         destination_width={} \
         note=VERTRES_not_used_to_clip_receipt",
-        width,
-        height,
-        stride,
-        horz_res,
-        vert_res,
-        offset_x,
-        offset_y,
-        dpi_x,
-        dpi_y,
-        dest_w,
+        width, height, stride, horz_res, vert_res, offset_x, offset_y, dpi_x, dpi_y, dest_w,
     );
 
     let mut y_src = 0u32;
@@ -1226,8 +1223,7 @@ fn paint_wide_strips(
         // This prevents cumulative rounding errors.
         let dest_y_start = ((y_src as i64 * dpi_y as i64) / 203) as i32;
 
-        let dest_y_end =
-            (((y_src + rows) as i64 * dpi_y as i64) / 203) as i32;
+        let dest_y_end = (((y_src + rows) as i64 * dpi_y as i64) / 203) as i32;
 
         let dest_h = (dest_y_end - dest_y_start).max(1);
 
@@ -1284,13 +1280,7 @@ fn paint_wide_strips(
             index={} source_y={} source_rows={} \
             destination_y={} destination_h={} \
             destination_width={} copied={}",
-            strip_index,
-            y_src,
-            rows,
-            dest_y_start,
-            dest_h,
-            dest_w,
-            copied
+            strip_index, y_src, rows, dest_y_start, dest_h, dest_w, copied
         );
 
         if copied <= 0 {
@@ -1311,9 +1301,7 @@ fn paint_wide_strips(
 
     eprintln!(
         "[gdi:80mm:complete] strips={} source_rows={} copied_total={}",
-        strip_index,
-        height,
-        total_copied
+        strip_index, height, total_copied
     );
 
     if total_copied <= 0 {
@@ -1322,7 +1310,6 @@ fn paint_wide_strips(
 
     Ok(())
 }
-
 
 // #[cfg(windows)]
 // fn prepare_devmode(
@@ -1388,8 +1375,6 @@ fn paint_wide_strips(
 //     }
 // }
 
-
-
 #[cfg(windows)]
 fn prepare_devmode(
     handle: windows_sys::Win32::Graphics::Printing::PRINTER_HANDLE,
@@ -1399,8 +1384,8 @@ fn prepare_devmode(
     tail: bool,
 ) -> Option<Vec<u8>> {
     use windows_sys::Win32::Graphics::Gdi::{
-        DEVMODEW, DM_ORIENTATION, DM_PAPERLENGTH, DM_PAPERSIZE, DM_PAPERWIDTH, DM_SCALE,
-        DMPAPER_USER,
+        DEVMODEW, DMPAPER_USER, DM_ORIENTATION, DM_PAPERLENGTH, DM_PAPERSIZE, DM_PAPERWIDTH,
+        DM_SCALE,
     };
     use windows_sys::Win32::Graphics::Printing::DocumentPropertiesW;
 
@@ -1417,10 +1402,7 @@ fn prepare_devmode(
 
         eprintln!(
             "[gdi:devmode] DocumentPropertiesW size query={} requested={}x{} tail={}",
-            needed,
-            width,
-            height,
-            tail
+            needed, width, height, tail
         );
 
         if needed <= 0 {
@@ -1505,9 +1487,7 @@ fn prepare_devmode(
         );
 
         if normalize_result < 0 {
-            eprintln!(
-                "[gdi:devmode] Driver normalization failed; using requested DEVMODE."
-            );
+            eprintln!("[gdi:devmode] Driver normalization failed; using requested DEVMODE.");
             return Some(current);
         }
 
@@ -1533,7 +1513,6 @@ fn prepare_devmode(
     }
 }
 
-
 #[cfg(windows)]
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
@@ -1543,15 +1522,18 @@ fn wide(value: &str) -> Vec<u16> {
 pub fn print_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> Result<(), String> {
     use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::Graphics::Gdi::{
-        CreateDCW, CreateFontW, DeleteDC, DeleteObject, GetDeviceCaps, GetTextExtentPoint32W, GetTextMetricsW,
-        SelectObject, SetBkMode, SetTextColor, TextOutW, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH,
-        DEFAULT_QUALITY, FW_NORMAL,
-        HORZRES, LOGPIXELSX, OUT_DEFAULT_PRECIS, ResetDCW, TEXTMETRICW, TRANSPARENT, VERTRES,
+        CreateDCW, CreateFontW, DeleteDC, DeleteObject, GetDeviceCaps, GetTextExtentPoint32W,
+        GetTextMetricsW, ResetDCW, SelectObject, SetBkMode, SetTextColor, TextOutW,
+        CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DEFAULT_QUALITY, FW_NORMAL, HORZRES,
+        LOGPIXELSX, OUT_DEFAULT_PRECIS, TEXTMETRICW, TRANSPARENT, VERTRES,
     };
     use windows_sys::Win32::Graphics::Printing::{ClosePrinter, OpenPrinterW, PRINTER_HANDLE};
     use windows_sys::Win32::Storage::Xps::{EndDoc, EndPage, StartDocW, StartPage, DOCINFOW};
 
-    let lines: Vec<&str> = text.split('\n').map(|line| line.trim_end_matches('\r')).collect();
+    let lines: Vec<&str> = text
+        .split('\n')
+        .map(|line| line.trim_end_matches('\r'))
+        .collect();
     if lines.iter().all(|line| line.trim().is_empty()) {
         return Err(printer_discovery::RENDER_FAILED.into());
     }
@@ -1562,7 +1544,11 @@ pub fn print_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> R
     unsafe {
         let mut handle = PRINTER_HANDLE::default();
         if OpenPrinterW(printer.as_ptr(), &mut handle, std::ptr::null()) == 0 {
-            return Err(format!("{} Windows error {}.", printer_discovery::QUEUE_CLOSED, GetLastError()));
+            return Err(format!(
+                "{} Windows error {}.",
+                printer_discovery::QUEUE_CLOSED,
+                GetLastError()
+            ));
         }
         let paper = if paper_dots <= 384 { 384 } else { 576 };
         let height_dots = slip_page_dots(lines.len() as u32, paper);
@@ -1571,9 +1557,19 @@ pub fn print_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> R
             .as_ref()
             .map(|bytes| bytes.as_ptr() as *const windows_sys::Win32::Graphics::Gdi::DEVMODEW)
             .unwrap_or(std::ptr::null());
-        let mut hdc = CreateDCW(winspool.as_ptr(), printer.as_ptr(), std::ptr::null(), devmode_ptr);
+        let mut hdc = CreateDCW(
+            winspool.as_ptr(),
+            printer.as_ptr(),
+            std::ptr::null(),
+            devmode_ptr,
+        );
         if hdc.is_null() && devmode_ptr.is_null() {
-            hdc = CreateDCW(winspool.as_ptr(), printer.as_ptr(), std::ptr::null(), std::ptr::null());
+            hdc = CreateDCW(
+                winspool.as_ptr(),
+                printer.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+            );
         }
         if let Some(bytes) = devmode.as_ref() {
             if !hdc.is_null() {
@@ -1582,7 +1578,10 @@ pub fn print_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> R
         }
         ClosePrinter(handle);
         if hdc.is_null() {
-            return Err(format!("{TRANSMIT_FAILED} Windows error {}.", GetLastError()));
+            return Err(format!(
+                "{TRANSMIT_FAILED} Windows error {}.",
+                GetLastError()
+            ));
         }
         let drawn = (|| {
             let info = DOCINFOW {
@@ -1593,7 +1592,10 @@ pub fn print_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> R
                 fwType: 0,
             };
             if StartDocW(hdc, &info) <= 0 {
-                return Err(format!("{TRANSMIT_FAILED} Windows error {}.", GetLastError()));
+                return Err(format!(
+                    "{TRANSMIT_FAILED} Windows error {}.",
+                    GetLastError()
+                ));
             }
             let dpi_x = GetDeviceCaps(hdc, LOGPIXELSX as i32).max(96);
             let reported = GetDeviceCaps(hdc, HORZRES as i32);
@@ -1619,7 +1621,10 @@ pub fn print_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> R
             );
             if font.is_null() {
                 let _ = EndDoc(hdc);
-                return Err(format!("{TRANSMIT_FAILED} Windows error {}.", GetLastError()));
+                return Err(format!(
+                    "{TRANSMIT_FAILED} Windows error {}.",
+                    GetLastError()
+                ));
             }
             let mut previous = SelectObject(hdc, font);
             let mut widest = 0i32;
@@ -1630,7 +1635,9 @@ pub fn print_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> R
                     continue;
                 }
                 let mut size = windows_sys::Win32::Foundation::SIZE::default();
-                if GetTextExtentPoint32W(hdc, wide_line.as_ptr(), count, &mut size) != 0 && size.cx > widest {
+                if GetTextExtentPoint32W(hdc, wide_line.as_ptr(), count, &mut size) != 0
+                    && size.cx > widest
+                {
                     widest = size.cx;
                 }
             }
@@ -1657,7 +1664,10 @@ pub fn print_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> R
                 );
                 if font.is_null() {
                     let _ = EndDoc(hdc);
-                    return Err(format!("{TRANSMIT_FAILED} Windows error {}.", GetLastError()));
+                    return Err(format!(
+                        "{TRANSMIT_FAILED} Windows error {}.",
+                        GetLastError()
+                    ));
                 }
                 previous = SelectObject(hdc, font);
             }
@@ -1668,7 +1678,10 @@ pub fn print_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> R
                 SelectObject(hdc, previous);
                 let _ = DeleteObject(font);
                 let _ = EndDoc(hdc);
-                return Err(format!("{TRANSMIT_FAILED} Windows error {}.", GetLastError()));
+                return Err(format!(
+                    "{TRANSMIT_FAILED} Windows error {}.",
+                    GetLastError()
+                ));
             }
             let line_h = (metrics.tmHeight + metrics.tmExternalLeading).max(12);
             let page_h = GetDeviceCaps(hdc, VERTRES as i32).max(line_h + 40);
@@ -1678,7 +1691,10 @@ pub fn print_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> R
                     SelectObject(hdc, previous);
                     let _ = DeleteObject(font);
                     let _ = EndDoc(hdc);
-                    return Err(format!("{TRANSMIT_FAILED} Windows error {}.", GetLastError()));
+                    return Err(format!(
+                        "{TRANSMIT_FAILED} Windows error {}.",
+                        GetLastError()
+                    ));
                 }
                 let mut y = text_band_origin(page_h, lines.len() as i32, line_h);
                 for line in &lines {
@@ -1687,40 +1703,52 @@ pub fn print_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> R
                             SelectObject(hdc, previous);
                             let _ = DeleteObject(font);
                             let _ = EndDoc(hdc);
-                            return Err(format!("{TRANSMIT_FAILED} Windows error {}.", GetLastError()));
+                            return Err(format!(
+                                "{TRANSMIT_FAILED} Windows error {}.",
+                                GetLastError()
+                            ));
                         }
                         y = text_band_origin(page_h, 1, line_h);
                     }
-                        let wide_line = wide(line);
-                        let count = wide_line.len().saturating_sub(1) as i32;
-                        let mut text_w = 0i32;
-                        if count > 0 {
-                            let mut size = windows_sys::Win32::Foundation::SIZE::default();
-                            if GetTextExtentPoint32W(hdc, wide_line.as_ptr(), count, &mut size) != 0 {
-                                text_w = size.cx;
-                            }
+                    let wide_line = wide(line);
+                    let count = wide_line.len().saturating_sub(1) as i32;
+                    let mut text_w = 0i32;
+                    if count > 0 {
+                        let mut size = windows_sys::Win32::Foundation::SIZE::default();
+                        if GetTextExtentPoint32W(hdc, wide_line.as_ptr(), count, &mut size) != 0 {
+                            text_w = size.cx;
                         }
-                        let x = text_origin(page_w.min(span.max(1)), text_w);
-                        if count > 0 && TextOutW(hdc, x, y, wide_line.as_ptr(), count) == 0 {
-                            let _ = EndPage(hdc);
-                            SelectObject(hdc, previous);
-                            let _ = DeleteObject(font);
-                            let _ = EndDoc(hdc);
-                            return Err(format!("{TRANSMIT_FAILED} Windows error {}.", GetLastError()));
-                        }
-                        y += line_h;
                     }
-                    if EndPage(hdc) <= 0 {
+                    let x = text_origin(page_w.min(span.max(1)), text_w);
+                    if count > 0 && TextOutW(hdc, x, y, wide_line.as_ptr(), count) == 0 {
+                        let _ = EndPage(hdc);
                         SelectObject(hdc, previous);
                         let _ = DeleteObject(font);
                         let _ = EndDoc(hdc);
-                        return Err(format!("{TRANSMIT_FAILED} Windows error {}.", GetLastError()));
+                        return Err(format!(
+                            "{TRANSMIT_FAILED} Windows error {}.",
+                            GetLastError()
+                        ));
                     }
+                    y += line_h;
                 }
+                if EndPage(hdc) <= 0 {
+                    SelectObject(hdc, previous);
+                    let _ = DeleteObject(font);
+                    let _ = EndDoc(hdc);
+                    return Err(format!(
+                        "{TRANSMIT_FAILED} Windows error {}.",
+                        GetLastError()
+                    ));
+                }
+            }
             SelectObject(hdc, previous);
             let _ = DeleteObject(font);
             if EndDoc(hdc) <= 0 {
-                return Err(format!("{TRANSMIT_FAILED} Windows error {}.", GetLastError()));
+                return Err(format!(
+                    "{TRANSMIT_FAILED} Windows error {}.",
+                    GetLastError()
+                ));
             }
             Ok(())
         })();
@@ -1730,12 +1758,23 @@ pub fn print_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> R
 }
 
 #[cfg(not(windows))]
-pub fn print_gdi(_name: &str, _width: u32, _height: u32, _packed: &[u8], _copies: u32) -> Result<(), String> {
+pub fn print_gdi(
+    _name: &str,
+    _width: u32,
+    _height: u32,
+    _packed: &[u8],
+    _copies: u32,
+) -> Result<(), String> {
     Err("Windows driver printing is only available on Windows.".into())
 }
 
 #[cfg(not(windows))]
-pub fn print_gdi_text(_name: &str, _text: &str, _copies: u32, _paper_dots: u32) -> Result<(), String> {
+pub fn print_gdi_text(
+    _name: &str,
+    _text: &str,
+    _copies: u32,
+    _paper_dots: u32,
+) -> Result<(), String> {
     Err("Windows driver printing is only available on Windows.".into())
 }
 
@@ -1750,14 +1789,25 @@ mod tests {
         let eighty = placed_destination(640, 2_000, 576, 800, 203);
         let fifty = placed_destination(420, 2_000, 384, 800, 203);
         assert!(eighty.2 > fifty.2);
-        assert!(eighty.2 > 384, "80 mm raster must not be drawn at the 58 mm width");
+        assert!(
+            eighty.2 > 384,
+            "80 mm raster must not be drawn at the 58 mm width"
+        );
         let kept = placed_destination(384, 2_000, 576, 800, 203);
         assert_eq!(kept.0, 0, "58 mm starts at the left edge");
         assert_eq!(kept.1, 0, "58 mm starts at the top");
         assert_eq!(kept.2, 384);
-        assert_eq!(kept.3, (800i64 * 384 / 576) as i32, "height scales with width");
+        assert_eq!(
+            kept.3,
+            (800i64 * 384 / 576) as i32,
+            "height scales with width"
+        );
         let full = placed_destination(576, 2_000, 576, 800, 203);
-        assert_eq!(full, (0, 0, 576, 800), "a raster that matches the page is not cropped");
+        assert_eq!(
+            full,
+            (0, 0, 576, 800),
+            "a raster that matches the page is not cropped"
+        );
         assert_eq!(roll_span_px(576, 384, 203), 384);
         assert_eq!(roll_span_px(576, 640, 203), 640);
         assert_eq!(roll_span_px(576, 2_400, 203), 576);
@@ -1769,8 +1819,14 @@ mod tests {
         let (narrow, _) = paper_size_tenths(384, slip_page_dots(10, 384));
         assert_eq!(wide, 800);
         assert_eq!(narrow, 580);
-        assert_eq!(tall, 900, "a short 80 mm page stays longer than the roll is wide");
-        assert_eq!(paper_size_tenths(576, 2_000).1, ((2_000 + 10) as i64 * 254 / 203) as i16);
+        assert_eq!(
+            tall, 900,
+            "a short 80 mm page stays longer than the roll is wide"
+        );
+        assert_eq!(
+            paper_size_tenths(576, 2_000).1,
+            ((2_000 + 10) as i64 * 254 / 203) as i16
+        );
         assert_eq!(paper_size_tenths(384, slip_page_dots(10, 384)).1, 680);
         let glyphs = fitted_char_px(576, 48);
         let origin = text_origin(576, glyphs * 48);
@@ -1785,9 +1841,21 @@ mod tests {
         assert_eq!(roll_page(1_000), vec![(0, 1_000)]);
         let wide_top = placed_destination(576, 4_000, 576, 1_200, 203);
         let narrow_top = placed_destination(384, 4_000, 384, 1_200, 203);
-        assert_eq!(wide_top, (0, 0, 576, 1_200), "80 mm stays at the top-left of a tall page");
-        assert_eq!(narrow_top, (0, 0, 384, 1_200), "58 mm stays at the top-left of a tall page");
-        assert_eq!(page_bands(1_200, 1_200), vec![(0, 1_200)], "the slip is one continuous page");
+        assert_eq!(
+            wide_top,
+            (0, 0, 576, 1_200),
+            "80 mm stays at the top-left of a tall page"
+        );
+        assert_eq!(
+            narrow_top,
+            (0, 0, 384, 1_200),
+            "58 mm stays at the top-left of a tall page"
+        );
+        assert_eq!(
+            page_bands(1_200, 1_200),
+            vec![(0, 1_200)],
+            "the slip is one continuous page"
+        );
         assert_eq!(text_band_origin(2_000, 10, 18), i32::from(LINE_GAP as u16));
         assert_eq!(text_band_origin(200, 10, 18), i32::from(LINE_GAP as u16));
         assert!(lines_per_feed(feed_rows(576) as i32, 18) >= 1);
@@ -1836,7 +1904,10 @@ mod tests {
         let bands = gdi_bands(300);
         assert_eq!(bands.iter().map(|band| band.1).sum::<u32>(), 300);
         assert!(bands.iter().all(|band| band.1 <= GDI_BAND_ROWS));
-        assert_eq!(band_paper_tenths(576, GDI_BAND_ROWS).1, (GDI_BAND_ROWS as i64 * 254 / 203) as i16);
+        assert_eq!(
+            band_paper_tenths(576, GDI_BAND_ROWS).1,
+            (GDI_BAND_ROWS as i64 * 254 / 203) as i16
+        );
     }
 
     #[test]
@@ -1912,8 +1983,15 @@ mod tests {
         packed[row + row - 1] = 0x01;
         let page = band_1bit(width, &packed, 0, 2).unwrap();
         assert_eq!(page.len(), row * 2);
-        assert_eq!(page[row], 0x80, "the header pixel stays in the 80 mm bitmap");
-        assert_eq!(page[row - 1], 0x01, "the right edge stays in the 80 mm bitmap");
+        assert_eq!(
+            page[row], 0x80,
+            "the header pixel stays in the 80 mm bitmap"
+        );
+        assert_eq!(
+            page[row - 1],
+            0x01,
+            "the right edge stays in the 80 mm bitmap"
+        );
         assert!(page.iter().any(|byte| *byte != 0));
         assert_eq!(wide_placed(576, 820, 576, 820, 203), (0, 0, 576, 820));
         assert_eq!(
@@ -1921,10 +1999,16 @@ mod tests {
             (0, 0, 576, 1_200),
             "a taller 80 mm form still draws the slip at the top, where the roll feeds"
         );
-        assert_eq!(placed_destination(384, 4_000, 384, 1_200, 203), (0, 0, 384, 1_200));
+        assert_eq!(
+            placed_destination(384, 4_000, 384, 1_200, 203),
+            (0, 0, 384, 1_200)
+        );
         let portrait = wide_paper_rows(40, 576);
         let (paper_w, paper_h) = band_paper_tenths(576, portrait);
-        assert!(i32::from(paper_h) > i32::from(paper_w), "80 mm form stays taller than it is wide");
+        assert!(
+            i32::from(paper_h) > i32::from(paper_w),
+            "80 mm form stays taller than it is wide"
+        );
         assert_eq!(wide_paper_rows(portrait + 80, 576), portrait + 80);
         assert_eq!(band_paper_tenths(384, 40).0, 580);
     }
@@ -1938,9 +2022,3 @@ mod tests {
         assert!(!graphics_precede_cut(&cut_only));
     }
 }
-
-
-
-
-
-

@@ -75,6 +75,42 @@ def test_only_business_wide_super_admins_change_currency(client) -> None:
     assert client.get("/api/v1/settings", headers=device()).json()["currency"] == "USD"
 
 
+def test_pos_receipt_language_updates_business_pro_without_replacing_branding(client, session: Session) -> None:
+    portal = admin_token(client)
+    branding = {
+        "logo_png": None,
+        "language": "en",
+        "header_text": "Welcome to Baristo",
+        "header_text_ar": "مرحبا",
+        "footer_text": "Returns within seven days.",
+        "footer_text_ar": None,
+        "email": "help@example.com",
+        "website": "example.com",
+    }
+    saved = client.put("/api/v1/settings/receipt", headers=bearer(portal), json=branding)
+    assert saved.status_code == 200, saved.text
+
+    pos = client.post(
+        "/api/v1/auth/login-pin", json={"username": "admin", "pin": "2468"}, headers=device()
+    ).json()["access_token"]
+    changed = client.put(
+        "/api/v1/settings/receipt/language",
+        headers=bearer(pos),
+        json={"language": "ar"},
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["language"] == "ar"
+
+    business_pro = client.get("/api/v1/settings/receipt", headers=bearer(portal)).json()["settings"]
+    assert business_pro["language"] == "ar"
+    assert business_pro["header_text"] == branding["header_text"]
+    assert business_pro["footer_text"] == branding["footer_text"]
+    assert business_pro["email"] == branding["email"]
+
+    session.expire_all()
+    assert session.scalars(select(AuditLog).where(AuditLog.action == "settings.receipt_language")).one()
+
+
 def test_changing_currency_relabels_the_catalog(client, session: Session) -> None:
     seed_catalog(client)
     token = admin_token(client)

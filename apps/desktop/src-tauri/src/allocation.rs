@@ -10,7 +10,12 @@ use crate::entitlement::{trusted_keys, ExpectedBinding};
 
 pub const PURPOSE: &str = "stock_allocation";
 
-pub fn verify_manifest(payload: &str, signature_b64: &str, key_id: &str, expected: &ExpectedBinding) -> Result<Value, String> {
+pub fn verify_manifest(
+    payload: &str,
+    signature_b64: &str,
+    key_id: &str,
+    expected: &ExpectedBinding,
+) -> Result<Value, String> {
     let key = trusted_keys()
         .into_iter()
         .find(|item| item.id == key_id)
@@ -18,12 +23,16 @@ pub fn verify_manifest(payload: &str, signature_b64: &str, key_id: &str, expecte
     let signature_bytes = STANDARD
         .decode(signature_b64.trim())
         .map_err(|_| "Allocation signature is not valid.".to_string())?;
-    let signature = Signature::from_slice(&signature_bytes).map_err(|_| "Allocation signature is not valid.".to_string())?;
+    let signature = Signature::from_slice(&signature_bytes)
+        .map_err(|_| "Allocation signature is not valid.".to_string())?;
     key.public_key
         .verify(payload.as_bytes(), &signature)
         .map_err(|_| "Allocation signature is not valid.".to_string())?;
-    let document: Value = serde_json::from_str(payload).map_err(|_| "Allocation manifest is not valid.".to_string())?;
-    if document["purpose"].as_str() != Some(PURPOSE) || document["schema_version"].as_i64() != Some(1) {
+    let document: Value = serde_json::from_str(payload)
+        .map_err(|_| "Allocation manifest is not valid.".to_string())?;
+    if document["purpose"].as_str() != Some(PURPOSE)
+        || document["schema_version"].as_i64() != Some(1)
+    {
         return Err("This document is not a stock allocation.".into());
     }
     if document["tenant_id"].as_str() != Some(expected.tenant_id.as_str())
@@ -33,24 +42,48 @@ pub fn verify_manifest(payload: &str, signature_b64: &str, key_id: &str, expecte
     {
         return Err("This allocation belongs to another register.".into());
     }
-    let quantity = document["quantity"].as_i64().ok_or("Allocation quantity is not valid.")?;
+    let quantity = document["quantity"]
+        .as_i64()
+        .ok_or("Allocation quantity is not valid.")?;
     if quantity < 1 {
         return Err("Allocation quantity is not valid.".into());
     }
     Ok(document)
 }
 
-pub fn install(db: &Db, payload: &str, signature: &str, key_id: &str, expected: &ExpectedBinding) -> Result<(), String> {
+pub fn install(
+    db: &Db,
+    payload: &str,
+    signature: &str,
+    key_id: &str,
+    expected: &ExpectedBinding,
+) -> Result<(), String> {
     let document = verify_manifest(payload, signature, key_id, expected)?;
-    let allocation_id = document["allocation_id"].as_str().ok_or("Allocation identity is missing.")?;
-    let product_id = document["product_id"].as_str().ok_or("Allocation product is missing.")?;
-    let quantity = document["quantity"].as_i64().ok_or("Allocation quantity is not valid.")?;
-    db.save_allocation(allocation_id, product_id, quantity, payload, signature, key_id)
+    let allocation_id = document["allocation_id"]
+        .as_str()
+        .ok_or("Allocation identity is missing.")?;
+    let product_id = document["product_id"]
+        .as_str()
+        .ok_or("Allocation product is missing.")?;
+    let quantity = document["quantity"]
+        .as_i64()
+        .ok_or("Allocation quantity is not valid.")?;
+    db.save_allocation(
+        allocation_id,
+        product_id,
+        quantity,
+        payload,
+        signature,
+        key_id,
+    )
 }
 
 /// Remaining quantity for manifests that still verify for this register.
 /// A bad signature or a foreign device is omitted, so the product is not sellable offline.
-pub fn verified_balances(db: &Db, expected: &ExpectedBinding) -> Result<Vec<(String, String, i64)>, String> {
+pub fn verified_balances(
+    db: &Db,
+    expected: &ExpectedBinding,
+) -> Result<Vec<(String, String, i64)>, String> {
     let rows: Vec<(String, String, i64, i64, String, String, String)> = db.read(|conn| {
         let mut statement = conn
             .prepare(
@@ -104,11 +137,20 @@ pub fn sell(
 
 /// Offline sale commit. Stocked lines draw this register's verified grants.
 /// The queue row stores the sequences this commit just assigned. A miss rolls back both.
-pub fn commit_queued(db: &Db, expected: &ExpectedBinding, batch_id: &str, events: &[QueuedEvent]) -> Result<(), String> {
+pub fn commit_queued(
+    db: &Db,
+    expected: &ExpectedBinding,
+    batch_id: &str,
+    events: &[QueuedEvent],
+) -> Result<(), String> {
     let balances = verified_balances(db, expected)?;
     let mut draws: Vec<(String, String, i64)> = Vec::new();
     for event in events.iter().filter(|event| event.entity_type == "sale") {
-        let Some(items) = event.payload.get("items").and_then(|value| value.as_array()) else {
+        let Some(items) = event
+            .payload
+            .get("items")
+            .and_then(|value| value.as_array())
+        else {
             return Err("The sale has no lines.".into());
         };
         let mut demand: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
@@ -116,7 +158,10 @@ pub fn commit_queued(db: &Db, expected: &ExpectedBinding, batch_id: &str, events
             let Some(product_id) = item.get("product_id").and_then(|value| value.as_str()) else {
                 continue;
             };
-            let quantity = item.get("quantity").and_then(|value| value.as_i64()).unwrap_or(0);
+            let quantity = item
+                .get("quantity")
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0);
             if quantity < 1 {
                 return Err("A sale line needs a positive quantity.".into());
             }
@@ -126,7 +171,8 @@ pub fn commit_queued(db: &Db, expected: &ExpectedBinding, batch_id: &str, events
             *demand.entry(product_id.to_string()).or_insert(0) += quantity;
         }
         for (product_id, quantity) in demand {
-            let mut grants: Vec<&(String, String, i64)> = balances.iter().filter(|row| row.0 == product_id).collect();
+            let mut grants: Vec<&(String, String, i64)> =
+                balances.iter().filter(|row| row.0 == product_id).collect();
             grants.sort_by(|left, right| left.1.cmp(&right.1));
             let available: i64 = grants.iter().map(|row| row.2).sum();
             if grants.is_empty() {
@@ -146,18 +192,35 @@ pub fn commit_queued(db: &Db, expected: &ExpectedBinding, batch_id: &str, events
                     left -= take;
                 }
             }
-            if let Some(claimed) = event.payload.get("allocations").and_then(|value| value.as_array()) {
+            if let Some(claimed) = event
+                .payload
+                .get("allocations")
+                .and_then(|value| value.as_array())
+            {
                 if !claimed.is_empty() {
                     for claim in claimed {
-                        let claim_product = claim.get("product_id").and_then(|value| value.as_str()).unwrap_or("");
+                        let claim_product = claim
+                            .get("product_id")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("");
                         if claim_product != product_id {
                             continue;
                         }
-                        let claim_id = claim.get("allocation_id").and_then(|value| value.as_str()).unwrap_or("");
-                        let claim_qty = claim.get("quantity").and_then(|value| value.as_i64()).unwrap_or(-1);
-                        let matches = draws.iter().any(|draw| draw.0 == claim_id && draw.1 == product_id && draw.2 == claim_qty);
+                        let claim_id = claim
+                            .get("allocation_id")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("");
+                        let claim_qty = claim
+                            .get("quantity")
+                            .and_then(|value| value.as_i64())
+                            .unwrap_or(-1);
+                        let matches = draws.iter().any(|draw| {
+                            draw.0 == claim_id && draw.1 == product_id && draw.2 == claim_qty
+                        });
                         if !matches {
-                            return Err("The sale allocation does not match this register's grant.".into());
+                            return Err(
+                                "The sale allocation does not match this register's grant.".into(),
+                            );
                         }
                     }
                 }
@@ -169,7 +232,11 @@ pub fn commit_queued(db: &Db, expected: &ExpectedBinding, batch_id: &str, events
 
 pub fn requires_grant(db: &Db, events: &[QueuedEvent]) -> Result<bool, String> {
     for event in events.iter().filter(|event| event.entity_type == "sale") {
-        let Some(items) = event.payload.get("items").and_then(|value| value.as_array()) else {
+        let Some(items) = event
+            .payload
+            .get("items")
+            .and_then(|value| value.as_array())
+        else {
             continue;
         };
         for item in items {
@@ -207,7 +274,8 @@ fn stocked(db: &Db, product_id: &str) -> Result<bool, String> {
         })
     })?;
     // A dish sold without a recipe is prepared at the pass. It has no on-hand units and no terminal grant.
-    let Some((is_service, is_open_price, has_recipe, is_serialized, sell_without_recipe)) = row else {
+    let Some((is_service, is_open_price, has_recipe, is_serialized, sell_without_recipe)) = row
+    else {
         return Err("This product is not on this register.".into());
     };
     Ok(is_service == 0
@@ -253,9 +321,13 @@ mod tests {
         tampered = tampered.replace("40", "41");
         assert!(verify_manifest(&tampered, &signature, &key_id, &binding()).is_err());
         let other = binding();
-        let foreign = ExpectedBinding { terminal_id: "till-b".into(), ..other };
+        let foreign = ExpectedBinding {
+            terminal_id: "till-b".into(),
+            ..other
+        };
         assert!(verify_manifest(&payload, &signature, &key_id, &foreign).is_err());
-        let entitlement = r#"{"audience":"axizpos-register","purpose":"entitlement","schema_version":1}"#;
+        let entitlement =
+            r#"{"audience":"axizpos-register","purpose":"entitlement","schema_version":1}"#;
         let (entitlement_signature, _) = signed(entitlement);
         assert!(verify_manifest(entitlement, &entitlement_signature, &key_id, &binding()).is_err());
     }
@@ -352,8 +424,12 @@ mod tests {
         assert_eq!(db.allocation_remaining("alloc-1").unwrap(), Some(10));
         let stored: String = db
             .read(|conn| {
-                conn.query_row("SELECT payload FROM sync_queue WHERE idempotency_key = 'sale-live'", [], |row| row.get(0))
-                    .map_err(|err| err.to_string())
+                conn.query_row(
+                    "SELECT payload FROM sync_queue WHERE idempotency_key = 'sale-live'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())
             })
             .unwrap();
         assert!(stored.contains("\"sequence\":1"));

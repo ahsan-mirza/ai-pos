@@ -14,7 +14,10 @@ fn main() {
     let mut key_id = env::var("POS_ENTITLEMENT_KEY_ID").unwrap_or_default();
     let mut public_key = env::var("POS_ENTITLEMENT_PUBLIC_KEY").unwrap_or_default();
     let mut public_keys = env::var("POS_ENTITLEMENT_PUBLIC_KEYS").unwrap_or_default();
-    let pos_env_early = env::var("POS_ENV").unwrap_or_default().trim().to_lowercase();
+    let pos_env_early = env::var("POS_ENV")
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
     // A Tauri release spawn can drop the parent environment. An acceptance build may
     // read the disposable public key from the temp directory. Production never does.
     if pos_env_early == "acceptance" {
@@ -74,7 +77,10 @@ fn main() {
         let env_path = repo_env_path(&pos_env);
         println!("cargo:rerun-if-changed={}", env_path.display());
         fill_public_signing(&env_path, &mut key_id, &mut public_key, &mut public_keys);
-        let production = env_path.parent().unwrap_or(&env_path).join(".env.production");
+        let production = env_path
+            .parent()
+            .unwrap_or(&env_path)
+            .join(".env.production");
         if production != env_path {
             println!("cargo:rerun-if-changed={}", production.display());
             fill_public_signing(&production, &mut key_id, &mut public_key, &mut public_keys);
@@ -83,7 +89,10 @@ fn main() {
     if release && pos_env != "acceptance" && (key_id.is_empty() || public_key.is_empty()) {
         panic!("A production till build needs POS_ENTITLEMENT_KEY_ID and POS_ENTITLEMENT_PUBLIC_KEY. Do not compile the private seed into the till.");
     }
-    println!("cargo:warning=till entitlement key id={key_id} public_len={}", public_key.len());
+    println!(
+        "cargo:warning=till entitlement key id={key_id} public_len={}",
+        public_key.len()
+    );
     println!("cargo:rustc-env=POS_ENTITLEMENT_KEY_ID={key_id}");
     println!("cargo:rustc-env=POS_ENTITLEMENT_PUBLIC_KEY={public_key}");
     println!("cargo:rustc-env=POS_ENTITLEMENT_PUBLIC_KEYS={public_keys}");
@@ -177,7 +186,9 @@ fn emit_acceptance() {
     let url = env::var("ACCEPTANCE_TENANT_URL_TEMPLATE").unwrap_or_default();
     let domain = env::var("ACCEPTANCE_TENANT_BASE_DOMAIN").unwrap_or_default();
     if url != expected_url {
-        panic!("Acceptance profile {profile} requires ACCEPTANCE_TENANT_URL_TEMPLATE={expected_url}.");
+        panic!(
+            "Acceptance profile {profile} requires ACCEPTANCE_TENANT_URL_TEMPLATE={expected_url}."
+        );
     }
     if domain != "acceptance.invalid" {
         panic!("Acceptance builds require ACCEPTANCE_TENANT_BASE_DOMAIN=acceptance.invalid.");
@@ -190,17 +201,27 @@ fn emit_acceptance() {
 }
 
 fn repo_env_path(pos_env: &str) -> PathBuf {
-    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo"));
+    let manifest_dir =
+        PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo"));
     let file_name = if pos_env == "development" {
         ".env".to_string()
     } else {
         format!(".env.{pos_env}")
     };
-    manifest_dir.join("..").join("..").join("..").join(file_name)
+    manifest_dir
+        .join("..")
+        .join("..")
+        .join("..")
+        .join(file_name)
 }
 
 /// Public verify key only. The private seed is never read into the till binary.
-fn fill_public_signing(path: &std::path::Path, key_id: &mut String, public_key: &mut String, public_keys: &mut String) {
+fn fill_public_signing(
+    path: &std::path::Path,
+    key_id: &mut String,
+    public_key: &mut String,
+    public_keys: &mut String,
+) {
     if key_id.is_empty() {
         *key_id = env_file_value(path, "POS_ENTITLEMENT_KEY_ID");
     }
@@ -216,7 +237,11 @@ fn env_file_value(path: &std::path::Path, name: &str) -> String {
     let Ok(text) = fs::read_to_string(path) else {
         return String::new();
     };
-    for line in text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')) {
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };

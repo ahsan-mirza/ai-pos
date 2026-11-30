@@ -67,6 +67,21 @@ function tidy(form: ReceiptSettings): ReceiptSettings {
   };
 }
 
+function mergeReceiptSettings(
+  local: ReceiptSettings,
+  base: ReceiptSettings,
+  remote: ReceiptSettings,
+): ReceiptSettings {
+  const draft = tidy(local);
+  const previous = tidy(base);
+  const latest = tidy(remote);
+  const merged = { ...latest } as Record<keyof ReceiptSettings, unknown>;
+  for (const key of Object.keys(latest) as (keyof ReceiptSettings)[]) {
+    if (JSON.stringify(draft[key]) !== JSON.stringify(previous[key])) merged[key] = draft[key];
+  }
+  return merged as ReceiptSettings;
+}
+
 function logoBytes(dataUrl: string): number {
   return Math.round(((dataUrl.length - dataUrl.indexOf(",") - 1) * 3) / 4);
 }
@@ -105,6 +120,28 @@ export function ReceiptSettingsCard() {
       live = false;
     };
   }, []);
+
+  useEffect(() => {
+    let live = true;
+    const refresh = async () => {
+      try {
+        const profile = await apiGet<ReceiptProfile>("/api/v1/settings/receipt");
+        if (!live) return;
+        setForm((current) =>
+          current === null ? profile.settings : mergeReceiptSettings(current, saved ?? current, profile.settings),
+        );
+        setSaved(profile.settings);
+        setCountry(profile.country ?? null);
+      } catch {
+        // Keep the current form while offline; the next poll retries.
+      }
+    };
+    const timer = window.setInterval(() => void refresh(), 20_000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [saved]);
 
   const sellingStores = stores.filter((store) => !store.is_warehouse && store.is_active !== false);
   useEffect(() => {
@@ -145,7 +182,9 @@ export function ReceiptSettingsCard() {
     setError(null);
     setNotice(null);
     try {
-      const profile = await apiPut<ReceiptProfile>("/api/v1/settings/receipt", tidy(form));
+      const latest = await apiGet<ReceiptProfile>("/api/v1/settings/receipt");
+      const payload = mergeReceiptSettings(form, saved ?? form, latest.settings);
+      const profile = await apiPut<ReceiptProfile>("/api/v1/settings/receipt", tidy(payload));
       setSaved(profile.settings);
       setForm(profile.settings);
       setCountry(profile.country ?? null);

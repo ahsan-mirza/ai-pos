@@ -62,6 +62,12 @@ class ReceiptSettings(BaseModel):
         return value
 
 
+class ReceiptLanguageUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    language: Literal["store", "en", "ar"]
+
+
 class ReceiptStore(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

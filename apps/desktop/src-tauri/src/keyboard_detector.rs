@@ -58,7 +58,10 @@ pub fn classify_device_name(name: &str) -> Option<ConnectionType> {
     if lower.trim().is_empty() || VIRTUAL_MARKERS.iter().any(|marker| lower.contains(marker)) {
         return None;
     }
-    if lower.contains("bthenum") || lower.contains("bthle") || lower.contains("bluetooth") || lower.contains("&bth")
+    if lower.contains("bthenum")
+        || lower.contains("bthle")
+        || lower.contains("bluetooth")
+        || lower.contains("&bth")
     {
         return Some(ConnectionType::Bluetooth);
     }
@@ -69,7 +72,10 @@ pub fn classify_device_name(name: &str) -> Option<ConnectionType> {
 }
 
 fn is_surface_cover(lower: &str) -> bool {
-    if lower.contains("surface") || lower.contains("type cover") || lower.contains("type_cover") || lower.contains("pogopin")
+    if lower.contains("surface")
+        || lower.contains("type cover")
+        || lower.contains("type_cover")
+        || lower.contains("pogopin")
     {
         return true;
     }
@@ -96,7 +102,11 @@ fn prefer(current: ConnectionType, next: ConnectionType) -> ConnectionType {
             ConnectionType::None => 0,
         }
     }
-    if rank(next) > rank(current) { next } else { current }
+    if rank(next) > rank(current) {
+        next
+    } else {
+        current
+    }
 }
 
 pub fn status_from_names(names: &[String], is_touch_device: bool) -> KeyboardStatus {
@@ -136,9 +146,10 @@ mod platform {
         RAWINPUTDEVICELIST, RIDI_DEVICENAME, RIM_TYPEKEYBOARD,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW,         GetMessageW, GetSystemMetrics, KillTimer, RegisterClassW, RegisterDeviceNotificationW, SetTimer,
-        TranslateMessage, HDEVNOTIFY, HWND_MESSAGE, MSG, SM_DIGITIZER, SM_MAXIMUMTOUCHES, WM_DEVICECHANGE,
-        WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetSystemMetrics,
+        KillTimer, RegisterClassW, RegisterDeviceNotificationW, SetTimer, TranslateMessage,
+        HDEVNOTIFY, HWND_MESSAGE, MSG, SM_DIGITIZER, SM_MAXIMUMTOUCHES, WM_DEVICECHANGE, WM_TIMER,
+        WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     };
 
     use super::{status_from_names, KeyboardStatus};
@@ -187,7 +198,12 @@ mod platform {
     }
 
     pub fn start(app: AppHandle) {
-        if APP.lock().ok().and_then(|guard| guard.as_ref().map(|_| ())).is_some() {
+        if APP
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|_| ()))
+            .is_some()
+        {
             return;
         }
         if let Ok(mut guard) = APP.lock() {
@@ -210,7 +226,9 @@ mod platform {
         unsafe {
             let mut count = 0u32;
             let size = std::mem::size_of::<RAWINPUTDEVICELIST>() as u32;
-            if GetRawInputDeviceList(std::ptr::null_mut(), &mut count, size) == u32::MAX || count == 0 {
+            if GetRawInputDeviceList(std::ptr::null_mut(), &mut count, size) == u32::MAX
+                || count == 0
+            {
                 return Vec::new();
             }
             let mut devices = vec![
@@ -235,7 +253,9 @@ mod platform {
 
     unsafe fn device_name(handle: windows_sys::Win32::Foundation::HANDLE) -> Option<String> {
         let mut bytes = 0u32;
-        if GetRawInputDeviceInfoW(handle, RIDI_DEVICENAME, std::ptr::null_mut(), &mut bytes) == u32::MAX || bytes == 0
+        if GetRawInputDeviceInfoW(handle, RIDI_DEVICENAME, std::ptr::null_mut(), &mut bytes)
+            == u32::MAX
+            || bytes == 0
         {
             return None;
         }
@@ -249,8 +269,13 @@ mod platform {
         if written == u32::MAX {
             return None;
         }
-        let end = wide.iter().position(|unit| *unit == 0).unwrap_or(wide.len());
-        let path = OsString::from_wide(&wide[..end]).to_string_lossy().into_owned();
+        let end = wide
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(wide.len());
+        let path = OsString::from_wide(&wide[..end])
+            .to_string_lossy()
+            .into_owned();
         let product = product_string(&path);
         if product.is_empty() {
             Some(path)
@@ -280,8 +305,13 @@ mod platform {
             let _ = GetLastError();
             return String::new();
         }
-        let end = name.iter().position(|unit| *unit == 0).unwrap_or(name.len());
-        OsString::from_wide(&name[..end]).to_string_lossy().into_owned()
+        let end = name
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(name.len());
+        OsString::from_wide(&name[..end])
+            .to_string_lossy()
+            .into_owned()
     }
 
     fn publish() {
@@ -345,7 +375,9 @@ mod platform {
                 dwFlags: RIDEV_DEVNOTIFY,
                 hwndTarget: hwnd,
             };
-            if RegisterRawInputDevices(&device, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32) == 0 {
+            if RegisterRawInputDevices(&device, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32)
+                == 0
+            {
                 eprintln!("ai-pos: raw keyboard device notifications were not registered");
             }
             let _hid = register_interface(hwnd, GUID_DEVINTERFACE_HID);
@@ -407,7 +439,6 @@ mod platform {
         }
         DefWindowProcW(hwnd, message, wparam, lparam)
     }
-
 }
 
 #[cfg(not(windows))]
@@ -444,7 +475,10 @@ mod tests {
     fn virtual_drivers_are_not_physical_keyboards() {
         assert_eq!(classify_device_name(r"\\?\ROOT#RDP_KBD#0000#{guid}"), None);
         assert_eq!(classify_device_name(r"\\?\HID#VIRTUALKEYBOARD&Col01"), None);
-        assert_eq!(classify_device_name(r"\\?\HID#VID_0E0F&PID_0003#VMware"), None);
+        assert_eq!(
+            classify_device_name(r"\\?\HID#VID_0E0F&PID_0003#VMware"),
+            None
+        );
     }
 
     #[test]

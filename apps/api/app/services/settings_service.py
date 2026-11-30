@@ -23,7 +23,13 @@ from app.models.user import User
 from app.schemas.governance import TenantModulesOut
 from app.schemas.module_settings import ModuleSettings, resolve_module_settings
 from app.schemas.pos_policy import PosPolicy, resolve_pos_policy
-from app.schemas.receipt import ReceiptProfileOut, ReceiptSettings, ReceiptStore, resolve_receipt_settings
+from app.schemas.receipt import (
+    ReceiptLanguageUpdate,
+    ReceiptProfileOut,
+    ReceiptSettings,
+    ReceiptStore,
+    resolve_receipt_settings,
+)
 from app.schemas.settings import (
     AppearanceUpdate,
     BusinessIdentityUpdate,
@@ -944,6 +950,28 @@ def change_receipt(db: Session, actor: User, data: ReceiptSettings) -> ReceiptPr
         )
         db.commit()
     return ReceiptProfileOut(settings=resolve_receipt_settings(row.receipt), country=row.country)
+
+
+def change_receipt_language(db: Session, actor: User, data: ReceiptLanguageUpdate) -> ReceiptSettings:
+    """Change only the shared print language, preserving branding edited in Business Pro."""
+    row = load_settings(db, lock=True)
+    before = resolve_receipt_settings(row.receipt).model_dump()
+    if before["language"] != data.language:
+        after = {**before, "language": data.language}
+        row.receipt = after
+        row.updated_by_id = actor.id
+        audit.record(
+            db,
+            action_type="UPDATE",
+            action="settings.receipt_language",
+            target_entity="Settings",
+            target_entity_id=row.id,
+            user=actor,
+            old_values={"language": before["language"]},
+            new_values={"language": data.language},
+        )
+        db.commit()
+    return resolve_receipt_settings(row.receipt)
 
 
 def _offline_key() -> str:

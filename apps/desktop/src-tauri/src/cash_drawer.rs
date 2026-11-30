@@ -168,11 +168,15 @@ pub fn validate(profile_id: &str, voltage: &str) -> Result<(), String> {
 
 /// A text-only driver or a raw COM port does not supply a printer drawer-kick solenoid.
 pub fn lacks_kick_circuit(driver: &str, port: &str) -> bool {
-    crate::printer_discovery::is_text_only_driver(driver) || port.trim().to_ascii_lowercase().starts_with("com")
+    crate::printer_discovery::is_text_only_driver(driver)
+        || port.trim().to_ascii_lowercase().starts_with("com")
 }
 
 /// Five-byte ESC/POS pulse, or a refusal. Callers that send a standalone kick prepend ESC @.
-pub fn require_pulse(settings: &PrinterSettings, host: Option<KickHost<'_>>) -> Result<Vec<u8>, String> {
+pub fn require_pulse(
+    settings: &PrinterSettings,
+    host: Option<KickHost<'_>>,
+) -> Result<Vec<u8>, String> {
     let id = settings.drawer_profile.trim();
     let Some(profile) = find(id) else {
         return Err(
@@ -253,7 +257,10 @@ mod tests {
 
     #[test]
     fn hp_drawer_pulses_only_on_a_confirmed_24v_printer_port() {
-        let host = KickHost { driver: "EPSON TM-T20 Receipt", port: "USB001" };
+        let host = KickHost {
+            driver: "EPSON TM-T20 Receipt",
+            port: "USB001",
+        };
         let pulse = require_pulse(&settings("hp-vb400-bl1616", "24"), Some(host)).unwrap();
         assert_eq!(pulse, vec![0x1b, b'p', 0, 25, 250]);
         let wrong = require_pulse(&settings("hp-vb400-bl1616", "12"), Some(host)).unwrap_err();
@@ -265,7 +272,10 @@ mod tests {
         assert!(blank.contains("24V"));
         let com = require_pulse(
             &settings("hp-vb400-bl1616", "24"),
-            Some(KickHost { driver: "Generic / Text Only", port: "COM4:" }),
+            Some(KickHost {
+                driver: "Generic / Text Only",
+                port: "COM4:",
+            }),
         )
         .unwrap_err();
         assert!(com.contains("will not send a pulse"));
@@ -274,7 +284,10 @@ mod tests {
 
     #[test]
     fn twelve_and_twenty_four_volt_profiles_are_not_interchangeable() {
-        let host = KickHost { driver: "EPSON TM-T88", port: "USB001" };
+        let host = KickHost {
+            driver: "EPSON TM-T88",
+            port: "USB001",
+        };
         assert!(require_pulse(&settings("escpos-dk-12v", "24"), Some(host)).is_err());
         assert!(require_pulse(&settings("escpos-dk-24v", "12"), Some(host)).is_err());
         let pulse = require_pulse(&settings("escpos-dk-12v", "12"), Some(host)).unwrap();
@@ -283,7 +296,10 @@ mod tests {
 
     #[test]
     fn unverified_interfaces_return_no_bytes() {
-        let host = KickHost { driver: "EPSON TM-T20 Receipt", port: "USB001" };
+        let host = KickHost {
+            driver: "EPSON TM-T20 Receipt",
+            port: "USB001",
+        };
         for id in ["usb-direct", "serial-direct", "opos", "trigger-adapter", ""] {
             let error = require_pulse(&settings(id, "24"), Some(host)).unwrap_err();
             assert!(error.contains("not") || error.contains("No ") || error.contains("Choose"));
@@ -294,6 +310,8 @@ mod tests {
         assert_eq!(hp.model, "VB400-BL1616");
         assert_eq!(find("usb-direct").unwrap().matrix, "not_supported");
         assert_eq!(find("trigger-adapter").unwrap().matrix, "requires_adapter");
-        assert!(profiles().iter().all(|profile| !profile.physical_open_confirmed));
+        assert!(profiles()
+            .iter()
+            .all(|profile| !profile.physical_open_confirmed));
     }
 }

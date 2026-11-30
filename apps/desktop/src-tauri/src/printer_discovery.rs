@@ -41,13 +41,17 @@ impl PrintTransport {
 
 pub const CANDIDATE_NOTICE: &str =
     "Printer detected, but its receipt-printing profile has not been verified. Complete the printer test before using it for customer receipts.";
-pub const UNSUPPORTED_METHOD: &str = "This printer does not support the configured AxizPOS receipt-printing method.";
+pub const UNSUPPORTED_METHOD: &str =
+    "This printer does not support the configured AxizPOS receipt-printing method.";
 pub const OFFLINE_NOTICE: &str = "The printer is installed but currently unavailable.";
 pub const QUEUE_CLOSED: &str = "Windows found the printer, but AxizPOS could not open its queue.";
-pub const RENDER_FAILED: &str = "The invoice was generated, but its printable content could not be rendered.";
-pub const TRANSMIT_FAILED: &str = "Receipt content was generated, but the printer did not accept the print job.";
+pub const RENDER_FAILED: &str =
+    "The invoice was generated, but its printable content could not be rendered.";
+pub const TRANSMIT_FAILED: &str =
+    "Receipt content was generated, but the printer did not accept the print job.";
 #[cfg_attr(not(test), allow(dead_code))]
-pub const SPOOLER_ACCEPTED: &str = "The printer job was submitted, but physical output has not yet been verified.";
+pub const SPOOLER_ACCEPTED: &str =
+    "The printer job was submitted, but physical output has not yet been verified.";
 pub const MISSING_QUEUE: &str =
     "The previously selected Windows printer is not installed. Refresh the printer list or select another device.";
 
@@ -77,22 +81,70 @@ struct Profile {
 }
 
 const PROFILES: &[Profile] = &[
-    Profile { id: "epson-tm", driver: "epson tm" },
-    Profile { id: "epson-receipt", driver: "epson receipt" },
-    Profile { id: "epson-apd", driver: "epson advanced printer" },
-    Profile { id: "star-tsp", driver: "star tsp" },
-    Profile { id: "star", driver: "star micronics" },
-    Profile { id: "bixolon", driver: "bixolon" },
-    Profile { id: "citizen-ct", driver: "citizen ct-" },
-    Profile { id: "xprinter", driver: "xprinter" },
-    Profile { id: "snbc", driver: "snbc" },
-    Profile { id: "posiflex", driver: "posiflex" },
-    Profile { id: "sewoo", driver: "sewoo" },
-    Profile { id: "hprt", driver: "hprt" },
-    Profile { id: "gprinter", driver: "gprinter" },
-    Profile { id: "rongta", driver: "rongta" },
-    Profile { id: "toshiba-tec", driver: "toshiba tec" },
-    Profile { id: "thermal-receipt", driver: "thermal receipt" },
+    Profile {
+        id: "epson-tm",
+        driver: "epson tm",
+    },
+    Profile {
+        id: "epson-receipt",
+        driver: "epson receipt",
+    },
+    Profile {
+        id: "epson-apd",
+        driver: "epson advanced printer",
+    },
+    Profile {
+        id: "star-tsp",
+        driver: "star tsp",
+    },
+    Profile {
+        id: "star",
+        driver: "star micronics",
+    },
+    Profile {
+        id: "bixolon",
+        driver: "bixolon",
+    },
+    Profile {
+        id: "citizen-ct",
+        driver: "citizen ct-",
+    },
+    Profile {
+        id: "xprinter",
+        driver: "xprinter",
+    },
+    Profile {
+        id: "snbc",
+        driver: "snbc",
+    },
+    Profile {
+        id: "posiflex",
+        driver: "posiflex",
+    },
+    Profile {
+        id: "sewoo",
+        driver: "sewoo",
+    },
+    Profile {
+        id: "hprt",
+        driver: "hprt",
+    },
+    Profile {
+        id: "gprinter",
+        driver: "gprinter",
+    },
+    Profile {
+        id: "rongta",
+        driver: "rongta",
+    },
+    Profile {
+        id: "toshiba-tec",
+        driver: "toshiba tec",
+    },
+    Profile {
+        id: "thermal-receipt",
+        driver: "thermal receipt",
+    },
 ];
 
 pub fn connection_kind(port: &str) -> &'static str {
@@ -109,7 +161,11 @@ pub fn connection_kind(port: &str) -> &'static str {
         || port.contains("virtual")
     {
         "Virtual"
-    } else if port.starts_with("wsd") || port.starts_with("ip_") || port.starts_with("tcp") || port.contains('.') {
+    } else if port.starts_with("wsd")
+        || port.starts_with("ip_")
+        || port.starts_with("tcp")
+        || port.contains('.')
+    {
         "Network"
     } else {
         "Other"
@@ -137,7 +193,10 @@ fn unsupported(driver: &str, port: &str) -> bool {
         return true;
     }
     let port = port.trim().to_ascii_lowercase();
-    port == "nul:" || port.starts_with("portprompt") || port.starts_with("file:") || port.starts_with("ad_")
+    port == "nul:"
+        || port.starts_with("portprompt")
+        || port.starts_with("file:")
+        || port.starts_with("ad_")
 }
 
 /// Driver and port only. The queue name is intentionally not an argument.
@@ -152,7 +211,10 @@ pub fn classify(driver: &str, port: &str) -> Classified {
             connection,
         };
     }
-    if let Some(profile) = PROFILES.iter().find(|profile| driver_l.contains(profile.driver)) {
+    if let Some(profile) = PROFILES
+        .iter()
+        .find(|profile| driver_l.contains(profile.driver))
+    {
         return Classified {
             compatibility: Compatibility::Compatible,
             supports_drawer_kick: true,
@@ -171,7 +233,9 @@ pub fn classify(driver: &str, port: &str) -> Classified {
 /// Generic / Text Only prints characters and discards a picture, while still accepting the job.
 pub fn is_text_only_driver(driver: &str) -> bool {
     let folded = driver.trim().to_ascii_lowercase();
-    folded.contains("text only") || folded.contains("generic text") || folded.contains("generic / text")
+    folded.contains("text only")
+        || folded.contains("generic text")
+        || folded.contains("generic / text")
 }
 
 /// Vendor port monitors and "Native Windows Driver" expect a GDI page, not ESC/POS bytes.
@@ -212,9 +276,17 @@ pub fn transport_for(driver: &str, port: &str, default_datatype: &str) -> PrintT
 
 /// An explicit ESC/POS choice applies only when the queue is not an office, virtual, text-only, or Windows-rendered driver.
 /// EMF and XPS stay on the driver. An empty choice keeps the discovered transport.
-pub fn select_output(driver: &str, port: &str, datatype: &str, explicit_protocol: &str) -> PrintTransport {
+pub fn select_output(
+    driver: &str,
+    port: &str,
+    datatype: &str,
+    explicit_protocol: &str,
+) -> PrintTransport {
     let base = transport_for(driver, port, datatype);
-    if base == PrintTransport::None || expects_rendered_job(driver, port) || is_text_only_driver(driver) {
+    if base == PrintTransport::None
+        || expects_rendered_job(driver, port)
+        || is_text_only_driver(driver)
+    {
         return base;
     }
     let kind = datatype.trim().to_ascii_lowercase();
@@ -275,12 +347,20 @@ impl DiscoveryDecision {
         Self {
             address: saved.address.clone(),
             previous_address: saved.previous_address.clone(),
-            driver: device.map(|item| item.driver.clone()).unwrap_or_else(|| saved.driver.clone()),
-            port: device.map(|item| item.port.clone()).unwrap_or_else(|| saved.port.clone()),
-            model: device.map(|item| item.driver.clone()).unwrap_or_else(|| saved.driver.clone()),
+            driver: device
+                .map(|item| item.driver.clone())
+                .unwrap_or_else(|| saved.driver.clone()),
+            port: device
+                .map(|item| item.port.clone())
+                .unwrap_or_else(|| saved.port.clone()),
+            model: device
+                .map(|item| item.driver.clone())
+                .unwrap_or_else(|| saved.driver.clone()),
             user_selected: saved.user_selected,
             outcome: outcome.to_string(),
-            drawer_supported: device.map(|item| item.classed.supports_drawer_kick).unwrap_or(false),
+            drawer_supported: device
+                .map(|item| item.classed.supports_drawer_kick)
+                .unwrap_or(false),
             changed: false,
         }
     }
@@ -292,7 +372,11 @@ pub fn decide(saved: &SavedPrinter, devices: &[Discovered]) -> DiscoveryDecision
         let mut decision = DiscoveryDecision::keep(
             saved,
             Some(found),
-            if found.unavailable { "unavailable" } else { "kept" },
+            if found.unavailable {
+                "unavailable"
+            } else {
+                "kept"
+            },
         );
         decision.changed = decision.driver != saved.driver || decision.port != saved.port;
         return decision;
@@ -306,7 +390,9 @@ pub fn decide(saved: &SavedPrinter, devices: &[Discovered]) -> DiscoveryDecision
     if !saved.driver.trim().is_empty() && !saved.port.trim().is_empty() {
         let same: Vec<&Discovered> = devices
             .iter()
-            .filter(|device| device.driver == saved.driver && device.port == saved.port && !device.unavailable)
+            .filter(|device| {
+                device.driver == saved.driver && device.port == saved.port && !device.unavailable
+            })
             .collect();
         if same.len() == 1 {
             return adopt(saved, same[0], &previous, "restored", saved.user_selected);
@@ -317,7 +403,9 @@ pub fn decide(saved: &SavedPrinter, devices: &[Discovered]) -> DiscoveryDecision
     if saved.auto_discover && !saved.user_selected {
         let compatible: Vec<&Discovered> = devices
             .iter()
-            .filter(|device| device.classed.compatibility == Compatibility::Compatible && !device.unavailable)
+            .filter(|device| {
+                device.classed.compatibility == Compatibility::Compatible && !device.unavailable
+            })
             .collect();
         if compatible.len() == 1 {
             return adopt(saved, compatible[0], &previous, "auto", false);
@@ -350,7 +438,13 @@ pub fn decide(saved: &SavedPrinter, devices: &[Discovered]) -> DiscoveryDecision
     }
 }
 
-fn adopt(saved: &SavedPrinter, device: &Discovered, previous: &str, outcome: &str, user_selected: bool) -> DiscoveryDecision {
+fn adopt(
+    saved: &SavedPrinter,
+    device: &Discovered,
+    previous: &str,
+    outcome: &str,
+    user_selected: bool,
+) -> DiscoveryDecision {
     let previous = if previous.trim().is_empty() && saved.address != device.name {
         saved.address.clone()
     } else {
@@ -400,20 +494,42 @@ mod tests {
 
     #[test]
     fn virtual_and_office_queues_are_not_receipt_printers() {
-        assert_eq!(classify("Microsoft Print To PDF", "PORTPROMPT:").compatibility, Compatibility::Unsupported);
-        assert_eq!(classify("Send to Microsoft OneNote 16 Driver", "nul:").compatibility, Compatibility::Unsupported);
         assert_eq!(
-            classify("Microsoft Virtual Print Class Driver", "Microsoft.Office.OneNoteVirtualPrinter_8wekyb3d8bbwe").connection,
+            classify("Microsoft Print To PDF", "PORTPROMPT:").compatibility,
+            Compatibility::Unsupported
+        );
+        assert_eq!(
+            classify("Send to Microsoft OneNote 16 Driver", "nul:").compatibility,
+            Compatibility::Unsupported
+        );
+        assert_eq!(
+            classify(
+                "Microsoft Virtual Print Class Driver",
+                "Microsoft.Office.OneNoteVirtualPrinter_8wekyb3d8bbwe"
+            )
+            .connection,
             "Virtual"
         );
-        assert_eq!(classify("Canon Office XPS Class Driver", "WSD-1").compatibility, Compatibility::Unsupported);
-        assert_eq!(classify("Canon Generic PCL6 Driver", "10.10.101.250").compatibility, Compatibility::Unsupported);
-        assert_eq!(classify("AnyDesk v4 Printer Driver", "AD_Port").compatibility, Compatibility::Unsupported);
+        assert_eq!(
+            classify("Canon Office XPS Class Driver", "WSD-1").compatibility,
+            Compatibility::Unsupported
+        );
+        assert_eq!(
+            classify("Canon Generic PCL6 Driver", "10.10.101.250").compatibility,
+            Compatibility::Unsupported
+        );
+        assert_eq!(
+            classify("AnyDesk v4 Printer Driver", "AD_Port").compatibility,
+            Compatibility::Unsupported
+        );
         let epson = classify("EPSON TM-T88V Receipt", "USB001");
         assert_eq!(epson.compatibility, Compatibility::Compatible);
         assert!(epson.supports_drawer_kick);
         assert_eq!(epson.connection, "USB");
-        assert_eq!(classify("Unknown Thermal", "USB002").compatibility, Compatibility::Candidate);
+        assert_eq!(
+            classify("Unknown Thermal", "USB002").compatibility,
+            Compatibility::Candidate
+        );
         assert!(!classify("Unknown Thermal", "USB002").supports_drawer_kick);
     }
 
@@ -424,7 +540,10 @@ mod tests {
         assert!(!classed.supports_drawer_kick);
         assert_eq!(classed.connection, "USB");
         assert_eq!(classed.profile_id, "");
-        assert!(expects_rendered_job("Toshiba Native Windows Driver", "Toshiba: 0_USB"));
+        assert!(expects_rendered_job(
+            "Toshiba Native Windows Driver",
+            "Toshiba: 0_USB"
+        ));
         assert_eq!(
             select_transport("Toshiba Native Windows Driver", "Toshiba: 0_USB"),
             PrintTransport::WindowsGdi
@@ -443,8 +562,14 @@ mod tests {
             "Toshiba POS Printer (CR) was discovered using the Toshiba Native Windows Driver. Receipt printing has not yet been verified. Run the printer test to confirm the supported print method."
         );
         assert!(!notice.to_ascii_lowercase().contains("unsupported"));
-        assert_eq!(select_transport("EPSON TM-T88V Receipt", "USB001"), PrintTransport::EscPos);
-        assert_eq!(select_transport("Unknown Thermal", "USB002"), PrintTransport::WindowsGdi);
+        assert_eq!(
+            select_transport("EPSON TM-T88V Receipt", "USB001"),
+            PrintTransport::EscPos
+        );
+        assert_eq!(
+            select_transport("Unknown Thermal", "USB002"),
+            PrintTransport::WindowsGdi
+        );
         assert_eq!(
             select_output("Unknown Thermal", "USB002", "RAW", "escpos"),
             PrintTransport::EscPos
@@ -454,7 +579,12 @@ mod tests {
             PrintTransport::WindowsGdi
         );
         assert_eq!(
-            select_output("Toshiba Native Windows Driver", "Toshiba: 0_USB", "RAW", "escpos"),
+            select_output(
+                "Toshiba Native Windows Driver",
+                "Toshiba: 0_USB",
+                "RAW",
+                "escpos"
+            ),
             PrintTransport::WindowsGdi
         );
         assert_eq!(
@@ -469,9 +599,16 @@ mod tests {
             select_output("Microsoft Print To PDF", "PORTPROMPT:", "RAW", "escpos"),
             PrintTransport::None
         );
-        assert_eq!(select_transport("Microsoft Print To PDF", "PORTPROMPT:"), PrintTransport::None);
-        assert_eq!(select_transport("Canon Generic PCL6 Driver", "10.10.101.250"), PrintTransport::None);
-        assert!(capability_summary(PrintTransport::WindowsGdi, false).contains("matching drawer profile"));
+        assert_eq!(
+            select_transport("Microsoft Print To PDF", "PORTPROMPT:"),
+            PrintTransport::None
+        );
+        assert_eq!(
+            select_transport("Canon Generic PCL6 Driver", "10.10.101.250"),
+            PrintTransport::None
+        );
+        assert!(capability_summary(PrintTransport::WindowsGdi, false)
+            .contains("matching drawer profile"));
         assert!(SPOOLER_ACCEPTED.contains("physical output has not yet been verified"));
         assert!(RENDER_FAILED.contains("could not be rendered"));
         assert!(TRANSMIT_FAILED.contains("did not accept"));
@@ -503,8 +640,18 @@ mod tests {
     #[test]
     fn one_compatible_printer_replaces_a_missing_saved_name() {
         let devices = vec![
-            device("Microsoft Print to PDF", "Microsoft Print To PDF", "PORTPROMPT:", false),
-            device("AnyDesk Printer", "AnyDesk v4 Printer Driver", "AD_Port", false),
+            device(
+                "Microsoft Print to PDF",
+                "Microsoft Print To PDF",
+                "PORTPROMPT:",
+                false,
+            ),
+            device(
+                "AnyDesk Printer",
+                "AnyDesk v4 Printer Driver",
+                "AD_Port",
+                false,
+            ),
             device("TM-T20", "EPSON TM-T20 Receipt", "USB001", false),
         ];
         let decision = decide(&saved("Toshiba thermal"), &devices);
@@ -512,7 +659,9 @@ mod tests {
         assert_eq!(decision.address, "TM-T20");
         assert_eq!(decision.previous_address, "Toshiba thermal");
         assert!(decision.drawer_supported);
-        assert!(devices.iter().any(|item| item.name == "Microsoft Print to PDF"));
+        assert!(devices
+            .iter()
+            .any(|item| item.name == "Microsoft Print to PDF"));
         assert_ne!(decision.address, "Microsoft Print to PDF");
     }
 
@@ -531,9 +680,24 @@ mod tests {
     #[test]
     fn no_compatible_printer_keeps_the_missing_name() {
         let devices = vec![
-            device("Microsoft Print to PDF", "Microsoft Print To PDF", "PORTPROMPT:", false),
-            device("iR-ADV C3525", "Canon Office XPS Class Driver", "WSD-1", true),
-            device("Canon Generic PCL6 Driver", "Canon Generic PCL6 Driver", "10.10.101.250", false),
+            device(
+                "Microsoft Print to PDF",
+                "Microsoft Print To PDF",
+                "PORTPROMPT:",
+                false,
+            ),
+            device(
+                "iR-ADV C3525",
+                "Canon Office XPS Class Driver",
+                "WSD-1",
+                true,
+            ),
+            device(
+                "Canon Generic PCL6 Driver",
+                "Canon Generic PCL6 Driver",
+                "10.10.101.250",
+                false,
+            ),
         ];
         let decision = decide(&saved("Toshiba thermal"), &devices);
         assert_eq!(decision.outcome, "missing");
@@ -567,7 +731,12 @@ mod tests {
     fn the_same_driver_and_port_restore_a_renamed_queue() {
         let devices = vec![
             device("TM-T20 Copy", "EPSON TM-T20 Receipt", "USB001", false),
-            device("Microsoft Print to PDF", "Microsoft Print To PDF", "PORTPROMPT:", false),
+            device(
+                "Microsoft Print to PDF",
+                "Microsoft Print To PDF",
+                "PORTPROMPT:",
+                false,
+            ),
         ];
         let mut stored = saved("TM-T20");
         stored.driver = "EPSON TM-T20 Receipt".into();
@@ -594,7 +763,10 @@ mod tests {
 
     #[test]
     fn two_register_databases_do_not_share_a_choice() {
-        let one = decide(&saved("Toshiba thermal"), &[device("Front", "EPSON TM-T20 Receipt", "USB001", false)]);
+        let one = decide(
+            &saved("Toshiba thermal"),
+            &[device("Front", "EPSON TM-T20 Receipt", "USB001", false)],
+        );
         let two = decide(&saved("Toshiba thermal"), &[]);
         assert_eq!(one.address, "Front");
         assert_eq!(two.address, "Toshiba thermal");

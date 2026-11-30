@@ -75,7 +75,8 @@ pub async fn restaurant_request(
             let message = value["error"]["message"]
                 .as_str()
                 .unwrap_or("The server refused the request.");
-            let mut body = serde_json::json!({ "status": status.as_u16(), "code": code, "message": message });
+            let mut body =
+                serde_json::json!({ "status": status.as_u16(), "code": code, "message": message });
             if let Some(order_id) = value["error"]["details"]["order_id"].as_str() {
                 body["order_id"] = serde_json::json!(order_id);
             }

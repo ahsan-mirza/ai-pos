@@ -7,7 +7,9 @@
 
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent,
+};
 
 const MIN_SPAN: i64 = 64;
 const CONFIGURED_WIDTH: f64 = 1440.0;
@@ -101,7 +103,10 @@ pub fn plan(
     }
     if !native_ok {
         state.fullscreen = false;
-        return Err("The window could not change screen mode. The register stayed in a normal window.".into());
+        return Err(
+            "The window could not change screen mode. The register stayed in a normal window."
+                .into(),
+        );
     }
     if want {
         state.fullscreen = true;
@@ -125,7 +130,11 @@ pub fn plan(
     })
 }
 
-pub fn restore_target(saved: Frame, monitors: &[MonitorArea], preferred: Option<MonitorArea>) -> Frame {
+pub fn restore_target(
+    saved: Frame,
+    monitors: &[MonitorArea],
+    preferred: Option<MonitorArea>,
+) -> Frame {
     if monitors.is_empty() {
         return saved;
     }
@@ -190,13 +199,10 @@ pub fn place_on_monitor(frame: Frame, monitor: MonitorArea) -> Frame {
 }
 
 fn best_overlap(frame: Frame, monitors: &[MonitorArea]) -> Option<MonitorArea> {
-    monitors
-        .iter()
-        .copied()
-        .max_by_key(|monitor| {
-            overlap_len(frame.x, frame.width, monitor.x, monitor.width)
-                * overlap_len(frame.y, frame.height, monitor.y, monitor.height)
-        })
+    monitors.iter().copied().max_by_key(|monitor| {
+        overlap_len(frame.x, frame.width, monitor.x, monitor.width)
+            * overlap_len(frame.y, frame.height, monitor.y, monitor.height)
+    })
 }
 
 fn overlap_len(origin: i32, length: u32, monitor_origin: i32, monitor_length: u32) -> i64 {
@@ -265,7 +271,10 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     };
     let handle = app.clone();
     window.on_window_event(move |event| {
-        if !matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }) {
+        if !matches!(
+            event,
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
+        ) {
             return;
         }
         sync_published(&handle);
@@ -287,7 +296,14 @@ pub fn window_fullscreen_state(app: AppHandle) -> Result<bool, String> {
 
 #[tauri::command]
 pub fn window_set_fullscreen(app: AppHandle, fullscreen: bool) -> Result<bool, String> {
-    change(&app, if fullscreen { Request::Enter } else { Request::Exit })
+    change(
+        &app,
+        if fullscreen {
+            Request::Enter
+        } else {
+            Request::Exit
+        },
+    )
 }
 
 #[tauri::command]
@@ -344,7 +360,11 @@ fn remember_windowed(window: &WebviewWindow, state: &mut ScreenState) {
     }
 }
 
-fn recover_windowed(window: &WebviewWindow, controller: &ScreenController, state: &mut ScreenState) {
+fn recover_windowed(
+    window: &WebviewWindow,
+    controller: &ScreenController,
+    state: &mut ScreenState,
+) {
     fallback_windowed(window);
     state.fullscreen = false;
     controller.store(state);
@@ -367,12 +387,18 @@ fn execute(window: &WebviewWindow, planned: &Planned) -> Result<(), String> {
         window.set_fullscreen(true).map_err(|err| err.to_string())?;
         if !window.is_fullscreen().unwrap_or(false) {
             fallback_windowed(window);
-            return Err("Full screen did not start. The register stayed in a normal window.".into());
+            return Err(
+                "Full screen did not start. The register stayed in a normal window.".into(),
+            );
         }
         return Ok(());
     }
-    window.set_decorations(true).map_err(|err| err.to_string())?;
-    window.set_fullscreen(false).map_err(|err| err.to_string())?;
+    window
+        .set_decorations(true)
+        .map_err(|err| err.to_string())?;
+    window
+        .set_fullscreen(false)
+        .map_err(|err| err.to_string())?;
     if let Some(restore) = planned.restore {
         let _ = window.unmaximize();
         if restore.maximized {
@@ -427,7 +453,12 @@ fn monitor_areas(window: &WebviewWindow) -> Vec<MonitorArea> {
 }
 
 fn current_area(window: &WebviewWindow) -> Option<MonitorArea> {
-    window.current_monitor().ok().flatten().as_ref().map(area_from)
+    window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .as_ref()
+        .map(area_from)
 }
 
 fn area_from(monitor: &tauri::Monitor) -> MonitorArea {
@@ -597,9 +628,24 @@ mod tests {
     fn previous_dimensions_restore_on_common_desktop_sizes() {
         let saved = original();
         for monitor in [
-            MonitorArea { x: 0, y: 0, width: 1920, height: 1040 },
-            MonitorArea { x: 0, y: 0, width: 2560, height: 1400 },
-            MonitorArea { x: 0, y: 0, width: 3840, height: 2060 },
+            MonitorArea {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1040,
+            },
+            MonitorArea {
+                x: 0,
+                y: 0,
+                width: 2560,
+                height: 1400,
+            },
+            MonitorArea {
+                x: 0,
+                y: 0,
+                width: 3840,
+                height: 2060,
+            },
         ] {
             assert_eq!(restore_target(saved, &[monitor], Some(monitor)), saved);
         }

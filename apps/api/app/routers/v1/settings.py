@@ -12,7 +12,7 @@ from app.core.permissions import Permission
 from app.schemas.currencies import ConvertResult, RateBoard
 from app.schemas.module_settings import ModuleSettings
 from app.schemas.pos_policy import PosPolicy
-from app.schemas.receipt import ReceiptProfileOut, ReceiptSettings
+from app.schemas.receipt import ReceiptLanguageUpdate, ReceiptProfileOut, ReceiptSettings
 from app.schemas.settings import (
     AppearanceUpdate,
     BusinessIdentityUpdate,
@@ -182,6 +182,20 @@ def update_receipt(
     if principal.user is None or principal.store_id is not None:
         raise ApiError(403, "forbidden", "Only a business-wide administrator can change the receipt layout.")
     return settings_service.change_receipt(db, principal.user, payload)
+
+
+@router.put("/receipt/language", response_model=ReceiptSettings)
+def update_receipt_language(
+    payload: ReceiptLanguageUpdate,
+    db: Annotated[Session, Depends(get_db)],
+    principal: Annotated[
+        Principal,
+        Depends(authorize(Permission.SETTINGS_MANAGE, scopes=REGISTER_SCOPES)),
+    ],
+) -> ReceiptSettings:
+    if principal.user is None:
+        raise ApiError(403, "forbidden", "This action requires a signed-in user.")
+    return settings_service.change_receipt_language(db, principal.user, payload)
 
 
 @router.put("/identity", response_model=BusinessSettingsOut)

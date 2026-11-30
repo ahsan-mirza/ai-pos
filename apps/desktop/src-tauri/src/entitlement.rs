@@ -4,7 +4,7 @@
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use ed25519_dalek::{Signature, VerifyingKey, Verifier};
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -81,11 +81,17 @@ pub struct LocalBaseline {
 /// The singular `POS_ENTITLEMENT_KEY_ID` and `POS_ENTITLEMENT_PUBLIC_KEY` pair is the same kind of entry.
 pub fn production_trusted_keys() -> Vec<TrustedKey> {
     let mut keys = parse_trusted_key_list(option_env!("POS_ENTITLEMENT_PUBLIC_KEYS").unwrap_or(""));
-    if let (Some(id), Some(raw)) = (option_env!("POS_ENTITLEMENT_KEY_ID"), option_env!("POS_ENTITLEMENT_PUBLIC_KEY")) {
+    if let (Some(id), Some(raw)) = (
+        option_env!("POS_ENTITLEMENT_KEY_ID"),
+        option_env!("POS_ENTITLEMENT_PUBLIC_KEY"),
+    ) {
         if !id.is_empty() && !raw.is_empty() {
             if let Some(key) = parse_public_key(raw) {
                 if !keys.iter().any(|item: &TrustedKey| item.id == id) {
-                    keys.push(TrustedKey { id: id.to_string(), public_key: key });
+                    keys.push(TrustedKey {
+                        id: id.to_string(),
+                        public_key: key,
+                    });
                 }
             }
         }
@@ -96,7 +102,11 @@ pub fn production_trusted_keys() -> Vec<TrustedKey> {
 /// Parses `key-id:base64` entries. A bad entry is skipped. An empty list fails closed at verification.
 pub fn parse_trusted_key_list(raw: &str) -> Vec<TrustedKey> {
     let mut keys: Vec<TrustedKey> = Vec::new();
-    for entry in raw.split(',').map(str::trim).filter(|item| !item.is_empty()) {
+    for entry in raw
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+    {
         let Some((id, material)) = entry.split_once(':') else {
             continue;
         };
@@ -105,7 +115,10 @@ pub fn parse_trusted_key_list(raw: &str) -> Vec<TrustedKey> {
         }
         if let Some(key) = parse_public_key(material) {
             if !keys.iter().any(|item: &TrustedKey| item.id == id) {
-                keys.push(TrustedKey { id: id.to_string(), public_key: key });
+                keys.push(TrustedKey {
+                    id: id.to_string(),
+                    public_key: key,
+                });
             }
         }
     }
@@ -145,11 +158,24 @@ pub fn generate_device_key() -> Result<(String, String), String> {
     Ok((public, private))
 }
 
-pub fn code_for(payload: &str, signature: &str, key_id: &str, expected: &ExpectedBinding, now_unix: i64) -> &'static str {
+pub fn code_for(
+    payload: &str,
+    signature: &str,
+    key_id: &str,
+    expected: &ExpectedBinding,
+    now_unix: i64,
+) -> &'static str {
     if payload.is_empty() {
         return MISSING;
     }
-    verify(payload, signature, key_id, expected, &trusted_keys(), now_unix)
+    verify(
+        payload,
+        signature,
+        key_id,
+        expected,
+        &trusted_keys(),
+        now_unix,
+    )
 }
 
 pub fn device_binding(public_key_b64: &str) -> Option<String> {
@@ -187,7 +213,11 @@ pub fn verify(
         return INVALID_SIGNATURE;
     };
     let signature = Signature::from_bytes(&signature_array);
-    if key.public_key.verify(payload.as_bytes(), &signature).is_err() {
+    if key
+        .public_key
+        .verify(payload.as_bytes(), &signature)
+        .is_err()
+    {
         return INVALID_SIGNATURE;
     }
     let Ok(parsed) = serde_json::from_str::<Value>(payload) else {
@@ -213,8 +243,16 @@ pub fn verify(
     {
         return MALFORMED;
     }
-    for field in ["entitlement_id", "tenant_id", "branch_id", "terminal_id", "device_binding", "plan_id", "issued_at", "key_id"]
-    {
+    for field in [
+        "entitlement_id",
+        "tenant_id",
+        "branch_id",
+        "terminal_id",
+        "device_binding",
+        "plan_id",
+        "issued_at",
+        "key_id",
+    ] {
         match document.get(field).and_then(Value::as_str) {
             Some(value) if !value.is_empty() => {}
             _ => return MALFORMED,
@@ -223,7 +261,9 @@ pub fn verify(
     if document.get("key_id").and_then(Value::as_str) != Some(key_id) {
         return MALFORMED;
     }
-    if document.get("device_binding").and_then(Value::as_str) != Some(expected.device_binding.as_str()) {
+    if document.get("device_binding").and_then(Value::as_str)
+        != Some(expected.device_binding.as_str())
+    {
         return DEVICE_MISMATCH;
     }
     if document.get("tenant_id").and_then(Value::as_str) != Some(expected.tenant_id.as_str()) {
@@ -268,7 +308,11 @@ pub fn readiness(code: &str, facts: &LocalBaseline) -> &'static str {
     if facts.pull_failed {
         return PULL_FAILED;
     }
-    if facts.bootstrap_status == "incomplete" || facts.products <= 0 || facts.staff <= 0 || !facts.capability_snapshot {
+    if facts.bootstrap_status == "incomplete"
+        || facts.products <= 0
+        || facts.staff <= 0
+        || !facts.capability_snapshot
+    {
         return BOOTSTRAP_INCOMPLETE;
     }
     if facts.server_subscription_blocked || facts.pending > 0 {
@@ -350,7 +394,11 @@ pub(crate) fn sign_for_test(
     use ed25519_dalek::Signer;
     use ed25519_dalek::SigningKey;
     let signing = SigningKey::from_bytes(seed);
-    let map = Map::from_iter(document.iter().map(|(key, value)| ((*key).to_string(), value.clone())));
+    let map = Map::from_iter(
+        document
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), value.clone())),
+    );
     let payload = canonical_object(&map);
     let signature = STANDARD.encode(signing.sign(payload.as_bytes()).to_bytes());
     (payload, signature, signing.verifying_key())
@@ -404,13 +452,37 @@ mod tests {
         let (payload, signature, public_key) = sign_for_test(&SEED, &document(binding));
         let keys = trusted(public_key);
         let days = 60 * 60 * 24;
-        assert_eq!(verify(&payload, &signature, "o2-test-1", &expected(binding), &keys, 0), VALID);
         assert_eq!(
-            verify(&payload, &signature, "o2-test-1", &expected(binding), &keys, 10 * days),
+            verify(
+                &payload,
+                &signature,
+                "o2-test-1",
+                &expected(binding),
+                &keys,
+                0
+            ),
             VALID
         );
         assert_eq!(
-            verify(&payload, &signature, "o2-test-1", &expected(binding), &keys, -10 * days),
+            verify(
+                &payload,
+                &signature,
+                "o2-test-1",
+                &expected(binding),
+                &keys,
+                10 * days
+            ),
+            VALID
+        );
+        assert_eq!(
+            verify(
+                &payload,
+                &signature,
+                "o2-test-1",
+                &expected(binding),
+                &keys,
+                -10 * days
+            ),
             VALID
         );
     }
@@ -423,34 +495,71 @@ mod tests {
         let mut tampered = payload.clone();
         tampered.push(' ');
         assert_eq!(
-            verify(&tampered, &signature, "o2-test-1", &expected(binding), &keys, 0),
+            verify(
+                &tampered,
+                &signature,
+                "o2-test-1",
+                &expected(binding),
+                &keys,
+                0
+            ),
             INVALID_SIGNATURE
         );
         assert_eq!(
-            verify(&payload, &signature, "other-key", &expected(binding), &keys, 0),
+            verify(
+                &payload,
+                &signature,
+                "other-key",
+                &expected(binding),
+                &keys,
+                0
+            ),
             UNKNOWN_KEY
         );
         let other = SigningKey::from_bytes(&[9u8; 32]).verifying_key();
         let wrong_keys = trusted(other);
         assert_eq!(
-            verify(&payload, &signature, "o2-test-1", &expected(binding), &wrong_keys, 0),
+            verify(
+                &payload,
+                &signature,
+                "o2-test-1",
+                &expected(binding),
+                &wrong_keys,
+                0
+            ),
             INVALID_SIGNATURE
         );
         let mut bad_signature = signature.clone();
         bad_signature.pop();
         assert_eq!(
-            verify(&payload, &bad_signature, "o2-test-1", &expected(binding), &keys, 0),
+            verify(
+                &payload,
+                &bad_signature,
+                "o2-test-1",
+                &expected(binding),
+                &keys,
+                0
+            ),
             INVALID_SIGNATURE
         );
         let mut other_device = expected(binding);
         other_device.device_binding = "nope".into();
-        assert_eq!(verify(&payload, &signature, "o2-test-1", &other_device, &keys, 0), DEVICE_MISMATCH);
+        assert_eq!(
+            verify(&payload, &signature, "o2-test-1", &other_device, &keys, 0),
+            DEVICE_MISMATCH
+        );
         let mut other_tenant = expected(binding);
         other_tenant.tenant_id = "tenant-b".into();
-        assert_eq!(verify(&payload, &signature, "o2-test-1", &other_tenant, &keys, 0), TENANT_MISMATCH);
+        assert_eq!(
+            verify(&payload, &signature, "o2-test-1", &other_tenant, &keys, 0),
+            TENANT_MISMATCH
+        );
         let mut other_branch = expected(binding);
         other_branch.branch_id = "branch-b".into();
-        assert_eq!(verify(&payload, &signature, "o2-test-1", &other_branch, &keys, 0), BRANCH_MISMATCH);
+        assert_eq!(
+            verify(&payload, &signature, "o2-test-1", &other_branch, &keys, 0),
+            BRANCH_MISMATCH
+        );
         let mut other_till = expected(binding);
         other_till.terminal_id = "till-b".into();
         assert_eq!(
@@ -463,22 +572,41 @@ mod tests {
     fn malformed_and_unsupported_schema_are_distinct() {
         let binding = "abc";
         let keys = trusted(SigningKey::from_bytes(&SEED).verifying_key());
-        assert_eq!(verify("{}", "aaaa", "o2-test-1", &expected(binding), &keys, 0), INVALID_SIGNATURE);
+        assert_eq!(
+            verify("{}", "aaaa", "o2-test-1", &expected(binding), &keys, 0),
+            INVALID_SIGNATURE
+        );
         let mut newer = document(binding);
         newer.insert("schema_version", Value::from(2));
         let (payload, signature, public_key) = sign_for_test(&SEED, &newer);
         assert_eq!(
-            verify(&payload, &signature, "o2-test-1", &expected(binding), &trusted(public_key), 0),
+            verify(
+                &payload,
+                &signature,
+                "o2-test-1",
+                &expected(binding),
+                &trusted(public_key),
+                0
+            ),
             UNSUPPORTED_SCHEMA
         );
         let mut broken = document(binding);
         broken.insert("permanent", Value::Bool(false));
         let (payload, signature, public_key) = sign_for_test(&SEED, &broken);
         assert_eq!(
-            verify(&payload, &signature, "o2-test-1", &expected(binding), &trusted(public_key), 0),
+            verify(
+                &payload,
+                &signature,
+                "o2-test-1",
+                &expected(binding),
+                &trusted(public_key),
+                0
+            ),
             MALFORMED
         );
-        assert!(production_trusted_keys().iter().all(|item| item.id != "o2-test-1"));
+        assert!(production_trusted_keys()
+            .iter()
+            .all(|item| item.id != "o2-test-1"));
     }
 
     #[test]
@@ -488,7 +616,14 @@ mod tests {
         map.insert("expires_at", Value::from("2020-01-02T00:00:00Z"));
         let (payload, signature, public_key) = sign_for_test(&SEED, &map);
         assert_eq!(
-            verify(&payload, &signature, "o2-test-1", &expected(binding), &trusted(public_key), 9_999_999_999),
+            verify(
+                &payload,
+                &signature,
+                "o2-test-1",
+                &expected(binding),
+                &trusted(public_key),
+                9_999_999_999
+            ),
             VALID
         );
     }
@@ -511,7 +646,9 @@ mod tests {
 
     #[test]
     fn the_test_signing_key_is_not_a_release_key() {
-        assert!(production_trusted_keys().iter().all(|key| key.id != "o2-test-1"));
+        assert!(production_trusted_keys()
+            .iter()
+            .all(|key| key.id != "o2-test-1"));
     }
 
     #[test]
@@ -534,7 +671,10 @@ mod tests {
         cold.storage_damaged = false;
         assert_eq!(readiness(MISSING, &cold), NOT_ACTIVATED);
         assert_eq!(readiness(MISSING, &baseline()), "ENTITLEMENT_MISSING");
-        assert_eq!(readiness(INVALID_SIGNATURE, &baseline()), "ENTITLEMENT_INVALID");
+        assert_eq!(
+            readiness(INVALID_SIGNATURE, &baseline()),
+            "ENTITLEMENT_INVALID"
+        );
         let mut unassessed = baseline();
         unassessed.sqlite_open = None;
         assert_eq!(readiness(VALID, &unassessed), ENTITLEMENT_VALID);

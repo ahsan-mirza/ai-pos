@@ -254,6 +254,7 @@ export function SettingsWorkspace() {
                 session.user.permissions.includes(Permission.DevicesManage) ||
                 session.user.permissions.includes(Permission.SettingsManage)
               }
+              canManageReceiptLanguage={session.user.permissions.includes(Permission.SettingsManage)}
             />
           ) : null}
           {active === "business-profile" ? (

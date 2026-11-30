@@ -37,6 +37,11 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
             name TEXT NOT NULL,
             rate_micros INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS receipt_language_outbox (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            language TEXT NOT NULL CHECK (language IN ('store', 'en', 'ar')),
+            updated_at INTEGER NOT NULL
+        );
         ",
     )
     .map_err(|err| err.to_string())?;
@@ -251,6 +256,107 @@ fn parse(raw: Option<&str>) -> Option<Value> {
     raw.and_then(|raw| serde_json::from_str(raw).ok())
 }
 
+fn pending_receipt_language(db: &Db) -> Result<Option<String>, String> {
+    db.read(|conn| {
+        conn.query_row(
+            "SELECT language FROM receipt_language_outbox WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|err| err.to_string())
+    })
+}
+
+fn overlay_receipt_language(mut receipt: Option<Value>, language: Option<&str>) -> Option<Value> {
+    let Some(language) = language else {
+        return receipt;
+    };
+    let value = receipt.get_or_insert_with(|| {
+        serde_json::json!({
+            "settings": {
+                "logo_png": null,
+                "language": "store",
+                "header_text": null,
+                "header_text_ar": null,
+                "footer_text": null,
+                "footer_text_ar": null,
+                "email": null,
+                "website": null
+            },
+            "store": null,
+            "country": null
+        })
+    });
+    let settings = value
+        .as_object_mut()
+        .and_then(|profile| profile.get_mut("settings"))
+        .and_then(Value::as_object_mut);
+    if let Some(settings) = settings {
+        settings.insert("language".into(), Value::String(language.into()));
+    }
+    receipt
+}
+
+/// Stores a local-first preference. The one-row outbox coalesces repeated dropdown changes.
+pub fn set_receipt_language(db: &Db, language: &str) -> Result<(), String> {
+    if !matches!(language, "store" | "en" | "ar") {
+        return Err("Choose store preference, English, or Arabic.".into());
+    }
+    db.transaction(|tx| {
+        tx.execute(
+            "INSERT INTO receipt_language_outbox (id, language, updated_at)
+             VALUES (1, ?1, strftime('%s','now'))
+             ON CONFLICT(id) DO UPDATE SET language = excluded.language, updated_at = excluded.updated_at",
+            [language],
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(())
+    })
+}
+
+/// Pushes the queued value with the signed-in user's token. Failures leave it queued for a later sync.
+pub fn flush_receipt_language(
+    db: &Db,
+    config: &DesktopConfig,
+    user_token: Option<&str>,
+) -> Result<bool, String> {
+    let Some(language) = pending_receipt_language(db)? else {
+        return Ok(false);
+    };
+    let Some(token) = user_token.filter(|token| !token.trim().is_empty()) else {
+        return Ok(false);
+    };
+    let response = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(6))
+        .build()
+        .map_err(|err| err.to_string())?
+        .put(format!(
+            "{}/api/v1/settings/receipt/language",
+            config.api_base_url
+        ))
+        .headers(config.auth_headers())
+        .bearer_auth(token)
+        .json(&serde_json::json!({ "language": language }))
+        .send()
+        .map_err(|err| err.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Receipt language sync failed ({}).",
+            response.status().as_u16()
+        ));
+    }
+    db.transaction(|tx| {
+        tx.execute(
+            "DELETE FROM receipt_language_outbox WHERE id = 1 AND language = ?1",
+            [&language],
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(())
+    })?;
+    Ok(true)
+}
+
 fn profile_tenant(value: &Value) -> String {
     value
         .get("tenant_id")
@@ -265,7 +371,10 @@ pub fn refresh(db: &Db, config: &DesktopConfig) -> Result<CurrencySnapshot, Stri
     match fetch(config, pending) {
         Ok((currency, tax, mut profile)) => {
             // A failed receipt fetch keeps the last branding rather than printing unbranded slips.
-            let fetched_receipt = fetch_receipt(config).ok();
+            let fetched_receipt = overlay_receipt_language(
+                fetch_receipt(config).ok(),
+                pending_receipt_language(db)?.as_deref(),
+            );
             let mut accept_profile = true;
             if let Some(incoming) = profile.as_ref() {
                 let incoming_tenant = incoming
@@ -273,12 +382,16 @@ pub fn refresh(db: &Db, config: &DesktopConfig) -> Result<CurrencySnapshot, Stri
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .trim();
-                let same_tenant = !config.tenant_slug.is_empty() && incoming_tenant == config.tenant_slug;
+                let same_tenant =
+                    !config.tenant_slug.is_empty() && incoming_tenant == config.tenant_slug;
                 if !same_tenant {
                     accept_profile = false;
-                    profile = cached(db)?.and_then(|(_, _, raw, _)| parse(raw.as_deref())).filter(|stored| {
-                        profile_tenant(stored) == config.tenant_slug || profile_tenant(stored).is_empty()
-                    });
+                    profile = cached(db)?
+                        .and_then(|(_, _, raw, _)| parse(raw.as_deref()))
+                        .filter(|stored| {
+                            profile_tenant(stored) == config.tenant_slug
+                                || profile_tenant(stored).is_empty()
+                        });
                 } else {
                     let incoming_revision = incoming
                         .get("entitlement_revision")
@@ -303,7 +416,10 @@ pub fn refresh(db: &Db, config: &DesktopConfig) -> Result<CurrencySnapshot, Stri
             let tax = {
                 let stored = cached(db)?.and_then(|(_, raw, _, _)| parse(raw.as_deref()));
                 let stored_profile = cached(db)?.and_then(|(_, _, raw, _)| parse(raw.as_deref()));
-                let stored_tenant = stored_profile.as_ref().map(profile_tenant).unwrap_or_default();
+                let stored_tenant = stored_profile
+                    .as_ref()
+                    .map(profile_tenant)
+                    .unwrap_or_default();
                 if let Some(stored) = stored {
                     if !config.tenant_slug.is_empty()
                         && stored_tenant == config.tenant_slug
@@ -338,7 +454,10 @@ pub fn refresh(db: &Db, config: &DesktopConfig) -> Result<CurrencySnapshot, Stri
             })?;
             let receipt = match fetched_receipt {
                 Some(receipt) => Some(receipt),
-                None => cached(db)?.and_then(|(_, _, _, raw)| parse(raw.as_deref())),
+                None => overlay_receipt_language(
+                    cached(db)?.and_then(|(_, _, _, raw)| parse(raw.as_deref())),
+                    pending_receipt_language(db)?.as_deref(),
+                ),
             };
             Ok(CurrencySnapshot {
                 currency: Some(currency),
@@ -353,7 +472,10 @@ pub fn refresh(db: &Db, config: &DesktopConfig) -> Result<CurrencySnapshot, Stri
             let cached = cached(db)?;
             let tax = parse(cached.as_ref().and_then(|(_, raw, _, _)| raw.as_deref()));
             let profile = parse(cached.as_ref().and_then(|(_, _, raw, _)| raw.as_deref()));
-            let receipt = parse(cached.as_ref().and_then(|(_, _, _, raw)| raw.as_deref()));
+            let receipt = overlay_receipt_language(
+                parse(cached.as_ref().and_then(|(_, _, _, raw)| raw.as_deref())),
+                pending_receipt_language(db)?.as_deref(),
+            );
             Ok(CurrencySnapshot {
                 source: if cached.is_some() { "cache" } else { "seed" },
                 currency: cached.map(|(currency, _, _, _)| currency),
@@ -388,7 +510,10 @@ fn fetch_receipt(config: &DesktopConfig) -> Result<Value, String> {
     response.json::<Value>().map_err(|err| err.to_string())
 }
 
-fn fetch(config: &DesktopConfig, pending: Option<i64>) -> Result<(String, Value, Option<Value>), String> {
+fn fetch(
+    config: &DesktopConfig,
+    pending: Option<i64>,
+) -> Result<(String, Value, Option<Value>), String> {
     let mut request = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(6))
         .build()
@@ -429,6 +554,7 @@ fn fetch(config: &DesktopConfig, pending: Option<i64>) -> Result<(String, Value,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn decoded(body: serde_json::Value) -> RemoteSettings {
         serde_json::from_value(body).unwrap()
@@ -476,5 +602,49 @@ mod tests {
         assert!(!keep_stored_revision(10, 11));
         assert!(!keep_stored_revision(10, 10));
         assert!(!keep_stored_revision(0, 0));
+    }
+
+    #[test]
+    fn receipt_language_is_saved_locally_and_overrides_remote_until_synced() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        set_receipt_language(&db, "ar").unwrap();
+        assert_eq!(
+            pending_receipt_language(&db).unwrap().as_deref(),
+            Some("ar")
+        );
+
+        let remote = serde_json::json!({
+            "settings": { "language": "en", "header_text": "Welcome" },
+            "store": { "name": "Main" },
+            "country": "AE"
+        });
+        let local = overlay_receipt_language(Some(remote), Some("ar")).unwrap();
+        assert_eq!(local["settings"]["language"], "ar");
+        assert_eq!(local["settings"]["header_text"], "Welcome");
+        assert_eq!(local["store"]["name"], "Main");
+    }
+
+    #[test]
+    fn receipt_language_outbox_coalesces_changes_and_supports_first_offline_use() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        set_receipt_language(&db, "en").unwrap();
+        set_receipt_language(&db, "store").unwrap();
+        assert_eq!(
+            pending_receipt_language(&db).unwrap().as_deref(),
+            Some("store")
+        );
+
+        let local = overlay_receipt_language(None, Some("store")).unwrap();
+        assert_eq!(local["settings"]["language"], "store");
+        assert!(set_receipt_language(&db, "fr").is_err());
+    }
+
+    #[test]
+    fn no_pending_receipt_language_leaves_the_server_profile_unchanged() {
+        let remote = serde_json::json!({ "settings": { "language": "ar" } });
+        assert_eq!(
+            overlay_receipt_language(Some(remote.clone()), None),
+            Some(remote)
+        );
     }
 }

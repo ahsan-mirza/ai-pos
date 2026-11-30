@@ -79,11 +79,14 @@ pub fn prepare_activation(directory: &Path) -> Result<(), String> {
         let _ = fs::remove_file(&request);
         return Ok(());
     }
-    let raw = fs::read_to_string(&request).map_err(|err| format!("Unable to read the zoom activation file: {err}"))?;
-    let parsed: ActivateFile = serde_json::from_str(&raw).map_err(|err| format!("Zoom activation file is invalid: {err}"))?;
+    let raw = fs::read_to_string(&request)
+        .map_err(|err| format!("Unable to read the zoom activation file: {err}"))?;
+    let parsed: ActivateFile = serde_json::from_str(&raw)
+        .map_err(|err| format!("Zoom activation file is invalid: {err}"))?;
     let (public_key, private_key) = entitlement::generate_device_key()?;
     let outcome = terminal::activate(&parsed.subdomain, &parsed.activation_key, &public_key)?;
-    let binding = entitlement::device_binding(&public_key).ok_or_else(|| "The device key could not be prepared.".to_string())?;
+    let binding = entitlement::device_binding(&public_key)
+        .ok_or_else(|| "The device key could not be prepared.".to_string())?;
     let mut stored = TerminalState {
         storage_version: 2,
         config: outcome.config,
@@ -94,7 +97,9 @@ pub fn prepare_activation(directory: &Path) -> Result<(), String> {
         entitlement_key_id: String::new(),
     };
     let Some(signed) = outcome.entitlement else {
-        return Err("The server did not return a permanent entitlement. The register was not saved.".into());
+        return Err(
+            "The server did not return a permanent entitlement. The register was not saved.".into(),
+        );
     };
     let expected = entitlement::ExpectedBinding {
         tenant_id: if stored.config.tenant_id.is_empty() {
@@ -125,7 +130,11 @@ pub fn prepare_activation(directory: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn sign_in(db: &Db, config: &DesktopConfig, directory: &Path) -> Result<Option<(crate::auth::Session, Option<String>)>, String> {
+pub fn sign_in(
+    db: &Db,
+    config: &DesktopConfig,
+    directory: &Path,
+) -> Result<Option<(crate::auth::Session, Option<String>)>, String> {
     if !acceptance::enabled() {
         return Ok(None);
     }
@@ -134,15 +143,26 @@ pub fn sign_in(db: &Db, config: &DesktopConfig, directory: &Path) -> Result<Opti
     if !path.exists() {
         return Ok(None);
     }
-    let raw = fs::read_to_string(&path).map_err(|err| format!("Unable to read the zoom unlock file: {err}"))?;
-    let parsed: UnlockFile = serde_json::from_str(&raw).map_err(|err| format!("Zoom unlock file is invalid: {err}"))?;
+    let raw = fs::read_to_string(&path)
+        .map_err(|err| format!("Unable to read the zoom unlock file: {err}"))?;
+    let parsed: UnlockFile =
+        serde_json::from_str(&raw).map_err(|err| format!("Zoom unlock file is invalid: {err}"))?;
     let unlocked = auth::pin_login(db, config, &parsed.username, &parsed.pin)?;
-    db.save_register_session(&unlocked.session.user, &unlocked.session.mode, unlocked.session.unlocked_at)?;
+    db.save_register_session(
+        &unlocked.session.user,
+        &unlocked.session.mode,
+        unlocked.session.unlocked_at,
+    )?;
     write_status(&format!("signed-in {}", unlocked.session.mode));
     Ok(Some((unlocked.session, unlocked.access_token)))
 }
 
-pub fn open_shift(db: &Db, session: &crate::auth::Session, store_id: &str, directory: &Path) -> Result<(), String> {
+pub fn open_shift(
+    db: &Db,
+    session: &crate::auth::Session,
+    store_id: &str,
+    directory: &Path,
+) -> Result<(), String> {
     if !acceptance::enabled() || !directory.join("zoom-shift.json").exists() {
         return Ok(());
     }
@@ -151,7 +171,12 @@ pub fn open_shift(db: &Db, session: &crate::auth::Session, store_id: &str, direc
     }
     let input = shifts::OpenShift {
         id: random_uuid(),
-        opened_at: unix_rfc3339(SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)),
+        opened_at: unix_rfc3339(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+        ),
         opening_float_cents: 0,
         currency: "USD".into(),
     };
@@ -188,12 +213,18 @@ fn tick(app: &AppHandle) -> Result<(), String> {
             "data_dir": directory.display().to_string(),
             "profile": profile.trim(),
         });
-        let _ = fs::write(directory.join("zoom-identity.json"), serde_json::to_vec_pretty(&identity).unwrap_or_default());
+        let _ = fs::write(
+            directory.join("zoom-identity.json"),
+            serde_json::to_vec_pretty(&identity).unwrap_or_default(),
+        );
     }
     if let Ok(raw) = fs::read_to_string(directory.join("zoom-factor.txt")) {
         if let Some(factor) = parse_factor(&raw) {
             let label = raw.trim().to_string();
-            let changed = LAST_FACTOR.lock().map(|guard| guard.as_deref() != Some(label.as_str())).unwrap_or(true);
+            let changed = LAST_FACTOR
+                .lock()
+                .map(|guard| guard.as_deref() != Some(label.as_str()))
+                .unwrap_or(true);
             if changed {
                 window.set_zoom(factor).map_err(|err| err.to_string())?;
                 if let Ok(mut guard) = LAST_FACTOR.lock() {
@@ -329,25 +360,29 @@ fn action_script(action: &ActionFile) -> String {
             .into();
     }
     if action.op == "escape" {
-        return "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))".into();
+        return "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))"
+            .into();
     }
     if action.op == "scroll-dialog" {
         return r#"(function(){var dialog=document.querySelector('[role="dialog"]');if(!dialog)return;var cancel=[].slice.call(dialog.querySelectorAll('button')).find(function(el){return (el.innerText||'').trim()==='Cancel';});if(cancel&&cancel.scrollIntoView)cancel.scrollIntoView({block:'end',inline:'nearest'});var nodes=[].slice.call(dialog.querySelectorAll('div'));var scroller=nodes.find(function(el){return el.scrollHeight>el.clientHeight+20;});if(scroller)scroller.scrollTop=scroller.scrollHeight;})()"#
             .into();
     }
     if action.op == "fill-label" {
-        let text = serde_json::to_string(action.text.as_deref().unwrap_or("")).unwrap_or_else(|_| "\"\"".into());
+        let text = serde_json::to_string(action.text.as_deref().unwrap_or(""))
+            .unwrap_or_else(|_| "\"\"".into());
         return format!(
             "(function(){{var spec={text};var cut=spec.indexOf('|');if(cut<0)return;var name=spec.slice(0,cut);var value=spec.slice(cut+1);var labels=[].slice.call(document.querySelectorAll('label'));var label=labels.find(function(el){{return (el.innerText||'').indexOf(name)>=0;}});if(!label)return;var input=label.querySelector('input,textarea');if(!input)return;var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;setter.call(input,value);input.dispatchEvent(new Event('input',{{bubbles:true}}));}})()"
         );
     }
     if action.op == "fill-field" {
-        let text = serde_json::to_string(action.text.as_deref().unwrap_or("")).unwrap_or_else(|_| "\"\"".into());
+        let text = serde_json::to_string(action.text.as_deref().unwrap_or(""))
+            .unwrap_or_else(|_| "\"\"".into());
         return format!(
             "(function(){{var spec={text};var cut=spec.indexOf('|');if(cut<0)return;var placeholder=spec.slice(0,cut);var value=spec.slice(cut+1);var input=[].slice.call(document.querySelectorAll('input')).find(function(el){{return el.getAttribute('placeholder')===placeholder;}});if(!input)return;var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;setter.call(input,value);input.dispatchEvent(new Event('input',{{bubbles:true}}));}})()"
         );
     }
-    let text = serde_json::to_string(action.text.as_deref().unwrap_or("")).unwrap_or_else(|_| "\"\"".into());
+    let text = serde_json::to_string(action.text.as_deref().unwrap_or(""))
+        .unwrap_or_else(|_| "\"\"".into());
     if action.op == "fill" {
         return format!(
             "(function(){{var wanted={text};var input=document.getElementById('sell-quantity')||document.getElementById('price-option-quantity');if(!input)return;var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;setter.call(input,wanted);input.dispatchEvent(new Event('input',{{bubbles:true}}));}})()"
@@ -378,17 +413,25 @@ pub fn acceptance_zoom_report(measurement: Value) -> Result<(), String> {
     };
     let mut body = measurement;
     if let Some(map) = body.as_object_mut() {
-        map.insert("requested_percent".into(), json!(REQUESTED.load(Ordering::Relaxed)));
+        map.insert(
+            "requested_percent".into(),
+            json!(REQUESTED.load(Ordering::Relaxed)),
+        );
         map.insert("pid".into(), json!(std::process::id()));
     }
-    fs::write(directory.join("zoom-measured.json"), serde_json::to_vec_pretty(&body).unwrap_or_default())
-        .map_err(|err| err.to_string())
+    fs::write(
+        directory.join("zoom-measured.json"),
+        serde_json::to_vec_pretty(&body).unwrap_or_default(),
+    )
+    .map_err(|err| err.to_string())
 }
 
 fn random_uuid() -> String {
     let mut bytes = [0u8; 16];
     for (index, byte) in bytes.iter_mut().enumerate() {
-        *byte = (auth::now_secs() as u8).wrapping_add(index as u8).wrapping_mul(17);
+        *byte = (auth::now_secs() as u8)
+            .wrapping_add(index as u8)
+            .wrapping_mul(17);
     }
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
@@ -439,9 +482,18 @@ mod tests {
         assert!(!acceptance::enabled());
         let directory = std::env::temp_dir().join("axiz-zoom-production-guard");
         let _ = fs::create_dir_all(&directory);
-        fs::write(directory.join("zoom-activate.json"), b"{\"subdomain\":\"nope\",\"activation_key\":\"nope\"}").unwrap();
+        fs::write(
+            directory.join("zoom-activate.json"),
+            b"{\"subdomain\":\"nope\",\"activation_key\":\"nope\"}",
+        )
+        .unwrap();
         assert!(prepare_activation(&directory).is_ok());
-        assert!(!directory.join("zoom-status.txt").exists() || fs::read_to_string(directory.join("zoom-status.txt")).unwrap_or_default().is_empty());
+        assert!(
+            !directory.join("zoom-status.txt").exists()
+                || fs::read_to_string(directory.join("zoom-status.txt"))
+                    .unwrap_or_default()
+                    .is_empty()
+        );
         let _ = fs::remove_dir_all(&directory);
     }
 }

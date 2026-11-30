@@ -27,7 +27,6 @@ pub fn fresh_addons(encoded: &str, updated_at: i64, now: i64) -> Vec<String> {
     serde_json::from_str(encoded).unwrap_or_default()
 }
 
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CashierProfile {
     pub id: String,
@@ -155,7 +154,12 @@ pub fn pin_login(
 }
 
 /// A selected profile. The PIN still goes through the same online check, then the local Argon2 cache.
-pub fn unlock_by_id(db: &Db, config: &DesktopConfig, user_id: &str, pin: &str) -> Result<PinUnlock, String> {
+pub fn unlock_by_id(
+    db: &Db,
+    config: &DesktopConfig,
+    user_id: &str,
+    pin: &str,
+) -> Result<PinUnlock, String> {
     require_pin(pin)?;
     match remote_unlock(config, user_id, pin) {
         Remote::Accepted(response) => accept_remote(db, response, pin),
@@ -175,7 +179,12 @@ pub fn unlock_by_id(db: &Db, config: &DesktopConfig, user_id: &str, pin: &str) -
 
 /// A server-issued demo POS session. No PIN is hashed or stored, so this cannot unlock a production cashier.
 pub fn accept_demo_session(response: TokenResponse) -> Result<PinUnlock, String> {
-    if !response.user.permissions.iter().any(|item| item == POS_ACCESS) {
+    if !response
+        .user
+        .permissions
+        .iter()
+        .any(|item| item == POS_ACCESS)
+    {
         return Err("This account cannot unlock a register.".into());
     }
     if response.access_token.is_empty() {
@@ -259,7 +268,12 @@ fn cached_profile(cached: CachedUser) -> Result<CashierProfile, String> {
     })
 }
 
-fn offline_login_id(db: &Db, config: &DesktopConfig, user_id: &str, pin: &str) -> Result<PinUnlock, String> {
+fn offline_login_id(
+    db: &Db,
+    config: &DesktopConfig,
+    user_id: &str,
+    pin: &str,
+) -> Result<PinUnlock, String> {
     let Some(cached) = db.cached_user_by_id(user_id)? else {
         return Err(OFFLINE_QUIET.into());
     };
@@ -281,7 +295,9 @@ fn finish_offline(db: &Db, cached: CachedUser, pin: &str) -> Result<PinUnlock, S
         return Err("This account was not accepted by the server.".into());
     }
     if cached.locked_until.is_some_and(|until| until > now) {
-        return Err("Too many failed attempts on this register. Try again in a few minutes.".into());
+        return Err(
+            "Too many failed attempts on this register. Try again in a few minutes.".into(),
+        );
     }
     let pepper = db.local_meta("pin_salt").ok().flatten();
     if !verify_cached_pin(pin, &cached.pin_hash, pepper.as_deref()) {
@@ -452,13 +468,20 @@ fn interpret(response: reqwest::blocking::Response) -> Remote {
 }
 
 /// Reads this cashier's permissions from the server. A missed call leaves the cached list unchanged.
-pub fn account_permissions(config: &DesktopConfig, token: &str, user_id: &str) -> Result<Option<Vec<String>>, String> {
+pub fn account_permissions(
+    config: &DesktopConfig,
+    token: &str,
+    user_id: &str,
+) -> Result<Option<Vec<String>>, String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(5))
         .build()
         .map_err(|err| err.to_string())?;
     let response = match client
-        .get(format!("{}/api/v1/auth/me", config.api_base_url.trim_end_matches('/')))
+        .get(format!(
+            "{}/api/v1/auth/me",
+            config.api_base_url.trim_end_matches('/')
+        ))
         .headers(config.auth_headers())
         .header("Authorization", format!("Bearer {token}"))
         .send()
@@ -506,8 +529,14 @@ mod tests {
 
     #[test]
     fn a_stale_or_broken_cache_does_not_keep_add_on_access() {
-        assert_eq!(fresh_addons("[\"gift_cards\"]", 1_000, 1_000 + 24 * 60 * 60 + 1), Vec::<String>::new());
-        assert_eq!(fresh_addons("[\"gift_cards\"]", 1_000, 1_000 + 60), vec!["gift_cards".to_string()]);
+        assert_eq!(
+            fresh_addons("[\"gift_cards\"]", 1_000, 1_000 + 24 * 60 * 60 + 1),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            fresh_addons("[\"gift_cards\"]", 1_000, 1_000 + 60),
+            vec!["gift_cards".to_string()]
+        );
         assert!(fresh_addons("not-json", 1_000, 1_000).is_empty());
     }
 
@@ -536,12 +565,18 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(super::finish_offline(&db, db.cached_user("new.cashier").unwrap().unwrap(), "1357").is_ok());
+        assert!(super::finish_offline(
+            &db,
+            db.cached_user("new.cashier").unwrap().unwrap(),
+            "1357"
+        )
+        .is_ok());
         for _ in 0..5 {
             let cached = db.cached_user("new.cashier").unwrap().unwrap();
             assert!(super::finish_offline(&db, cached, "0000").is_err());
         }
-        let locked = super::finish_offline(&db, db.cached_user("new.cashier").unwrap().unwrap(), "1357");
+        let locked =
+            super::finish_offline(&db, db.cached_user("new.cashier").unwrap().unwrap(), "1357");
         let Err(message) = locked else {
             panic!("a locked cashier was allowed in");
         };
@@ -555,7 +590,8 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let db = crate::db::Db::open(&path).unwrap();
         let encoded = "scrypt$00112233445566778899aabbccddeeff$9de2f8791a80046bf8fb9d6d1280be7829d2d602181373450149888af19475d6";
-        db.set_local_meta("pin_salt", "test-pin-pepper-16chars").unwrap();
+        db.set_local_meta("pin_salt", "test-pin-pepper-16chars")
+            .unwrap();
         db.replace_synced_staff(
             "branch-a",
             &[crate::db::SyncedStaff {
@@ -598,7 +634,11 @@ pub(crate) fn verify_pin(pin: &str, encoded: &str) -> bool {
 fn verify_cached_pin(pin: &str, encoded: &str, pepper: Option<&str>) -> bool {
     if encoded.starts_with("$argon2") {
         return PasswordHash::new(encoded)
-            .map(|parsed| Argon2::default().verify_password(pin.as_bytes(), &parsed).is_ok())
+            .map(|parsed| {
+                Argon2::default()
+                    .verify_password(pin.as_bytes(), &parsed)
+                    .is_ok()
+            })
             .unwrap_or(false);
     }
     let Some(pepper) = pepper else {
@@ -689,7 +729,10 @@ pub fn sync_cashier_verifiers(db: &Db, config: &DesktopConfig) -> Result<(), Str
         .build()
         .map_err(|err| err.to_string())?;
     let response = client
-        .get(format!("{}/api/v1/auth/cashier-verifiers", config.api_base_url))
+        .get(format!(
+            "{}/api/v1/auth/cashier-verifiers",
+            config.api_base_url
+        ))
         .headers(config.auth_headers())
         .send()
         .map_err(|err| err.to_string())?;
@@ -703,7 +746,9 @@ pub fn sync_cashier_verifiers(db: &Db, config: &DesktopConfig) -> Result<(), Str
     let rows = feed
         .staff
         .into_iter()
-        .filter(|row| row.pin_verifier.starts_with("scrypt$") || row.pin_verifier.starts_with("$argon2"))
+        .filter(|row| {
+            row.pin_verifier.starts_with("scrypt$") || row.pin_verifier.starts_with("$argon2")
+        })
         .map(|row| crate::db::SyncedStaff {
             user_id: row.user_id,
             username: row.username,

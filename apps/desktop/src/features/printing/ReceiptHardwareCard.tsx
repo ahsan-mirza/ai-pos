@@ -1,18 +1,21 @@
 import { Printer } from "lucide-react";
 import { useEffect, useState } from "react";
+import type { ReceiptLanguage } from "@ai-pos/shared-types";
 import { ui } from "../../components/shell/tokens";
+import { retailCall } from "../../lib/retailClient";
 import {
   inTauri,
   listWindowsPrinters,
   openCashDrawer,
   printerSettings,
   probePrinter,
+  saveReceiptLanguage,
   savePrinterSettings,
   type InstalledPrinter,
   type PrinterProbe,
   type PrinterSettings,
 } from "../../lib/tauri";
-import { useBusinessCurrency } from "../checkout/currency";
+import { syncBusinessCurrency, updateReceiptLanguage, useBusinessCurrency, useReceiptProfile } from "../checkout/currency";
 import { registerIdentity } from "./saleReceipt";
 import { printExactReceipt } from "./print";
 import { pulseProfileReady } from "./drawerProfiles";
@@ -34,6 +37,7 @@ export function ReceiptHardwareCard({
   initialQueues = [],
   initialPaperDots = 576,
   canConfigure = false,
+  canManageReceiptLanguage = false,
 }: {
   sample: ReceiptDoc;
   onChangePrinter: () => void;
@@ -42,14 +46,17 @@ export function ReceiptHardwareCard({
   initialQueues?: InstalledPrinter[];
   initialPaperDots?: 384 | 576;
   canConfigure?: boolean;
+  canManageReceiptLanguage?: boolean;
 }) {
   const desktop = inTauri();
   const currency = useBusinessCurrency();
+  const profile = useReceiptProfile();
   const [probe, setProbe] = useState<PrinterProbe | null>(initialProbe);
   const [queues, setQueues] = useState<InstalledPrinter[]>(initialQueues);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmKick, setConfirmKick] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [languageBusy, setLanguageBusy] = useState(false);
   const [paperDots, setPaperDots] = useState<384 | 576>(layoutWidth(initialPaperDots));
   const [stored, setStored] = useState<PrinterSettings | null>(null);
   void _sample;
@@ -132,6 +139,29 @@ export function ReceiptHardwareCard({
     }
   };
 
+  const chooseReceiptLanguage = async (language: ReceiptLanguage) => {
+    const previous = profile?.settings.language ?? "store";
+    updateReceiptLanguage(language);
+    setLanguageBusy(true);
+    setNotice(null);
+    try {
+      if (desktop) {
+        await saveReceiptLanguage(language);
+        setNotice("Saved on this register. The change is queued to sync with Business Pro.");
+        void syncBusinessCurrency();
+      } else {
+        await retailCall("PUT", "/api/v1/settings/receipt/language", { language });
+        await syncBusinessCurrency();
+        setNotice("Receipt language saved and synced with Business Pro. New receipts use this language.");
+      }
+    } catch (error) {
+      updateReceiptLanguage(previous);
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLanguageBusy(false);
+    }
+  };
+
   const previewDoc = settingsPreviewReceipt(registerIdentity(), currency);
 
   const testPrint = async () => {
@@ -173,12 +203,29 @@ export function ReceiptHardwareCard({
           </span>
           <div>
             <h2 className="text-lg font-semibold">Receipt Printer & Cash Drawer</h2>
-            <p className="text-sm text-zinc-500">This register only. Opening this page does not kick the drawer.</p>
+            <p className="text-sm text-zinc-500">Printer and drawer settings are for this register. Receipt language is shared with Business Pro.</p>
           </div>
         </div>
         <button type="button" onClick={() => void refresh()} className={`h-11 px-5 ${ui.secondaryAction}`}>
           Refresh printer list
         </button>
+      </div>
+
+      <div className="mt-4 max-w-xl rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
+        <label htmlFor="pos-receipt-language" className="block text-sm font-semibold">Receipt language</label>
+        <p className="mt-1 text-xs text-zinc-500">Controls printed receipts and syncs with Business Pro. Preview language does not change this setting.</p>
+        <select
+          id="pos-receipt-language"
+          value={profile?.settings.language ?? "store"}
+          disabled={!canManageReceiptLanguage || languageBusy}
+          onChange={(event) => void chooseReceiptLanguage(event.target.value as ReceiptLanguage)}
+          className={`mt-3 h-11 w-full rounded-xl px-3 text-sm ${ui.input} disabled:cursor-not-allowed disabled:opacity-60`}
+        >
+          <option value="store">Follow store preference</option>
+          <option value="en">English</option>
+          <option value="ar">Arabic</option>
+        </select>
+        {!canManageReceiptLanguage ? <p className="mt-2 text-xs text-zinc-500">A user with settings permission can change this value.</p> : null}
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">

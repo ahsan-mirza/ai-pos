@@ -149,7 +149,11 @@ mod tests {
 
     #[test]
     fn retry_rewrites_a_stuck_credit_sale_to_on_account() {
-        let path = std::env::temp_dir().join(format!("axiz-retry-credit-{}-{}.db", std::process::id(), line!()));
+        let path = std::env::temp_dir().join(format!(
+            "axiz-retry-credit-{}-{}.db",
+            std::process::id(),
+            line!()
+        ));
         let _ = std::fs::remove_file(&path);
         let db = Db::open(&path).expect("database");
         let payload = serde_json::json!({
@@ -188,8 +192,11 @@ mod tests {
         // An older till stored the register word. Sync Center retry must rebuild it from the local sale.
         db.transaction(|tx| {
             let encoded = serde_json::to_string(&payload).unwrap();
-            tx.execute("UPDATE sync_queue SET payload = ?1 WHERE batch_id = 'batch-stuck'", rusqlite::params![encoded])
-                .map_err(|err| err.to_string())?;
+            tx.execute(
+                "UPDATE sync_queue SET payload = ?1 WHERE batch_id = 'batch-stuck'",
+                rusqlite::params![encoded],
+            )
+            .map_err(|err| err.to_string())?;
             tx.execute(
                 "UPDATE sync_outbox SET payload_json = ?1 WHERE entity_type = 'sale'",
                 rusqlite::params![encoded],
@@ -198,7 +205,12 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        db.mark_batch("batch-stuck", "rejected", Some("Input should be 'cash' or 'on_account'")).unwrap();
+        db.mark_batch(
+            "batch-stuck",
+            "rejected",
+            Some("Input should be 'cash' or 'on_account'"),
+        )
+        .unwrap();
         resolve(&db, &session(), "batch-stuck", "retry").unwrap();
         db.read(|conn| {
             let (status, body): (String, String) = conn
@@ -212,7 +224,11 @@ mod tests {
             assert!(body.contains("\"on_account\""));
             assert!(!body.contains("\"credit\""));
             let local: String = conn
-                .query_row("SELECT payment_method FROM sales WHERE invoice_uuid = 'inv-stuck'", [], |row| row.get(0))
+                .query_row(
+                    "SELECT payment_method FROM sales WHERE invoice_uuid = 'inv-stuck'",
+                    [],
+                    |row| row.get(0),
+                )
                 .map_err(|err| err.to_string())?;
             assert_eq!(local, "credit");
             let ledger: i64 = conn
@@ -231,7 +247,11 @@ mod tests {
 
     #[test]
     fn retry_fills_the_priced_option_from_the_local_menu() {
-        let path = std::env::temp_dir().join(format!("axiz-retry-option-{}-{}.db", std::process::id(), line!()));
+        let path = std::env::temp_dir().join(format!(
+            "axiz-retry-option-{}-{}.db",
+            std::process::id(),
+            line!()
+        ));
         let _ = std::fs::remove_file(&path);
         let db = Db::open(&path).expect("database");
         let product = "11111111-1111-4111-8111-111111111111";
@@ -325,18 +345,29 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        db.mark_batch("batch-daal", "rejected", Some("Daal channa needs a priced option.")).unwrap();
+        db.mark_batch(
+            "batch-daal",
+            "rejected",
+            Some("Daal channa needs a priced option."),
+        )
+        .unwrap();
         resolve(&db, &session(), "batch-daal", "retry").unwrap();
         db.read(|conn| {
             let (status, body): (String, String) = conn
-                .query_row("SELECT status, payload FROM sync_queue WHERE batch_id = 'batch-daal'", [], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })
+                .query_row(
+                    "SELECT status, payload FROM sync_queue WHERE batch_id = 'batch-daal'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
                 .map_err(|err| err.to_string())?;
             assert_eq!(status, "pending");
             assert!(body.contains(half));
             let saved: String = conn
-                .query_row("SELECT price_option_id FROM sale_items WHERE item_uuid = ?1", rusqlite::params![line], |row| row.get(0))
+                .query_row(
+                    "SELECT price_option_id FROM sale_items WHERE item_uuid = ?1",
+                    rusqlite::params![line],
+                    |row| row.get(0),
+                )
                 .map_err(|err| err.to_string())?;
             assert_eq!(saved, half);
             Ok(())
@@ -347,7 +378,11 @@ mod tests {
 
     #[test]
     fn retry_sanitizes_an_open_order_idempotency_key() {
-        let path = std::env::temp_dir().join(format!("axiz-retry-key-{}-{}.db", std::process::id(), line!()));
+        let path = std::env::temp_dir().join(format!(
+            "axiz-retry-key-{}-{}.db",
+            std::process::id(),
+            line!()
+        ));
         let _ = std::fs::remove_file(&path);
         let db = Db::open(&path).expect("database");
         let order = "11111111-1111-4111-8111-111111111111";
@@ -399,7 +434,9 @@ mod tests {
             assert!(!key.contains(','));
             assert!(crate::db::sanitize_idempotency_key(&bad) == key);
             assert!(key.len() >= 8 && key.len() <= 128);
-            assert!(key.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ':' | '-')));
+            assert!(key
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ':' | '-')));
             let still: i64 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sync_queue WHERE batch_id = 'batch-open'",

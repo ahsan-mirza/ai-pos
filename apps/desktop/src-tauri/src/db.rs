@@ -269,7 +269,10 @@ impl Db {
         conn.execute_batch("PRAGMA foreign_keys = ON;")
             .map_err(|err| err.to_string())?;
         migrate(&conn)?;
-        let _ = conn.execute("ALTER TABLE sync_queue ADD COLUMN origin_device_id TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute(
+            "ALTER TABLE sync_queue ADD COLUMN origin_device_id TEXT NOT NULL DEFAULT ''",
+            [],
+        );
         crate::search_index::migrate(&conn)?;
         crate::returns::migrate(&conn)?;
         crate::settings::migrate(&conn)?;
@@ -421,7 +424,14 @@ impl Db {
                     allocation_id, product_id, quantity_allocated, quantity_consumed,
                     last_sequence, status, payload, signature, key_id
                  ) VALUES (?1, ?2, ?3, 0, 0, 'ACTIVE', ?4, ?5, ?6)",
-                params![allocation_id, product_id, quantity, payload, signature, key_id],
+                params![
+                    allocation_id,
+                    product_id,
+                    quantity,
+                    payload,
+                    signature,
+                    key_id
+                ],
             )
             .map_err(|err| err.to_string())?;
             Ok(())
@@ -572,9 +582,15 @@ impl Db {
 
     /// Oldest pending batch that is not in `skip`. A batch that just failed stays pending, but this flush
     /// moves on so a later sale or cash movement is not stuck behind it.
-    pub fn next_pending_except(&self, skip: &[String]) -> Result<Option<(String, Vec<QueuedEvent>)>, String> {
+    pub fn next_pending_except(
+        &self,
+        skip: &[String],
+    ) -> Result<Option<(String, Vec<QueuedEvent>)>, String> {
         let conn = self.lock()?;
-        let placeholders = (1..=skip.len()).map(|index| format!("?{index}")).collect::<Vec<_>>().join(", ");
+        let placeholders = (1..=skip.len())
+            .map(|index| format!("?{index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
         let sql = if skip.is_empty() {
             "SELECT batch_id FROM sync_queue WHERE status = 'pending'
              GROUP BY batch_id ORDER BY MIN(rowid) LIMIT 1"
@@ -947,13 +963,21 @@ impl Db {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn bootstrap_last_seq(&self) -> Result<i64, String> {
         self.read(|conn| {
-            conn.query_row("SELECT last_seq FROM bootstrap_state WHERE id = 1", [], |row| row.get(0))
-                .map_err(|err| err.to_string())
+            conn.query_row(
+                "SELECT last_seq FROM bootstrap_state WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|err| err.to_string())
         })
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
-    pub fn register_config(&self, dataset: &str, record_id: &str) -> Result<Option<String>, String> {
+    pub fn register_config(
+        &self,
+        dataset: &str,
+        record_id: &str,
+    ) -> Result<Option<String>, String> {
         let table = match dataset {
             "menu" => "register_menu",
             "floor" => "register_floor",
@@ -961,7 +985,9 @@ impl Db {
         };
         self.read(|conn| {
             conn.query_row(
-                &format!("SELECT payload FROM {table} WHERE record_id = ?1 AND operation != 'delete'"),
+                &format!(
+                    "SELECT payload FROM {table} WHERE record_id = ?1 AND operation != 'delete'"
+                ),
                 params![record_id],
                 |row| row.get(0),
             )
@@ -999,7 +1025,9 @@ impl Db {
             .prepare("SELECT entity_type, COUNT(DISTINCT batch_id) FROM sync_queue WHERE status = 'pending' GROUP BY entity_type")
             .map_err(|err| err.to_string())?;
         let rows = statement
-            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
             .map_err(|err| err.to_string())?;
         let mut sales = 0;
         let mut returns = 0;
@@ -1051,9 +1079,12 @@ impl Db {
             )
             .map_err(|err| err.to_string())?;
         let rows = statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
             .map_err(|err| err.to_string())?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(|err| err.to_string())
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|err| err.to_string())
     }
 
     pub fn pending_count(&self) -> Result<i64, String> {
@@ -1391,7 +1422,12 @@ impl Db {
     }
 
     /// Stores cashiers pulled while online. Lockouts stay, and people missing from this branch can no longer unlock.
-    pub fn replace_synced_staff(&self, store_id: &str, rows: &[SyncedStaff], now: i64) -> Result<(), String> {
+    pub fn replace_synced_staff(
+        &self,
+        store_id: &str,
+        rows: &[SyncedStaff],
+        now: i64,
+    ) -> Result<(), String> {
         let mut conn = self.lock()?;
         let tx = conn.transaction().map_err(|err| err.to_string())?;
         for row in rows {
@@ -1457,14 +1493,20 @@ impl Db {
             for id in &keep {
                 values.push(id);
             }
-            statement.execute(values.as_slice()).map_err(|err| err.to_string())?;
+            statement
+                .execute(values.as_slice())
+                .map_err(|err| err.to_string())?;
             drop(statement);
         }
         tx.commit().map_err(|err| err.to_string())
     }
 
     /// Replaces the cached permission list after the server reports a role change. The PIN verifier stays.
-    pub fn replace_cached_permissions(&self, user_id: &str, permissions: &[String]) -> Result<(), String> {
+    pub fn replace_cached_permissions(
+        &self,
+        user_id: &str,
+        permissions: &[String],
+    ) -> Result<(), String> {
         let encoded = serde_json::to_string(permissions).map_err(|err| err.to_string())?;
         self.lock()?
             .execute(
@@ -1490,7 +1532,11 @@ impl Db {
         .map_err(|err| err.to_string())
     }
 
-    pub fn replace_cashier_directory(&self, scope: &str, rows: &[CashierDirectoryRow]) -> Result<(), String> {
+    pub fn replace_cashier_directory(
+        &self,
+        scope: &str,
+        rows: &[CashierDirectoryRow],
+    ) -> Result<(), String> {
         let mut conn = self.lock()?;
         let tx = conn.transaction().map_err(|err| err.to_string())?;
         tx.execute("DELETE FROM cashier_directory", [])
@@ -1532,7 +1578,8 @@ impl Db {
                 })
             })
             .map_err(|err| err.to_string())?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(|err| err.to_string())
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|err| err.to_string())
     }
 
     pub fn cached_user(&self, username: &str) -> Result<Option<CachedUser>, String> {
@@ -1580,7 +1627,12 @@ impl Db {
     }
 
     /// Who is unlocked on this register. The PIN hash and access token stay out of this row.
-    pub fn save_register_session(&self, user: &CashierProfile, mode: &str, unlocked_at: i64) -> Result<(), String> {
+    pub fn save_register_session(
+        &self,
+        user: &CashierProfile,
+        mode: &str,
+        unlocked_at: i64,
+    ) -> Result<(), String> {
         let user_json = serde_json::to_string(user).map_err(|err| err.to_string())?;
         self.lock()?
             .execute(
@@ -1669,7 +1721,14 @@ impl Db {
                 updated_at = excluded.updated_at,
                 revision = excluded.revision,
                 dirty = excluded.dirty",
-            params![tenant_id, user_id, value, updated_at, revision, if dirty { 1 } else { 0 }],
+            params![
+                tenant_id,
+                user_id,
+                value,
+                updated_at,
+                revision,
+                if dirty { 1 } else { 0 }
+            ],
         )
         .map_err(|err| err.to_string())?;
         Ok(StoredPreference {
@@ -1810,8 +1869,10 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         .map_err(|err| err.to_string())?;
     }
     if !has_column(conn, "cached_users", "is_active")? {
-        conn.execute_batch("ALTER TABLE cached_users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;")
-            .map_err(|err| err.to_string())?;
+        conn.execute_batch(
+            "ALTER TABLE cached_users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;",
+        )
+        .map_err(|err| err.to_string())?;
     }
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS staff_provisioning (
@@ -1965,7 +2026,10 @@ fn upsert_config(
     Ok(())
 }
 
-fn floor_has_pending_ticket(tx: &rusqlite::Transaction<'_>, record_id: &str) -> Result<bool, String> {
+fn floor_has_pending_ticket(
+    tx: &rusqlite::Transaction<'_>,
+    record_id: &str,
+) -> Result<bool, String> {
     let needle = format!("%\"table_id\":\"{record_id}\"%");
     let found: i64 = tx
         .query_row(
@@ -2006,22 +2070,39 @@ fn portion_from(value: &serde_json::Value) -> Option<Portion> {
     if value.get("is_active").and_then(|item| item.as_bool()) == Some(false) {
         return None;
     }
-    let id = value.get("id").and_then(|item| item.as_str()).unwrap_or("").trim().to_string();
+    let id = value
+        .get("id")
+        .and_then(|item| item.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if id.is_empty() {
         return None;
     }
     Some(Portion {
         id,
-        price: value.get("price_cents").and_then(|item| item.as_i64()).unwrap_or(0),
-        position: value.get("position").and_then(|item| item.as_i64()).unwrap_or(0),
-        name: value.get("name").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+        price: value
+            .get("price_cents")
+            .and_then(|item| item.as_i64())
+            .unwrap_or(0),
+        position: value
+            .get("position")
+            .and_then(|item| item.as_i64())
+            .unwrap_or(0),
+        name: value
+            .get("name")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .to_string(),
     })
 }
 
 fn menu_portions(tx: &rusqlite::Transaction<'_>, product_id: &str) -> Vec<Portion> {
     let mut found: Vec<Portion> = Vec::new();
     let cached: Option<String> = tx
-        .query_row("SELECT body FROM menu_cache WHERE id = 1", [], |row| row.get(0))
+        .query_row("SELECT body FROM menu_cache WHERE id = 1", [], |row| {
+            row.get(0)
+        })
         .optional()
         .ok()
         .flatten();
@@ -2067,7 +2148,10 @@ fn line_base(item: &serde_json::Value) -> i64 {
     let listed = item
         .get("list_price_cents")
         .and_then(|value| value.as_i64())
-        .or_else(|| item.get("unit_price_cents").and_then(|value| value.as_i64()))
+        .or_else(|| {
+            item.get("unit_price_cents")
+                .and_then(|value| value.as_i64())
+        })
         .unwrap_or(0);
     let extras = ["modifiers", "components"]
         .into_iter()
@@ -2086,21 +2170,43 @@ fn line_base(item: &serde_json::Value) -> i64 {
 
 /// A line that omitted its portion is filled from the menu cached on this till.
 /// An option priced at zero uses the item's own price. The charged amount is not changed.
-fn attach_priced_options(tx: &rusqlite::Transaction<'_>, payload: &mut serde_json::Value) -> Result<(), String> {
-    let invoice_id = payload.get("id").and_then(|value| value.as_str()).unwrap_or("").to_string();
-    let Some(items) = payload.get_mut("items").and_then(|value| value.as_array_mut()) else {
+fn attach_priced_options(
+    tx: &rusqlite::Transaction<'_>,
+    payload: &mut serde_json::Value,
+) -> Result<(), String> {
+    let invoice_id = payload
+        .get("id")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string();
+    let Some(items) = payload
+        .get_mut("items")
+        .and_then(|value| value.as_array_mut())
+    else {
         return Ok(());
     };
     for item in items {
-        let existing = item.get("price_option_id").and_then(|value| value.as_str()).unwrap_or("").trim();
+        let existing = item
+            .get("price_option_id")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .trim();
         if !existing.is_empty() {
             continue;
         }
-        let product_id = item.get("product_id").and_then(|value| value.as_str()).unwrap_or("").to_string();
+        let product_id = item
+            .get("product_id")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .to_string();
         if product_id.is_empty() {
             continue;
         }
-        let item_id = item.get("id").and_then(|value| value.as_str()).unwrap_or("").to_string();
+        let item_id = item
+            .get("id")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .to_string();
         let stored: Option<String> = if item_id.is_empty() {
             None
         } else {
@@ -2114,7 +2220,10 @@ fn attach_priced_options(tx: &rusqlite::Transaction<'_>, payload: &mut serde_jso
         };
         if let Some(option_id) = stored.filter(|value| !value.is_empty()) {
             if let Some(object) = item.as_object_mut() {
-                object.insert("price_option_id".into(), serde_json::Value::String(option_id));
+                object.insert(
+                    "price_option_id".into(),
+                    serde_json::Value::String(option_id),
+                );
             }
             continue;
         }
@@ -2123,17 +2232,26 @@ fn attach_priced_options(tx: &rusqlite::Transaction<'_>, payload: &mut serde_jso
             continue;
         }
         let shelf: i64 = tx
-            .query_row("SELECT price_cents FROM products WHERE id = ?1", params![product_id], |row| row.get(0))
+            .query_row(
+                "SELECT price_cents FROM products WHERE id = ?1",
+                params![product_id],
+                |row| row.get(0),
+            )
             .optional()
             .unwrap_or(None)
             .unwrap_or(0);
         let base = line_base(item);
         let effective = |price: i64| if price > 0 { price } else { shelf };
-        let matches: Vec<&Portion> = portions.iter().filter(|portion| effective(portion.price) == base).collect();
+        let matches: Vec<&Portion> = portions
+            .iter()
+            .filter(|portion| effective(portion.price) == base)
+            .collect();
         let chosen = if matches.len() == 1 {
             Some(matches[0])
         } else if matches.is_empty() && shelf > 0 && base == shelf {
-            portions.iter().min_by_key(|portion| (portion.position, portion.name.as_str()))
+            portions
+                .iter()
+                .min_by_key(|portion| (portion.position, portion.name.as_str()))
         } else {
             None
         };
@@ -2141,7 +2259,10 @@ fn attach_priced_options(tx: &rusqlite::Transaction<'_>, payload: &mut serde_jso
             continue;
         };
         if let Some(object) = item.as_object_mut() {
-            object.insert("price_option_id".into(), serde_json::Value::String(chosen.id.clone()));
+            object.insert(
+                "price_option_id".into(),
+                serde_json::Value::String(chosen.id.clone()),
+            );
         }
         if !invoice_id.is_empty() && !item_id.is_empty() {
             let _ = tx.execute(
@@ -2166,7 +2287,10 @@ pub fn normalize_outbound_payment(payload: &mut serde_json::Value) {
     }
     if let Some(serde_json::Value::Array(tenders)) = object.get_mut("tenders") {
         for tender in tenders {
-            if let Some(method) = tender.as_object_mut().and_then(|item| item.get_mut("method")) {
+            if let Some(method) = tender
+                .as_object_mut()
+                .and_then(|item| item.get_mut("method"))
+            {
                 receivable_label(method);
             }
         }
@@ -2212,7 +2336,11 @@ pub fn sanitize_idempotency_key(raw: &str) -> String {
             hash = hash.wrapping_mul(16777619).wrapping_add(u128::from(byte));
         }
         let rendered = format!("{hash:x}");
-        let suffix = if rendered.len() > 8 { &rendered[rendered.len() - 8..] } else { rendered.as_str() };
+        let suffix = if rendered.len() > 8 {
+            &rendered[rendered.len() - 8..]
+        } else {
+            rendered.as_str()
+        };
         out.truncate(119);
         out.push('-');
         out.push_str(suffix);
@@ -2229,7 +2357,9 @@ fn rewrite_idempotency_keys(tx: &rusqlite::Transaction<'_>, batch_id: &str) -> R
         .prepare("SELECT id, idempotency_key FROM sync_queue WHERE batch_id = ?1")
         .map_err(|err| err.to_string())?;
     let rows = statement
-        .query_map(params![batch_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+        .query_map(params![batch_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
         .map_err(|err| err.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|err| err.to_string())?;
@@ -2240,12 +2370,18 @@ fn rewrite_idempotency_keys(tx: &rusqlite::Transaction<'_>, batch_id: &str) -> R
         }
         let next = sanitize_idempotency_key(&key);
         if tx
-            .execute("UPDATE sync_queue SET idempotency_key = ?1 WHERE id = ?2", params![next, id])
+            .execute(
+                "UPDATE sync_queue SET idempotency_key = ?1 WHERE id = ?2",
+                params![next, id],
+            )
             .is_err()
         {
             let alt = sanitize_idempotency_key(&format!("{next}-{id}"));
-            tx.execute("UPDATE sync_queue SET idempotency_key = ?1 WHERE id = ?2", params![alt, id])
-                .map_err(|err| err.to_string())?;
+            tx.execute(
+                "UPDATE sync_queue SET idempotency_key = ?1 WHERE id = ?2",
+                params![alt, id],
+            )
+            .map_err(|err| err.to_string())?;
         }
     }
     Ok(())
@@ -2262,7 +2398,10 @@ pub fn insert_events(
         .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_string());
     for event in events {
         let mut outbound = event.payload.clone();
-        if matches!(event.entity_type.as_str(), "sale" | "sale_return" | "customer_ledger") {
+        if matches!(
+            event.entity_type.as_str(),
+            "sale" | "sale_return" | "customer_ledger"
+        ) {
             normalize_outbound_payment(&mut outbound);
         }
         if event.entity_type == "sale" || event.entity_type == "sale_return" {
@@ -2331,28 +2470,49 @@ fn drop_bundled_demo(conn: &Connection) -> Result<(), String> {
 }
 
 /// Updates the fields a catalogue edit publishes. Stock, photos, and the rest of the row stay.
-fn merge_product_identity(tx: &Connection, id: &str, value: &serde_json::Value) -> Result<bool, String> {
+fn merge_product_identity(
+    tx: &Connection,
+    id: &str,
+    value: &serde_json::Value,
+) -> Result<bool, String> {
     let exists: Option<i64> = tx
-        .query_row("SELECT 1 FROM products WHERE id = ?1", params![id], |row| row.get(0))
+        .query_row("SELECT 1 FROM products WHERE id = ?1", params![id], |row| {
+            row.get(0)
+        })
         .optional()
         .map_err(|err| err.to_string())?;
     if exists.is_none() {
         return Ok(false);
     }
-    let name = value.get("name").and_then(|item| item.as_str()).unwrap_or("");
+    let name = value
+        .get("name")
+        .and_then(|item| item.as_str())
+        .unwrap_or("");
     if name.is_empty() {
         return Err("missing product name".to_string());
     }
     let sku = value.get("sku").and_then(|item| item.as_str());
     let barcode = value.get("barcode").and_then(|item| item.as_str());
-    let category = value.get("category").and_then(|item| item.as_str()).unwrap_or("");
+    let category = value
+        .get("category")
+        .and_then(|item| item.as_str())
+        .unwrap_or("");
     let price = value
         .get("price_cents")
         .and_then(|item| item.as_i64())
         .ok_or_else(|| "missing product price".to_string())?;
-    let currency = value.get("currency").and_then(|item| item.as_str()).unwrap_or("AED");
-    let serialized = value.get("is_serialized").and_then(|item| item.as_bool()).unwrap_or(false);
-    let active = value.get("is_active").and_then(|item| item.as_bool()).unwrap_or(true);
+    let currency = value
+        .get("currency")
+        .and_then(|item| item.as_str())
+        .unwrap_or("AED");
+    let serialized = value
+        .get("is_serialized")
+        .and_then(|item| item.as_bool())
+        .unwrap_or(false);
+    let active = value
+        .get("is_active")
+        .and_then(|item| item.as_bool())
+        .unwrap_or(true);
     tx.execute(
         "UPDATE products SET sku = COALESCE(?2, sku), barcode = COALESCE(?3, barcode), name = ?4,
          category = ?5, price_cents = ?6, currency = ?7, is_serialized = ?8, is_active = ?9 WHERE id = ?1",
@@ -2439,7 +2599,9 @@ fn text_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<String
 }
 
 fn opt_text(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Option<String>> {
-    Ok(row.get::<_, Option<String>>(index)?.filter(|text| !text.is_empty()))
+    Ok(row
+        .get::<_, Option<String>>(index)?
+        .filter(|text| !text.is_empty()))
 }
 
 fn number_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<i64> {
@@ -2473,12 +2635,20 @@ fn read_product(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProductRow> {
         prices: json_column(row, 14, empty_list())?,
         tax_category: {
             let tax = text_column(row, 15)?;
-            if tax.is_empty() { "STANDARD".to_string() } else { tax }
+            if tax.is_empty() {
+                "STANDARD".to_string()
+            } else {
+                tax
+            }
         },
         is_open_price: flag_column(row, 16, false)?,
         origin: {
             let origin = text_column(row, 17)?;
-            if origin.is_empty() { "seed".to_string() } else { origin }
+            if origin.is_empty() {
+                "seed".to_string()
+            } else {
+                origin
+            }
         },
         is_service: flag_column(row, 18, false)?,
         product_model_id: opt_text(row, 19)?,
@@ -2563,7 +2733,9 @@ mod idempotency_key_tests {
 
     fn allowed(key: &str) -> bool {
         (8..=128).contains(&key.len())
-            && key.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ':' | '-'))
+            && key
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ':' | '-'))
     }
 
     #[test]
@@ -2605,8 +2777,13 @@ mod product_load_tests {
     #[test]
     fn a_null_column_still_loads_the_dish() {
         let conn = rusqlite::Connection::open_in_memory().expect("memory");
-        let columns = PRODUCT_COLUMNS.split(',').map(str::trim).collect::<Vec<_>>().join(" TEXT, ");
-        conn.execute_batch(&format!("CREATE TABLE products ({columns} TEXT)")).expect("table");
+        let columns = PRODUCT_COLUMNS
+            .split(',')
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" TEXT, ");
+        conn.execute_batch(&format!("CREATE TABLE products ({columns} TEXT)"))
+            .expect("table");
         conn.execute(
             "INSERT INTO products (id, name) VALUES ('dish-1', 'Chicken Karahi')",
             [],
@@ -2625,7 +2802,11 @@ mod product_load_tests {
 
     #[test]
     fn a_shared_barcode_does_not_drop_the_rest_of_the_menu() {
-        let path = std::env::temp_dir().join(format!("axiz-products-{}-{}.db", std::process::id(), line!()));
+        let path = std::env::temp_dir().join(format!(
+            "axiz-products-{}-{}.db",
+            std::process::id(),
+            line!()
+        ));
         let _ = std::fs::remove_file(&path);
         let db = Db::open(&path).expect("database");
         db.replace_products(&[
@@ -2639,7 +2820,13 @@ mod product_load_tests {
             .into_iter()
             .map(|row| row.name)
             .collect::<Vec<_>>();
-        assert_eq!(names, vec!["Chicken Karahi".to_string(), "Chicken White handi".to_string()]);
+        assert_eq!(
+            names,
+            vec![
+                "Chicken Karahi".to_string(),
+                "Chicken White handi".to_string()
+            ]
+        );
         let _ = std::fs::remove_file(&path);
     }
 }
@@ -2650,26 +2837,67 @@ mod preference_tests {
 
     #[test]
     fn cashiers_and_tenants_keep_separate_catalogue_views() {
-        let path = std::env::temp_dir().join(format!("axiz-pref-{}-{}.db", std::process::id(), line!()));
+        let path =
+            std::env::temp_dir().join(format!("axiz-pref-{}-{}.db", std::process::id(), line!()));
         let _ = std::fs::remove_file(&path);
         let db = Db::open(&path).expect("database");
-        assert!(db.read_catalogue_preference("tenant-a", "user-a").unwrap().is_none());
-        db.write_catalogue_preference("tenant-a", "user-a", "grid", "2026-11-19T10:00:00Z", 1, false)
+        assert!(db
+            .read_catalogue_preference("tenant-a", "user-a")
+            .unwrap()
+            .is_none());
+        db.write_catalogue_preference(
+            "tenant-a",
+            "user-a",
+            "grid",
+            "2026-11-19T10:00:00Z",
+            1,
+            false,
+        )
+        .unwrap();
+        db.write_catalogue_preference(
+            "tenant-a",
+            "user-b",
+            "list",
+            "2026-11-19T10:05:00Z",
+            2,
+            true,
+        )
+        .unwrap();
+        db.write_catalogue_preference(
+            "tenant-b",
+            "user-a",
+            "compact",
+            "2026-11-19T10:06:00Z",
+            1,
+            false,
+        )
+        .unwrap();
+        let cashier_a = db
+            .read_catalogue_preference("tenant-a", "user-a")
+            .unwrap()
             .unwrap();
-        db.write_catalogue_preference("tenant-a", "user-b", "list", "2026-11-19T10:05:00Z", 2, true)
+        let cashier_b = db
+            .read_catalogue_preference("tenant-a", "user-b")
+            .unwrap()
             .unwrap();
-        db.write_catalogue_preference("tenant-b", "user-a", "compact", "2026-11-19T10:06:00Z", 1, false)
+        let other_tenant = db
+            .read_catalogue_preference("tenant-b", "user-a")
+            .unwrap()
             .unwrap();
-        let cashier_a = db.read_catalogue_preference("tenant-a", "user-a").unwrap().unwrap();
-        let cashier_b = db.read_catalogue_preference("tenant-a", "user-b").unwrap().unwrap();
-        let other_tenant = db.read_catalogue_preference("tenant-b", "user-a").unwrap().unwrap();
         assert_eq!(cashier_a.value, "grid");
         assert!(!cashier_a.dirty);
         assert_eq!(cashier_b.value, "list");
         assert!(cashier_b.dirty);
         assert_eq!(other_tenant.value, "compact");
         assert!(db
-            .write_catalogue_preference("tenant-a", "user-a", "tiles", "2026-11-19T10:07:00Z", 3, true)
+            .write_catalogue_preference(
+                "tenant-a",
+                "user-a",
+                "tiles",
+                "2026-11-19T10:07:00Z",
+                3,
+                true
+            )
             .is_err());
         assert!(db
             .write_catalogue_preference("", "user-a", "grid", "2026-11-19T10:07:00Z", 1, false)
@@ -2679,7 +2907,11 @@ mod preference_tests {
 
     #[test]
     fn pending_records_keep_their_original_register_and_payload() {
-        let path = std::env::temp_dir().join(format!("axiz-pending-{}-{}.db", std::process::id(), line!()));
+        let path = std::env::temp_dir().join(format!(
+            "axiz-pending-{}-{}.db",
+            std::process::id(),
+            line!()
+        ));
         let _ = std::fs::remove_file(&path);
         let db = Db::open(&path).expect("database");
         db.enqueue(

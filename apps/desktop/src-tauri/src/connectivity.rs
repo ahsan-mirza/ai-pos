@@ -21,7 +21,10 @@ pub fn endpoint_kind(url: &str, release: bool) -> EndpointKind {
     };
     let (scheme, after) = rest;
     let host = after.split(['/', ':', '?', '#']).next().unwrap_or("");
-    let loopback = host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "[::1]" || host == "::1";
+    let loopback = host.eq_ignore_ascii_case("localhost")
+        || host == "127.0.0.1"
+        || host == "[::1]"
+        || host == "::1";
     if scheme == "https" {
         return EndpointKind::Https;
     }
@@ -37,7 +40,10 @@ pub fn endpoint_kind(url: &str, release: bool) -> EndpointKind {
 pub fn may_probe(kind: EndpointKind) -> bool {
     // The activated server may be HTTP until a hostname and certificate exist.
     // A missing or invalid address is still not called.
-    matches!(kind, EndpointKind::Https | EndpointKind::Development | EndpointKind::Insecure)
+    matches!(
+        kind,
+        EndpointKind::Https | EndpointKind::Development | EndpointKind::Insecure
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,23 +94,50 @@ mod tests {
 
     #[test]
     fn a_configured_http_server_is_checked_and_localhost_stays_development() {
-        assert_eq!(endpoint_kind("http://localhost:8000", false), EndpointKind::Development);
-        assert_eq!(endpoint_kind("http://localhost:8000", true), EndpointKind::Insecure);
-        assert_eq!(endpoint_kind("https://client1.example.com", true), EndpointKind::Https);
-        assert_eq!(endpoint_kind("http://client1.example.com", false), EndpointKind::Insecure);
-        assert_eq!(endpoint_kind("http://not-activated.invalid", false), EndpointKind::Unactivated);
+        assert_eq!(
+            endpoint_kind("http://localhost:8000", false),
+            EndpointKind::Development
+        );
+        assert_eq!(
+            endpoint_kind("http://localhost:8000", true),
+            EndpointKind::Insecure
+        );
+        assert_eq!(
+            endpoint_kind("https://client1.example.com", true),
+            EndpointKind::Https
+        );
+        assert_eq!(
+            endpoint_kind("http://client1.example.com", false),
+            EndpointKind::Insecure
+        );
+        assert_eq!(
+            endpoint_kind("http://not-activated.invalid", false),
+            EndpointKind::Unactivated
+        );
         assert!(may_probe(EndpointKind::Development));
         assert!(may_probe(EndpointKind::Https));
         assert!(may_probe(EndpointKind::Insecure));
         assert!(!may_probe(EndpointKind::Invalid));
-        assert_eq!(link_message(LinkState::Offline, EndpointKind::Insecure), OFFLINE_NOTICE);
-        assert!(link_message(LinkState::Online, EndpointKind::Insecure).contains("reach its configured server"));
-        assert_eq!(link_state(true, false, true, false), LinkState::Reconnecting);
+        assert_eq!(
+            link_message(LinkState::Offline, EndpointKind::Insecure),
+            OFFLINE_NOTICE
+        );
+        assert!(link_message(LinkState::Online, EndpointKind::Insecure)
+            .contains("reach its configured server"));
+        assert_eq!(
+            link_state(true, false, true, false),
+            LinkState::Reconnecting
+        );
         assert_eq!(link_state(true, false, false, false), LinkState::Offline);
         assert_eq!(link_state(true, true, false, true), LinkState::Revoked);
-        assert_eq!(link_state(false, false, false, false), LinkState::NotActivated);
+        assert_eq!(
+            link_state(false, false, false, false),
+            LinkState::NotActivated
+        );
         assert!(link_message(LinkState::Revoked, EndpointKind::Insecure).contains("revoked"));
         assert!(link_message(LinkState::Offline, EndpointKind::Https).contains("working offline"));
-        assert!(!link_message(LinkState::Offline, EndpointKind::Development).contains("localhost:8000"));
+        assert!(
+            !link_message(LinkState::Offline, EndpointKind::Development).contains("localhost:8000")
+        );
     }
 }

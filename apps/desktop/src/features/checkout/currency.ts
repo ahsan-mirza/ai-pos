@@ -2,6 +2,7 @@ import seed from "@ai-pos/catalog/seed.json";
 import {
   DEFAULT_TAX_POLICY,
   forCustomer,
+  type ReceiptLanguage,
   type ReceiptProfile,
   type StoreUpsert,
   type TaxAuthority,
@@ -32,9 +33,43 @@ let identity: InvoiceIdentity = { trn: null, legalName: null, legalNameAr: null,
 
 /** Receipt branding and this branch's address and phone; null until the register has reached the API once. */
 let receipt: ReceiptProfile | null = null;
+const receiptListeners = new Set<() => void>();
 
 export function receiptProfile(): ReceiptProfile | null {
   return receipt;
+}
+
+function subscribeReceipt(listener: () => void): () => void {
+  receiptListeners.add(listener);
+  return () => receiptListeners.delete(listener);
+}
+
+function rememberReceiptProfile(next: ReceiptProfile | null): void {
+  if (JSON.stringify(receipt) === JSON.stringify(next)) return;
+  receipt = next;
+  for (const listener of receiptListeners) listener();
+}
+
+export function useReceiptProfile(): ReceiptProfile | null {
+  return useSyncExternalStore(subscribeReceipt, receiptProfile, receiptProfile);
+}
+
+export function updateReceiptLanguage(language: ReceiptLanguage): void {
+  const current = receipt ?? {
+    settings: {
+      logo_png: null,
+      language: "store" as const,
+      header_text: null,
+      header_text_ar: null,
+      footer_text: null,
+      footer_text_ar: null,
+      email: null,
+      website: null,
+    },
+    store: null,
+    country: null,
+  };
+  rememberReceiptProfile({ ...current, settings: { ...current.settings, language } });
 }
 
 export function businessCurrency(): string {
@@ -206,7 +241,7 @@ export async function syncBusinessCurrency(): Promise<string> {
       next = snapshot.currency;
       identityChanged = applyTax(snapshot.tax);
       applyScopedProfile(snapshot.profile);
-      if (snapshot.receipt) receipt = snapshot.receipt;
+      if (snapshot.receipt) rememberReceiptProfile(snapshot.receipt);
       // A cached or seeded profile is not a live settings response.
       markApiReachable(snapshot.source === "api");
     } else {
@@ -214,7 +249,8 @@ export async function syncBusinessCurrency(): Promise<string> {
       next = settings.currency;
       identityChanged = applyTax(settings);
       applyScopedProfile(settings);
-      receipt = await getReceiptProfile(home.id).catch(() => receipt);
+      const profile = await getReceiptProfile(home.id).catch(() => receipt);
+      if (profile) rememberReceiptProfile(profile);
       markApiReachable(true);
     }
   } catch {

@@ -154,7 +154,11 @@ pub fn remember_petty(db: &Db, store_id: &str, balance_cents: i64) -> Result<(),
 
 pub fn save(db: &Db, draft: &LocalExpenseDraft) -> Result<LocalExpense, String> {
     let key = draft.idempotency_key.trim();
-    if key.len() < 8 || !key.chars().all(|c| c.is_ascii_alphanumeric() || "._:-".contains(c)) {
+    if key.len() < 8
+        || !key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._:-".contains(c))
+    {
         return Err("The expense needs a stable idempotency key.".into());
     }
     let store_id = draft.store_id.trim();
@@ -216,7 +220,9 @@ pub fn list(db: &Db, store_id: &str) -> Result<Vec<LocalExpense>, String> {
     let store_id = store_id.trim().to_string();
     db.read(move |conn| {
         let mut statement = conn
-            .prepare(&format!("{SELECT_ROW} WHERE store_id = ?1 OR ?1 = '' ORDER BY created_at DESC"))
+            .prepare(&format!(
+                "{SELECT_ROW} WHERE store_id = ?1 OR ?1 = '' ORDER BY created_at DESC"
+            ))
             .map_err(|err| err.to_string())?;
         let rows = statement
             .query_map(params![store_id], row)
@@ -230,7 +236,9 @@ pub fn list(db: &Db, store_id: &str) -> Result<Vec<LocalExpense>, String> {
 pub fn pending(db: &Db) -> Result<Vec<LocalExpense>, String> {
     db.read(|conn| {
         let mut statement = conn
-            .prepare(&format!("{SELECT_ROW} WHERE status = 'pending_sync' ORDER BY created_at"))
+            .prepare(&format!(
+                "{SELECT_ROW} WHERE status = 'pending_sync' ORDER BY created_at"
+            ))
             .map_err(|err| err.to_string())?;
         let rows = statement
             .query_map([], row)
@@ -278,7 +286,11 @@ pub struct ExpenseFlush {
     pub message: String,
 }
 
-pub fn flush(db: &Db, config: &crate::sync::DesktopConfig, user_token: Option<&str>) -> Result<ExpenseFlush, String> {
+pub fn flush(
+    db: &Db,
+    config: &crate::sync::DesktopConfig,
+    user_token: Option<&str>,
+) -> Result<ExpenseFlush, String> {
     let kind = crate::connectivity::endpoint_kind(&config.api_base_url, !cfg!(debug_assertions));
     if !crate::connectivity::may_probe(kind) {
         let waiting = pending(db)?.len() as i64;
@@ -286,7 +298,17 @@ pub fn flush(db: &Db, config: &crate::sync::DesktopConfig, user_token: Option<&s
             uploaded: 0,
             pending: waiting,
             failed: 0,
-            message: crate::connectivity::link_message(crate::connectivity::link_state(config.api_base_url.contains("not-activated") == false && !config.api_key.is_empty(), false, false, false), kind).into(),
+            message: crate::connectivity::link_message(
+                crate::connectivity::link_state(
+                    config.api_base_url.contains("not-activated") == false
+                        && !config.api_key.is_empty(),
+                    false,
+                    false,
+                    false,
+                ),
+                kind,
+            )
+            .into(),
         });
     }
     let rows = pending(db)?;
@@ -325,13 +347,20 @@ enum UploadFault {
     Rejected(String),
 }
 
-fn post_expense(config: &crate::sync::DesktopConfig, user_token: Option<&str>, payload: &Value) -> Result<String, UploadFault> {
+fn post_expense(
+    config: &crate::sync::DesktopConfig,
+    user_token: Option<&str>,
+    payload: &Value,
+) -> Result<String, UploadFault> {
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|err| UploadFault::Later(err.to_string()))?;
     let mut request = client
-        .post(format!("{}/api/v1/expenses", config.api_base_url.trim_end_matches('/')))
+        .post(format!(
+            "{}/api/v1/expenses",
+            config.api_base_url.trim_end_matches('/')
+        ))
         .headers(config.auth_headers())
         .json(payload);
     if let Some(token) = user_token {
@@ -339,13 +368,18 @@ fn post_expense(config: &crate::sync::DesktopConfig, user_token: Option<&str>, p
             request = request.header("Authorization", format!("Bearer {token}"));
         }
     }
-    let response = request.send().map_err(|err| UploadFault::Later(format!("The server is unreachable: {err}")))?;
+    let response = request
+        .send()
+        .map_err(|err| UploadFault::Later(format!("The server is unreachable: {err}")))?;
     let status = response.status();
     let body: Value = response.json().unwrap_or(Value::Null);
     if status.is_success() {
         return Ok(body["id"].as_str().unwrap_or("").to_string());
     }
-    let message = body["error"]["message"].as_str().unwrap_or("The server refused the expense.").to_string();
+    let message = body["error"]["message"]
+        .as_str()
+        .unwrap_or("The server refused the expense.")
+        .to_string();
     if status.is_server_error() || status.as_u16() == 401 || status.as_u16() == 429 {
         return Err(UploadFault::Later(message));
     }
@@ -372,7 +406,10 @@ mod tests {
     fn db() -> Db {
         let path = std::env::temp_dir().join(format!(
             "aipos-expense-{}.sqlite",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         Db::open(&path).unwrap()
     }

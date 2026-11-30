@@ -96,9 +96,14 @@ fn api_refusal(status: u16, value: &Value, header_id: &str) -> String {
     let request_id = value["request_id"]
         .as_str()
         .filter(|item| !item.is_empty())
-        .or_else(|| value["error"]["request_id"].as_str().filter(|item| !item.is_empty()))
+        .or_else(|| {
+            value["error"]["request_id"]
+                .as_str()
+                .filter(|item| !item.is_empty())
+        })
         .unwrap_or(header_id);
-    let mut body = serde_json::from_str::<Value>(&failure_with(status, code, message, request_id)).unwrap_or(Value::Null);
+    let mut body = serde_json::from_str::<Value>(&failure_with(status, code, message, request_id))
+        .unwrap_or(Value::Null);
     if value["error"]["details"].is_object() || value["error"]["details"].is_array() {
         body["details"] = value["error"]["details"].clone();
     }
@@ -205,7 +210,10 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
             _ => Err(failure(400, "invalid_file", "The photo could not be read.")),
         }
     }
-    let bytes: Vec<u8> = input.bytes().filter(|byte| !byte.is_ascii_whitespace()).collect();
+    let bytes: Vec<u8> = input
+        .bytes()
+        .filter(|byte| !byte.is_ascii_whitespace())
+        .collect();
     if bytes.is_empty() || bytes.len() % 4 != 0 {
         return Err(failure(400, "invalid_file", "The photo could not be read."));
     }
@@ -214,9 +222,20 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
         let padding = chunk.iter().filter(|byte| **byte == b'=').count();
         let first = value(chunk[0])?;
         let second = value(chunk[1])?;
-        let third = if chunk[2] == b'=' { 0 } else { value(chunk[2])? };
-        let fourth = if chunk[3] == b'=' { 0 } else { value(chunk[3])? };
-        let packed = ((first as u32) << 18) | ((second as u32) << 12) | ((third as u32) << 6) | fourth as u32;
+        let third = if chunk[2] == b'=' {
+            0
+        } else {
+            value(chunk[2])?
+        };
+        let fourth = if chunk[3] == b'=' {
+            0
+        } else {
+            value(chunk[3])?
+        };
+        let packed = ((first as u32) << 18)
+            | ((second as u32) << 12)
+            | ((third as u32) << 6)
+            | fourth as u32;
         out.push((packed >> 16) as u8);
         if padding < 2 {
             out.push((packed >> 8) as u8);
@@ -260,19 +279,37 @@ pub async fn retail_upload(
         ));
     }
     if !safe(&path) || !path.contains("/images") {
-        return Err(failure(400, "invalid_path", "That upload is not allowed from the register."));
+        return Err(failure(
+            400,
+            "invalid_path",
+            "That upload is not allowed from the register.",
+        ));
     }
     if data_base64.len() > 7_000_000 {
-        return Err(failure(413, "file_too_large", "Photos are limited to 5 MB."));
+        return Err(failure(
+            413,
+            "file_too_large",
+            "Photos are limited to 5 MB.",
+        ));
     }
     let bytes = decode_base64(&data_base64)?;
     if bytes.len() > 5 * 1024 * 1024 {
-        return Err(failure(413, "file_too_large", "Photos are limited to 5 MB."));
+        return Err(failure(
+            413,
+            "file_too_large",
+            "Photos are limited to 5 MB.",
+        ));
     }
     let config = state.config.clone();
     let safe_name: String = filename
         .chars()
-        .map(|char| if char.is_ascii_alphanumeric() || ".-_".contains(char) { char } else { '-' })
+        .map(|char| {
+            if char.is_ascii_alphanumeric() || ".-_".contains(char) {
+                char
+            } else {
+                '-'
+            }
+        })
         .take(80)
         .collect();
     tauri::async_runtime::spawn_blocking(move || {
@@ -281,12 +318,19 @@ pub async fn retail_upload(
             .build()
             .map_err(|err| failure(0, "offline", &err.to_string()))?;
         let part = reqwest::blocking::multipart::Part::bytes(bytes)
-            .file_name(if safe_name.is_empty() { "photo.webp".to_string() } else { safe_name })
+            .file_name(if safe_name.is_empty() {
+                "photo.webp".to_string()
+            } else {
+                safe_name
+            })
             .mime_str(&content_type)
             .map_err(|_| failure(415, "unsupported_file", "Upload a JPEG, PNG or WebP photo."))?;
         let form = reqwest::blocking::multipart::Form::new().part("file", part);
         let url = format!("{}{}", config.api_base_url, path);
-        let request = client.post(&url).multipart(form).headers(config.auth_headers());
+        let request = client
+            .post(&url)
+            .multipart(form)
+            .headers(config.auth_headers());
         let request = if let Some(token) = &user_token {
             request.header("Authorization", format!("Bearer {token}"))
         } else {
@@ -317,8 +361,16 @@ fn encode_base64(input: &[u8]) -> String {
         let packed = (first << 16) | (second << 8) | third;
         out.push(TABLE[((packed >> 18) & 63) as usize] as char);
         out.push(TABLE[((packed >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 { TABLE[((packed >> 6) & 63) as usize] as char } else { '=' });
-        out.push(if chunk.len() > 2 { TABLE[(packed & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            TABLE[((packed >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(packed & 63) as usize] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -368,26 +420,41 @@ pub async fn retail_workbook(
         ));
     }
     if !safe(&path) || !path.starts_with("/api/v1/catalogue/workbook") {
-        return Err(failure(400, "invalid_path", "That workbook request is not allowed from the register."));
+        return Err(failure(
+            400,
+            "invalid_path",
+            "That workbook request is not allowed from the register.",
+        ));
     }
     if method != "GET" && method != "POST" {
         return Err(failure(400, "invalid_method", "Unsupported method."));
     }
     if let Some(key) = &idempotency_key {
         if !workbook_key(key) {
-            return Err(failure(422, "invalid_request", "Idempotency-Key is invalid."));
+            return Err(failure(
+                422,
+                "invalid_request",
+                "Idempotency-Key is invalid.",
+            ));
         }
     }
     let bytes = match content_base64 {
         Some(encoded) if method == "POST" => {
             if encoded.len() > 14_000_000 {
-                return Err(failure(413, "file_too_large", "The workbook is larger than 10 MB."));
+                return Err(failure(
+                    413,
+                    "file_too_large",
+                    "The workbook is larger than 10 MB.",
+                ));
             }
-            let decoded = decode_base64(&encoded).map_err(|_| {
-                failure(400, "invalid_file", "The workbook could not be read.")
-            })?;
+            let decoded = decode_base64(&encoded)
+                .map_err(|_| failure(400, "invalid_file", "The workbook could not be read."))?;
             if decoded.len() > 10 * 1024 * 1024 {
-                return Err(failure(413, "file_too_large", "The workbook is larger than 10 MB."));
+                return Err(failure(
+                    413,
+                    "file_too_large",
+                    "The workbook is larger than 10 MB.",
+                ));
             }
             Some(decoded)
         }
@@ -397,7 +464,13 @@ pub async fn retail_workbook(
     let safe_name: String = filename
         .unwrap_or_else(|| "workbook.xlsx".to_string())
         .chars()
-        .map(|char| if char.is_ascii_alphanumeric() || ".-_".contains(char) { char } else { '-' })
+        .map(|char| {
+            if char.is_ascii_alphanumeric() || ".-_".contains(char) {
+                char
+            } else {
+                '-'
+            }
+        })
         .take(80)
         .collect();
     tauri::async_runtime::spawn_blocking(move || {
@@ -411,7 +484,11 @@ pub async fn retail_workbook(
         } else {
             let mut form = reqwest::blocking::multipart::Form::new();
             if let Some(payload) = bytes {
-                let name = if safe_name.is_empty() { "workbook.xlsx".to_string() } else { safe_name };
+                let name = if safe_name.is_empty() {
+                    "workbook.xlsx".to_string()
+                } else {
+                    safe_name
+                };
                 let part = reqwest::blocking::multipart::Part::bytes(payload)
                     .file_name(name)
                     .mime_str("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -520,7 +597,10 @@ mod tests {
     #[test]
     fn laundry_without_a_user_token_does_not_reach_the_api() {
         assert!(laundry_blocked("/api/v1/laundry/production/board", false));
-        assert!(laundry_blocked("/api/v1/laundry/orders?q=LD-7B77A286", false));
+        assert!(laundry_blocked(
+            "/api/v1/laundry/orders?q=LD-7B77A286",
+            false
+        ));
         assert!(!laundry_blocked("/api/v1/laundry/production/board", true));
         assert!(!laundry_blocked("/api/v1/products", false));
     }
@@ -549,7 +629,11 @@ mod tests {
         );
         assert!(fields.contains("\"field_errors\""));
         assert!(fields.contains("Enter the contact name."));
-        let from_header = api_refusal(401, &json!({"error": {"code": "invalid_token", "message": "Expired."}}), "hdr-9");
+        let from_header = api_refusal(
+            401,
+            &json!({"error": {"code": "invalid_token", "message": "Expired."}}),
+            "hdr-9",
+        );
         assert!(from_header.contains("hdr-9"));
     }
 

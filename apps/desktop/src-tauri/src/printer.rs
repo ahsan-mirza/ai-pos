@@ -37,27 +37,132 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ",
     )
     .map_err(|err| err.to_string())?;
-    add_column(conn, "printer_settings", "drawer_pin", "INTEGER NOT NULL DEFAULT 0")?;
-    add_column(conn, "printer_settings", "drawer_on", "INTEGER NOT NULL DEFAULT 25")?;
-    add_column(conn, "printer_settings", "drawer_off", "INTEGER NOT NULL DEFAULT 250")?;
-    add_column(conn, "printer_settings", "auto_discover", "INTEGER NOT NULL DEFAULT 1")?;
-    add_column(conn, "printer_settings", "previous_address", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(conn, "printer_settings", "saved_driver", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(conn, "printer_settings", "saved_port", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(conn, "printer_settings", "saved_model", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(conn, "printer_settings", "user_selected", "INTEGER NOT NULL DEFAULT 0")?;
-    add_column(conn, "printer_settings", "saved_identity", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(conn, "printer_settings", "connection_kind", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(conn, "printer_settings", "protocol", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(conn, "printer_settings", "bluetooth_identity", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(conn, "printer_settings", "verification", "TEXT NOT NULL DEFAULT 'candidate'")?;
-    add_column(conn, "printer_settings", "drawer_profile", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(conn, "printer_settings", "host_voltage", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(conn, "printer_settings", "open_on_non_cash", "INTEGER NOT NULL DEFAULT 0")?;
-    add_column(conn, "printer_settings", "drawer_connection", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(conn, "printer_settings", "drawer_controller_kind", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(conn, "printer_settings", "drawer_controller_address", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(conn, "printer_settings", "drawer_controller_protocol", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(
+        conn,
+        "printer_settings",
+        "drawer_pin",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "drawer_on",
+        "INTEGER NOT NULL DEFAULT 25",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "drawer_off",
+        "INTEGER NOT NULL DEFAULT 250",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "auto_discover",
+        "INTEGER NOT NULL DEFAULT 1",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "previous_address",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "saved_driver",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "saved_port",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "saved_model",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "user_selected",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "saved_identity",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "connection_kind",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "protocol",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "bluetooth_identity",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "verification",
+        "TEXT NOT NULL DEFAULT 'candidate'",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "drawer_profile",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "host_voltage",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "open_on_non_cash",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "drawer_connection",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "drawer_controller_kind",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "drawer_controller_address",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "drawer_controller_protocol",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
     add_column(conn, "printer_status", "last_kick_attempt_at", "INTEGER")?;
     conn.execute_batch(
         "
@@ -76,13 +181,28 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ",
     )
     .map_err(|err| err.to_string())?;
-    add_column(conn, "printer_jobs", "connection", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(
+        conn,
+        "printer_jobs",
+        "connection",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
     add_column(conn, "printer_jobs", "protocol", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(conn, "printer_jobs", "payload_bytes", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column(
+        conn,
+        "printer_jobs",
+        "payload_bytes",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
     Ok(())
 }
 
-fn add_column(conn: &Connection, table: &str, column: &str, definition: &str) -> Result<(), String> {
+fn add_column(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    definition: &str,
+) -> Result<(), String> {
     let mut info = conn
         .prepare(&format!("PRAGMA table_info({table})"))
         .map_err(|err| err.to_string())?;
@@ -94,8 +214,11 @@ fn add_column(conn: &Connection, table: &str, column: &str, definition: &str) ->
     if present {
         return Ok(());
     }
-    conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"), [])
-        .map_err(|err| err.to_string())?;
+    conn.execute(
+        &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
+        [],
+    )
+    .map_err(|err| err.to_string())?;
     Ok(())
 }
 
@@ -265,9 +388,9 @@ pub const REGISTER_MANAGE_REQUIRED: &str =
     "You can view printer status. Register management permission is required to change printer settings.";
 
 pub fn hardware_change_allowed(permissions: &[String]) -> bool {
-    permissions.iter().any(|item| {
-        item == "pos:access" || item == "devices:manage" || item == "settings:manage"
-    })
+    permissions
+        .iter()
+        .any(|item| item == "pos:access" || item == "devices:manage" || item == "settings:manage")
 }
 
 /// Rejects a settings write. The stored row is left as it was, and the denial is appended to the audit ledger.
@@ -301,8 +424,13 @@ pub fn refuse_hardware_change(db: &Db, session: &crate::auth::Session, store_id:
 /// Checks a register configuration before it is written. A virtual Windows queue is allowed as a
 /// diagnostic preference. It is not treated as a connected receipt printer by the probe.
 pub fn prepare_settings(settings: &PrinterSettings) -> Result<PrinterSettings, String> {
-    if !matches!(settings.transport.as_str(), "none" | "tcp" | "windows" | "serial" | "ble") {
-        return Err("Choose Windows, USB, Network / Wi-Fi, Bluetooth, Serial / COM, or None.".into());
+    if !matches!(
+        settings.transport.as_str(),
+        "none" | "tcp" | "windows" | "serial" | "ble"
+    ) {
+        return Err(
+            "Choose Windows, USB, Network / Wi-Fi, Bluetooth, Serial / COM, or None.".into(),
+        );
     }
     if !matches!(settings.paper_dots, 384 | 576) {
         return Err("Paper width must be 58 mm (384 dots) or 80 mm (576 dots).".into());
@@ -318,7 +446,8 @@ pub fn prepare_settings(settings: &PrinterSettings) -> Result<PrinterSettings, S
     next.previous_address = settings.previous_address.trim().to_string();
     next.bluetooth_identity = settings.bluetooth_identity.trim().to_string();
     if next.transport == "none" || next.connection_kind.trim().is_empty() {
-        next.connection_kind = crate::printer_profile::default_connection(&next.transport).to_string();
+        next.connection_kind =
+            crate::printer_profile::default_connection(&next.transport).to_string();
     }
     next.connection_kind = next.connection_kind.trim().to_string();
     if !crate::printer_profile::connection_pair_ok(&next.transport, &next.connection_kind) {
@@ -327,7 +456,8 @@ pub fn prepare_settings(settings: &PrinterSettings) -> Result<PrinterSettings, S
     next.verification = crate::printer_profile::stored_verification(&next.verification).to_string();
     next.drawer_profile = next.drawer_profile.trim().to_string();
     next.host_voltage = next.host_voltage.trim().to_string();
-    next.drawer_connection = crate::drawer_manager::normalize_connection(&next.drawer_connection).to_string();
+    next.drawer_connection =
+        crate::drawer_manager::normalize_connection(&next.drawer_connection).to_string();
     next.drawer_controller_kind = next.drawer_controller_kind.trim().to_string();
     next.drawer_controller_address = next.drawer_controller_address.trim().to_string();
     next.drawer_controller_protocol = next.drawer_controller_protocol.trim().to_string();
@@ -350,16 +480,23 @@ pub fn prepare_settings(settings: &PrinterSettings) -> Result<PrinterSettings, S
             if next.address.is_empty() {
                 return Err("Select a Windows printer.".into());
             }
-            if next.connection_kind == "usb" && !next.saved_port.trim().is_empty() && !crate::printer_profile::port_is_usb(&next.saved_port) {
+            if next.connection_kind == "usb"
+                && !next.saved_port.trim().is_empty()
+                && !crate::printer_profile::port_is_usb(&next.saved_port)
+            {
                 return Err("This queue is not a USB printer. Choose Windows printer for a driver queue, or Network / Wi-Fi for an address.".into());
             }
             if next.protocol == "escpos"
-                && (crate::printer_discovery::expects_rendered_job(&next.saved_driver, &next.saved_port)
-                    || crate::printer_discovery::is_text_only_driver(&next.saved_driver))
+                && (crate::printer_discovery::expects_rendered_job(
+                    &next.saved_driver,
+                    &next.saved_port,
+                ) || crate::printer_discovery::is_text_only_driver(&next.saved_driver))
             {
                 return Err("This Windows driver does not accept raw ESC/POS. The receipt is rendered by Windows.".into());
             }
-            if !next.protocol.is_empty() && !matches!(next.protocol.as_str(), "escpos" | "windows-gdi") {
+            if !next.protocol.is_empty()
+                && !matches!(next.protocol.as_str(), "escpos" | "windows-gdi")
+            {
                 return Err("That printing language is not supported for this printer.".into());
             }
         }
@@ -383,7 +520,11 @@ fn validate_tcp(address: &str) -> Result<(), String> {
         return Err("Enter the printer IP address or hostname.".into());
     }
     let (host, port_text) = match address.rsplit_once(':') {
-        Some((host, port)) if !host.is_empty() && !host.contains(':') && port.chars().all(|c| c.is_ascii_digit()) => {
+        Some((host, port))
+            if !host.is_empty()
+                && !host.contains(':')
+                && port.chars().all(|c| c.is_ascii_digit()) =>
+        {
             (host, Some(port))
         }
         Some(_) => return Err("Enter an IPv4 address or hostname, with an optional port.".into()),
@@ -397,8 +538,12 @@ fn validate_tcp(address: &str) -> Result<(), String> {
     }
     let labels: Vec<&str> = host.split('.').collect();
     let ipv4 = labels.len() == 4
-        && labels.iter().all(|part| !part.is_empty() && part.parse::<u8>().is_ok() && part.len() <= 3);
-    let all_numeric = labels.iter().all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()));
+        && labels
+            .iter()
+            .all(|part| !part.is_empty() && part.parse::<u8>().is_ok() && part.len() <= 3);
+    let all_numeric = labels
+        .iter()
+        .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()));
     if all_numeric {
         if ipv4 {
             return Ok(());
@@ -422,7 +567,8 @@ fn validate_tcp(address: &str) -> Result<(), String> {
 pub fn save(db: &Db, settings: &PrinterSettings) -> Result<PrinterSettings, String> {
     let settings = prepare_settings(settings)?;
     let copies = settings.copies;
-    let (drawer_pin, drawer_on, drawer_off) = checked_pulse(settings.drawer_pin, settings.drawer_on, settings.drawer_off)?;
+    let (drawer_pin, drawer_on, drawer_off) =
+        checked_pulse(settings.drawer_pin, settings.drawer_on, settings.drawer_off)?;
     db.transaction(|tx| {
         tx.execute(
             "INSERT INTO printer_settings (
@@ -584,7 +730,13 @@ pub struct EnumeratedQueue {
 const PRINTER_ATTRIBUTE_WORK_OFFLINE: u32 = 0x400;
 
 /// Maps spooler flags and the existing compatibility classifier onto the labels the register shows.
-pub fn describe_queue(status: u32, attributes: u32, connection: &str, compatibility: &str, opened: Option<bool>) -> (String, String, bool) {
+pub fn describe_queue(
+    status: u32,
+    attributes: u32,
+    connection: &str,
+    compatibility: &str,
+    opened: Option<bool>,
+) -> (String, String, bool) {
     if connection == "Virtual" {
         return ("Virtual printer".into(), "virtual".into(), false);
     }
@@ -592,7 +744,8 @@ pub fn describe_queue(status: u32, attributes: u32, connection: &str, compatibil
     if offline {
         return ("Offline".into(), "offline".into(), true);
     }
-    let fault = status & 0x1000 != 0 || status & 0x4 != 0 || status & 0x2 != 0 || status & 0x10 != 0;
+    let fault =
+        status & 0x1000 != 0 || status & 0x4 != 0 || status & 0x2 != 0 || status & 0x10 != 0;
     if fault || opened == Some(false) {
         return ("Unavailable".into(), "unavailable".into(), true);
     }
@@ -621,7 +774,8 @@ pub fn map_enumerated_queue(raw: &EnumeratedQueue) -> Option<InstalledPrinter> {
         raw.opened,
     );
     let openable = raw.opened.unwrap_or(true);
-    let transport = crate::printer_discovery::transport_for(&raw.driver, &raw.port, &raw.default_datatype);
+    let transport =
+        crate::printer_discovery::transport_for(&raw.driver, &raw.port, &raw.default_datatype);
     let drawer = classed.supports_drawer_kick && availability != "virtual" && !unavailable;
     Some(InstalledPrinter {
         name: name.to_string(),
@@ -642,7 +796,8 @@ pub fn map_enumerated_queue(raw: &EnumeratedQueue) -> Option<InstalledPrinter> {
         default_datatype: raw.default_datatype.trim().to_string(),
         driver_version: raw.driver_version.trim().to_string(),
         capabilities: if crate::printer_discovery::is_text_only_driver(&raw.driver) {
-            "Text only. The receipt is sent as text, not as a picture. Drawer kick is not verified.".into()
+            "Text only. The receipt is sent as text, not as a picture. Drawer kick is not verified."
+                .into()
         } else {
             crate::printer_discovery::capability_summary(transport, drawer)
         },
@@ -669,7 +824,10 @@ pub fn queue_open_error(name: &str, opened: bool) -> Result<(), String> {
 }
 
 /// Exact queue name only. A different installed printer is not a match.
-pub fn find_queue<'a>(configured: &str, queues: &'a [InstalledPrinter]) -> Option<&'a InstalledPrinter> {
+pub fn find_queue<'a>(
+    configured: &str,
+    queues: &'a [InstalledPrinter],
+) -> Option<&'a InstalledPrinter> {
     let wanted = configured.trim();
     if wanted.is_empty() {
         return None;
@@ -761,7 +919,9 @@ fn drawer_transport_ready(settings: &PrinterSettings, queue: &InstalledPrinter) 
     if settings.protocol.trim() == "escpos" {
         return true;
     }
-    queue.compatibility == "compatible" && queue.print_transport == "escpos" && queue.supports_drawer_kick
+    queue.compatibility == "compatible"
+        && queue.print_transport == "escpos"
+        && queue.supports_drawer_kick
 }
 
 pub fn missing_printer_message(name: &str) -> String {
@@ -925,7 +1085,16 @@ fn remember_kick(db: &Db, error: Option<&str>) {
     });
 }
 
-fn status_row(db: &Db) -> (Option<i64>, Option<String>, Option<i64>, Option<i64>, Option<String>, Option<i64>) {
+fn status_row(
+    db: &Db,
+) -> (
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+) {
     db.read(|conn| {
         conn.query_row(
             "SELECT last_ok_at, last_error, last_error_at, last_kick_ok_at, last_kick_error, last_kick_attempt_at
@@ -963,14 +1132,22 @@ fn probe_tcp(address: &str) -> Result<(), String> {
 
 fn finish_probe(
     settings: PrinterSettings,
-    history: (Option<i64>, Option<String>, Option<i64>, Option<i64>, Option<String>, Option<i64>),
+    history: (
+        Option<i64>,
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+        Option<i64>,
+    ),
     reachable: bool,
     reach_error: Option<String>,
     printer_status: &str,
     driver: Option<String>,
     port: Option<String>,
 ) -> PrinterProbe {
-    let drawer_connection = crate::drawer_manager::normalize_connection(&settings.drawer_connection).to_string();
+    let drawer_connection =
+        crate::drawer_manager::normalize_connection(&settings.drawer_connection).to_string();
     let drawer_status = crate::drawer_manager::status_label(&settings).to_string();
     let drawer_controller_kind = settings.drawer_controller_kind.clone();
     PrinterProbe {
@@ -1000,9 +1177,12 @@ fn finish_probe(
         auto_discover: settings.auto_discover,
         model: settings.saved_model.clone(),
         driver_version: None,
-        print_transport: crate::printer_discovery::select_transport(&settings.saved_driver, &settings.saved_port)
-            .as_str()
-            .to_string(),
+        print_transport: crate::printer_discovery::select_transport(
+            &settings.saved_driver,
+            &settings.saved_port,
+        )
+        .as_str()
+        .to_string(),
         capabilities: String::new(),
         diagnostic: last_diagnostic(),
         drawer_profile: settings.drawer_profile.clone(),
@@ -1080,7 +1260,12 @@ fn spooler_trace() -> &'static std::sync::Mutex<SpoolerTrace> {
     TRACE.get_or_init(|| std::sync::Mutex::new(empty_trace()))
 }
 
-pub fn note_spooler_trace(job_id: Option<i32>, bytes_accepted: Option<usize>, windows_error: Option<u32>, write_printer: bool) {
+pub fn note_spooler_trace(
+    job_id: Option<i32>,
+    bytes_accepted: Option<usize>,
+    windows_error: Option<u32>,
+    write_printer: bool,
+) {
     if let Ok(mut trace) = spooler_trace().lock() {
         *trace = SpoolerTrace {
             job_id,
@@ -1092,7 +1277,10 @@ pub fn note_spooler_trace(job_id: Option<i32>, bytes_accepted: Option<usize>, wi
 }
 
 fn take_spooler_trace() -> SpoolerTrace {
-    spooler_trace().lock().map(|mut trace| std::mem::replace(&mut *trace, empty_trace())).unwrap_or_else(|_| empty_trace())
+    spooler_trace()
+        .lock()
+        .map(|mut trace| std::mem::replace(&mut *trace, empty_trace()))
+        .unwrap_or_else(|_| empty_trace())
 }
 
 pub fn executable_sha256() -> String {
@@ -1149,7 +1337,8 @@ fn store_diagnostic(diagnostic: PrintDiagnostic) {
 pub fn refresh_discovery(db: &Db) -> Result<crate::printer_discovery::DiscoveryDecision, String> {
     use crate::printer_discovery::{decide, Discovered, SavedPrinter};
     let settings = load(db)?;
-    if settings.transport == "tcp" || settings.transport == "serial" || settings.transport == "ble" {
+    if settings.transport == "tcp" || settings.transport == "serial" || settings.transport == "ble"
+    {
         return Ok(DiscoveryKept::tcp(&settings));
     }
     let queues = known_windows_printers().unwrap_or_default();
@@ -1216,7 +1405,11 @@ impl DiscoveryKept {
     }
 }
 
-fn annotate(mut probe: PrinterProbe, decision: &crate::printer_discovery::DiscoveryDecision, queue: Option<&InstalledPrinter>) -> PrinterProbe {
+fn annotate(
+    mut probe: PrinterProbe,
+    decision: &crate::printer_discovery::DiscoveryDecision,
+    queue: Option<&InstalledPrinter>,
+) -> PrinterProbe {
     probe.discovery_outcome = decision.outcome.clone();
     probe.previous_address = decision.previous_address.clone();
     probe.model = decision.model.clone();
@@ -1227,14 +1420,22 @@ fn annotate(mut probe: PrinterProbe, decision: &crate::printer_discovery::Discov
         probe.connection = queue.connection.clone();
         probe.driver = Some(queue.driver.clone());
         probe.port = Some(queue.port.clone());
-        probe.model = if queue.driver.is_empty() { decision.model.clone() } else { queue.driver.clone() };
+        probe.model = if queue.driver.is_empty() {
+            decision.model.clone()
+        } else {
+            queue.driver.clone()
+        };
         probe.print_transport = queue.print_transport.clone();
         probe.capabilities = queue.capabilities.clone();
         if !queue.driver_version.is_empty() {
             probe.driver_version = Some(queue.driver_version.clone());
         }
     } else if probe.printer_status == "missing" || probe.printer_status == "not_configured" {
-        probe.compatibility = if probe.configured { "not_found".into() } else { "unsupported".into() };
+        probe.compatibility = if probe.configured {
+            "not_found".into()
+        } else {
+            "unsupported".into()
+        };
         probe.supports_drawer_kick = false;
     }
     probe
@@ -1247,7 +1448,11 @@ pub fn probe(db: &Db) -> Result<PrinterProbe, String> {
     let settings = load(db)?;
     let history = status_row(db);
     if settings.transport == "none" {
-        return Ok(annotate(finish_probe(settings, history, false, None, "not_configured", None, None), &decision, None));
+        return Ok(annotate(
+            finish_probe(settings, history, false, None, "not_configured", None, None),
+            &decision,
+            None,
+        ));
     }
     if settings.transport == "tcp" {
         let reach = probe_tcp(&settings.address);
@@ -1256,7 +1461,11 @@ pub fn probe(db: &Db) -> Result<PrinterProbe, String> {
             settings,
             history,
             ok,
-            if ok { Some(crate::printer_profile::TCP_OPEN_NOTICE.into()) } else { reach.err() },
+            if ok {
+                Some(crate::printer_profile::TCP_OPEN_NOTICE.into())
+            } else {
+                reach.err()
+            },
             if ok { "candidate" } else { "unavailable" },
             None,
             None,
@@ -1284,7 +1493,11 @@ pub fn probe(db: &Db) -> Result<PrinterProbe, String> {
         probe.compatibility = "candidate".into();
         probe.supports_drawer_kick = false;
         probe.print_transport = "escpos".into();
-        probe.connection = if kind == "serial" { "Serial".into() } else { "Bluetooth Classic".into() };
+        probe.connection = if kind == "serial" {
+            "Serial".into()
+        } else {
+            "Bluetooth Classic".into()
+        };
         probe.capabilities = crate::printer_profile::serial_capability(&kind).into();
         return Ok(annotate(probe, &decision, None));
     }
@@ -1359,7 +1572,10 @@ pub fn probe(db: &Db) -> Result<PrinterProbe, String> {
         } else if !queue.openable {
             crate::printer_discovery::QUEUE_CLOSED.to_string()
         } else {
-            format!("Windows printer \"{}\" is unavailable ({}).", queue.name, queue.status_label)
+            format!(
+                "Windows printer \"{}\" is unavailable ({}).",
+                queue.name, queue.status_label
+            )
         };
         return Ok(annotate(
             finish_probe(
@@ -1390,7 +1606,10 @@ pub fn probe(db: &Db) -> Result<PrinterProbe, String> {
     } else {
         (
             "candidate",
-            Some(crate::printer_discovery::candidate_notice(&queue.name, &queue.driver)),
+            Some(crate::printer_discovery::candidate_notice(
+                &queue.name,
+                &queue.driver,
+            )),
         )
     };
     let explicit = settings.protocol.clone();
@@ -1408,11 +1627,19 @@ pub fn probe(db: &Db) -> Result<PrinterProbe, String> {
         &decision,
         Some(&queue),
     );
-    let selected = crate::printer_discovery::select_output(&queue.driver, &queue.port, &queue.default_datatype, &explicit);
+    let selected = crate::printer_discovery::select_output(
+        &queue.driver,
+        &queue.port,
+        &queue.default_datatype,
+        &explicit,
+    );
     if selected != crate::printer_discovery::PrintTransport::None {
         probe.print_transport = selected.as_str().into();
     }
-    if explicit == "escpos" && selected == crate::printer_discovery::PrintTransport::EscPos && queue.compatibility != "compatible" {
+    if explicit == "escpos"
+        && selected == crate::printer_discovery::PrintTransport::EscPos
+        && queue.compatibility != "compatible"
+    {
         let pulse_ready = crate::cash_drawer::require_pulse(
             &saved_for_drawer,
             Some(crate::cash_drawer::KickHost {
@@ -1492,12 +1719,20 @@ pub fn escpos_raster(job: &RasterJob, copies: u32, kick: &[u8]) -> Result<Vec<u8
 
 /// 58 mm is 384 dots and 32 columns. 80 mm is 576 dots and 48 columns.
 pub fn canonical_paper_dots(dots: u32) -> u32 {
-    if dots <= 384 { 384 } else { 576 }
+    if dots <= 384 {
+        384
+    } else {
+        576
+    }
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn paper_columns(paper_dots: u32) -> u32 {
-    if canonical_paper_dots(paper_dots) == 384 { 32 } else { 48 }
+    if canonical_paper_dots(paper_dots) == 384 {
+        32
+    } else {
+        48
+    }
 }
 
 /// Width that will be printed. The saved roll wins: a wider raster scales down to it,
@@ -1564,7 +1799,12 @@ pub fn scale_packed_box(
 
 /// Nearest-neighbour widen. A 384-dot slip on 80 mm paper fills 576 dots instead of sitting on the left.
 #[cfg_attr(not(test), allow(dead_code))]
-pub fn scale_packed_nearest(data: &[u8], src_w: u32, dst_w: u32, height: u32) -> Result<Vec<u8>, String> {
+pub fn scale_packed_nearest(
+    data: &[u8],
+    src_w: u32,
+    dst_w: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
     scale_packed_box(data, src_w, height, dst_w, height)
 }
 
@@ -1591,7 +1831,8 @@ pub fn header_raster_rows(data: &[u8], width: u32, height: u32) -> u32 {
     let mut end = 1u32;
     for row in 0..cap {
         let start = row as usize * row_bytes;
-        let ink = start + row_bytes <= data.len() && data[start..start + row_bytes].iter().any(|byte| *byte != 0);
+        let ink = start + row_bytes <= data.len()
+            && data[start..start + row_bytes].iter().any(|byte| *byte != 0);
         if ink {
             seen_ink = true;
             white = 0;
@@ -1692,7 +1933,9 @@ pub fn escpos_band_rows(bytes: &[u8]) -> Vec<u32> {
 
 /// True when a feed command appears before the first raster or the first printable character.
 pub fn leading_feed(bytes: &[u8]) -> bool {
-    let image = bytes.windows(4).position(|window| window == [0x1d, b'v', b'0', 0]);
+    let image = bytes
+        .windows(4)
+        .position(|window| window == [0x1d, b'v', b'0', 0]);
     let text = bytes.iter().position(|byte| byte.is_ascii_alphanumeric());
     let end = match (image, text) {
         (Some(image), Some(text)) => image.min(text),
@@ -1700,7 +1943,9 @@ pub fn leading_feed(bytes: &[u8]) -> bool {
         (None, Some(text)) => text,
         (None, None) => bytes.len(),
     };
-    bytes[..end].windows(2).any(|window| window == [0x1b, b'd'] || window == [0x1b, b'J'])
+    bytes[..end]
+        .windows(2)
+        .any(|window| window == [0x1b, b'd'] || window == [0x1b, b'J'])
 }
 
 pub fn describe_escpos(bytes: &[u8]) -> String {
@@ -1741,7 +1986,10 @@ pub fn ink_span(data: &[u8], width: u32, height: u32) -> (u32, Option<u32>, Opti
     let mut last = None;
     for row in 0..height {
         let start = (row * row_bytes) as usize;
-        if data[start..start + row_bytes as usize].iter().any(|byte| *byte != 0) {
+        if data[start..start + row_bytes as usize]
+            .iter()
+            .any(|byte| *byte != 0)
+        {
             if first.is_none() {
                 first = Some(row);
             }
@@ -1759,7 +2007,10 @@ pub fn failure_class(message: &str) -> &'static str {
         "payload"
     } else if folded.contains("timeout") {
         "timeout"
-    } else if folded.contains("spooler") || folded.contains("windows error") || folded.contains("did not accept") {
+    } else if folded.contains("spooler")
+        || folded.contains("windows error")
+        || folded.contains("did not accept")
+    {
         "spooler"
     } else if folded.contains("unreachable")
         || folded.contains("connection ended")
@@ -1773,11 +2024,20 @@ pub fn failure_class(message: &str) -> &'static str {
 }
 
 pub fn submission_outcome(submitted: bool, error: Option<&str>) -> &'static str {
-    if submitted { "submitted" } else { failure_class(error.unwrap_or("")) }
+    if submitted {
+        "submitted"
+    } else {
+        failure_class(error.unwrap_or(""))
+    }
 }
 
 /// `ok` is the WritePrinter return. A short write is a spooler failure even when the call returns success.
-pub fn spooler_accept(ok: bool, written: u32, length: usize, windows_error: u32) -> Result<usize, String> {
+pub fn spooler_accept(
+    ok: bool,
+    written: u32,
+    length: usize,
+    windows_error: u32,
+) -> Result<usize, String> {
     if ok && written as usize == length {
         return Ok(written as usize);
     }
@@ -1787,18 +2047,25 @@ pub fn spooler_accept(ok: bool, written: u32, length: usize, windows_error: u32)
 }
 
 pub fn send(settings: &PrinterSettings, bytes: &[u8]) -> Result<(), String> {
-    let adapter = crate::printer_profile::adapter_for(&settings.transport, &settings.connection_kind);
+    let adapter =
+        crate::printer_profile::adapter_for(&settings.transport, &settings.connection_kind);
     match adapter {
         crate::printer_profile::Adapter::NetworkTcp => send_tcp(&settings.address, bytes),
-        crate::printer_profile::Adapter::WindowsSpooler | crate::printer_profile::Adapter::UsbViaSpooler => {
-            send_spooler(&settings.address, bytes)
-        }
-        crate::printer_profile::Adapter::BluetoothClassic | crate::printer_profile::Adapter::SerialCom => {
+        crate::printer_profile::Adapter::WindowsSpooler
+        | crate::printer_profile::Adapter::UsbViaSpooler => send_spooler(&settings.address, bytes),
+        crate::printer_profile::Adapter::BluetoothClassic
+        | crate::printer_profile::Adapter::SerialCom => {
             send_serial(&settings.address, &settings.connection_kind, bytes)
         }
-        crate::printer_profile::Adapter::BluetoothBle => Err(crate::printer_profile::BLE_UNSUPPORTED.into()),
-        crate::printer_profile::Adapter::Vendor => Err(crate::printer_profile::NO_VENDOR_ADAPTER.into()),
-        crate::printer_profile::Adapter::None => Err("No receipt printer is configured. Open Register settings to add one.".into()),
+        crate::printer_profile::Adapter::BluetoothBle => {
+            Err(crate::printer_profile::BLE_UNSUPPORTED.into())
+        }
+        crate::printer_profile::Adapter::Vendor => {
+            Err(crate::printer_profile::NO_VENDOR_ADAPTER.into())
+        }
+        crate::printer_profile::Adapter::None => {
+            Err("No receipt printer is configured. Open Register settings to add one.".into())
+        }
     }
 }
 
@@ -1844,10 +2111,17 @@ fn send_serial(port: &str, connection_kind: &str, bytes: &[u8]) -> Result<(), St
 }
 
 #[cfg(windows)]
-fn open_serial(port: &str, connection_kind: &str) -> Result<windows_sys::Win32::Foundation::HANDLE, String> {
+fn open_serial(
+    port: &str,
+    connection_kind: &str,
+) -> Result<windows_sys::Win32::Foundation::HANDLE, String> {
     use windows_sys::Win32::Devices::Communication::{SetCommTimeouts, COMMTIMEOUTS};
-    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, OPEN_EXISTING};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ATTRIBUTE_NORMAL, OPEN_EXISTING,
+    };
 
     let path = format!(r"\\.\{port}");
     let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
@@ -1863,7 +2137,10 @@ fn open_serial(port: &str, connection_kind: &str) -> Result<windows_sys::Win32::
         )
     };
     if handle == INVALID_HANDLE_VALUE || handle.is_null() {
-        return Err(crate::printer_profile::serial_open_error(connection_kind, port));
+        return Err(crate::printer_profile::serial_open_error(
+            connection_kind,
+            port,
+        ));
     }
     let timeouts = COMMTIMEOUTS {
         ReadIntervalTimeout: 50,
@@ -1875,19 +2152,32 @@ fn open_serial(port: &str, connection_kind: &str) -> Result<windows_sys::Win32::
     let armed = unsafe { SetCommTimeouts(handle, &timeouts) };
     if armed == 0 {
         unsafe { CloseHandle(handle) };
-        return Err(crate::printer_profile::serial_timeout_error(connection_kind, port));
+        return Err(crate::printer_profile::serial_timeout_error(
+            connection_kind,
+            port,
+        ));
     }
     Ok(handle)
 }
 
 #[cfg(windows)]
-fn write_serial(handle: windows_sys::Win32::Foundation::HANDLE, connection_kind: &str, bytes: &[u8]) -> Result<(), String> {
+fn write_serial(
+    handle: windows_sys::Win32::Foundation::HANDLE,
+    connection_kind: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::Storage::FileSystem::WriteFile;
 
     let result = unsafe {
         let mut written = 0u32;
-        let ok = WriteFile(handle, bytes.as_ptr(), bytes.len() as u32, &mut written, std::ptr::null_mut());
+        let ok = WriteFile(
+            handle,
+            bytes.as_ptr(),
+            bytes.len() as u32,
+            &mut written,
+            std::ptr::null_mut(),
+        );
         CloseHandle(handle);
         if ok == 0 || written as usize != bytes.len() {
             Err(crate::printer_profile::serial_write_error(connection_kind))
@@ -1900,7 +2190,10 @@ fn write_serial(handle: windows_sys::Win32::Foundation::HANDLE, connection_kind:
 
 #[cfg(not(windows))]
 fn open_serial(port: &str, connection_kind: &str) -> Result<(), String> {
-    Err(crate::printer_profile::serial_platform_error(connection_kind, port))
+    Err(crate::printer_profile::serial_platform_error(
+        connection_kind,
+        port,
+    ))
 }
 
 #[cfg(not(windows))]
@@ -1941,7 +2234,10 @@ fn bluetooth_com_names() -> Vec<(String, String)> {
         RegCloseKey, RegEnumValueW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ,
     };
 
-    let path: Vec<u16> = "HARDWARE\\DEVICEMAP\\SERIALCOMM".encode_utf16().chain(std::iter::once(0)).collect();
+    let path: Vec<u16> = "HARDWARE\\DEVICEMAP\\SERIALCOMM"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let mut key: HKEY = std::ptr::null_mut();
     let opened = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.as_ptr(), 0, KEY_READ, &mut key) };
     if opened != 0 || key.is_null() {
@@ -2059,7 +2355,9 @@ fn write_spooler(name: &str, bytes: &[u8]) -> Result<(), String> {
             if job == 0 {
                 let code = GetLastError();
                 note_spooler_trace(None, None, Some(code), true);
-                return Err(format!("The spooler refused the print job. Windows error {code}."));
+                return Err(format!(
+                    "The spooler refused the print job. Windows error {code}."
+                ));
             }
             StartPagePrinter(handle);
             let mut written = 0u32;
@@ -2071,8 +2369,17 @@ fn write_spooler(name: &str, bytes: &[u8]) -> Result<(), String> {
             );
             EndPagePrinter(handle);
             EndDocPrinter(handle);
-            let code = if ok == 0 || written as usize != bytes.len() { GetLastError() } else { 0 };
-            note_spooler_trace(Some(job as i32), Some(written as usize), if code == 0 { None } else { Some(code) }, true);
+            let code = if ok == 0 || written as usize != bytes.len() {
+                GetLastError()
+            } else {
+                0
+            };
+            note_spooler_trace(
+                Some(job as i32),
+                Some(written as usize),
+                if code == 0 { None } else { Some(code) },
+                true,
+            );
             spooler_accept(ok != 0, written, bytes.len(), code).map(|_| ())
         })();
         ClosePrinter(handle);
@@ -2146,7 +2453,8 @@ pub fn format_driver_version(value: u64) -> String {
 #[cfg(windows)]
 fn inspect_queue(name: &str) -> QueueInspection {
     use windows_sys::Win32::Graphics::Printing::{
-        ClosePrinter, GetPrinterDriverW, GetPrinterW, OpenPrinterW, DRIVER_INFO_6W, PRINTER_HANDLE, PRINTER_INFO_7W,
+        ClosePrinter, GetPrinterDriverW, GetPrinterW, OpenPrinterW, DRIVER_INFO_6W, PRINTER_HANDLE,
+        PRINTER_INFO_7W,
     };
 
     fn read_block(fill: impl Fn(*mut u8, u32, *mut u32) -> i32) -> Option<Vec<u8>> {
@@ -2174,9 +2482,11 @@ fn inspect_queue(name: &str) -> QueueInspection {
                 driver_version: String::new(),
             };
         }
-        let driver = read_block(|buffer, size, needed| GetPrinterDriverW(handle, std::ptr::null(), 6, buffer, size, needed))
-            .filter(|buffer| buffer.len() >= std::mem::size_of::<DRIVER_INFO_6W>())
-            .map(|buffer| std::ptr::read_unaligned(buffer.as_ptr() as *const DRIVER_INFO_6W));
+        let driver = read_block(|buffer, size, needed| {
+            GetPrinterDriverW(handle, std::ptr::null(), 6, buffer, size, needed)
+        })
+        .filter(|buffer| buffer.len() >= std::mem::size_of::<DRIVER_INFO_6W>())
+        .map(|buffer| std::ptr::read_unaligned(buffer.as_ptr() as *const DRIVER_INFO_6W));
         let (manufacturer, datatype, driver_version) = driver
             .map(|info| {
                 (
@@ -2186,13 +2496,14 @@ fn inspect_queue(name: &str) -> QueueInspection {
                 )
             })
             .unwrap_or_default();
-        let identity = read_block(|buffer, size, needed| GetPrinterW(handle, 7, buffer, size, needed))
-            .filter(|buffer| buffer.len() >= std::mem::size_of::<PRINTER_INFO_7W>())
-            .map(|buffer| {
-                let info = std::ptr::read_unaligned(buffer.as_ptr() as *const PRINTER_INFO_7W);
-                wide_text(info.pszObjectGUID)
-            })
-            .unwrap_or_default();
+        let identity =
+            read_block(|buffer, size, needed| GetPrinterW(handle, 7, buffer, size, needed))
+                .filter(|buffer| buffer.len() >= std::mem::size_of::<PRINTER_INFO_7W>())
+                .map(|buffer| {
+                    let info = std::ptr::read_unaligned(buffer.as_ptr() as *const PRINTER_INFO_7W);
+                    wide_text(info.pszObjectGUID)
+                })
+                .unwrap_or_default();
         ClosePrinter(handle);
         QueueInspection {
             manufacturer,
@@ -2213,15 +2524,38 @@ fn enumerate_windows_printers(inspect: bool) -> Result<Vec<InstalledPrinter>, St
     let mut printers = unsafe {
         let mut needed = 0u32;
         let mut returned = 0u32;
-        EnumPrintersW(FLAGS, std::ptr::null(), 2, std::ptr::null_mut(), 0, &mut needed, &mut returned);
+        EnumPrintersW(
+            FLAGS,
+            std::ptr::null(),
+            2,
+            std::ptr::null_mut(),
+            0,
+            &mut needed,
+            &mut returned,
+        );
         if needed == 0 {
             return Ok(Vec::new());
         }
         let mut buffer = vec![0u8; needed as usize];
-        if EnumPrintersW(FLAGS, std::ptr::null(), 2, buffer.as_mut_ptr(), needed, &mut needed, &mut returned) == 0 {
-            return Err(format!("Windows could not list printers ({}).", GetLastError()));
+        if EnumPrintersW(
+            FLAGS,
+            std::ptr::null(),
+            2,
+            buffer.as_mut_ptr(),
+            needed,
+            &mut needed,
+            &mut returned,
+        ) == 0
+        {
+            return Err(format!(
+                "Windows could not list printers ({}).",
+                GetLastError()
+            ));
         }
-        let rows = std::slice::from_raw_parts(buffer.as_ptr() as *const PRINTER_INFO_2W, returned as usize);
+        let rows = std::slice::from_raw_parts(
+            buffer.as_ptr() as *const PRINTER_INFO_2W,
+            returned as usize,
+        );
         let mut seen = std::collections::HashSet::new();
         let mut raw_rows = Vec::with_capacity(rows.len());
         for row in rows {
@@ -2254,7 +2588,9 @@ fn enumerate_windows_printers(inspect: bool) -> Result<Vec<InstalledPrinter>, St
             row.driver_version = inspected.driver_version;
         }
     }
-    Ok(dedupe_printers(printers.iter().filter_map(map_enumerated_queue).collect()))
+    Ok(dedupe_printers(
+        printers.iter().filter_map(map_enumerated_queue).collect(),
+    ))
 }
 
 #[cfg(not(windows))]
@@ -2280,7 +2616,8 @@ fn resolve_print(settings: &PrinterSettings) -> Result<ResolvedPrint, String> {
             transport: crate::printer_discovery::PrintTransport::EscPos,
             queue: settings.address.trim().to_string(),
             driver: "Network".into(),
-            port: crate::printer_profile::tcp_endpoint(&settings.address).unwrap_or_else(|_| "9100".into()),
+            port: crate::printer_profile::tcp_endpoint(&settings.address)
+                .unwrap_or_else(|_| "9100".into()),
         }),
         "serial" => Ok(ResolvedPrint {
             transport: crate::printer_discovery::PrintTransport::EscPos,
@@ -2298,7 +2635,10 @@ fn resolve_print(settings: &PrinterSettings) -> Result<ResolvedPrint, String> {
             let queue = find_queue(&settings.address, &queues)
                 .cloned()
                 .ok_or_else(|| crate::printer_discovery::MISSING_QUEUE.to_string())?;
-            if queue.availability == "virtual" || queue.compatibility == "unsupported" || queue.print_transport == "none" {
+            if queue.availability == "virtual"
+                || queue.compatibility == "unsupported"
+                || queue.print_transport == "none"
+            {
                 return Err(crate::printer_discovery::UNSUPPORTED_METHOD.into());
             }
             if queue.availability == "offline" {
@@ -2323,7 +2663,9 @@ fn resolve_print(settings: &PrinterSettings) -> Result<ResolvedPrint, String> {
                 port: queue.port,
             })
         }
-        "none" => Err("No receipt printer is configured. Open Register settings to add one.".into()),
+        "none" => {
+            Err("No receipt printer is configured. Open Register settings to add one.".into())
+        }
         _ => Err("Unknown printer connection.".into()),
     }
 }
@@ -2378,13 +2720,26 @@ fn record_print(
         native_error: error.map(str::to_string),
         stages: vec![
             stage("Printer discovered", "passed"),
-            stage("Queue opened", if submitted { "passed" } else { "unverified" }),
+            stage(
+                "Queue opened",
+                if submitted { "passed" } else { "unverified" },
+            ),
             stage("Printer profile identified", profile),
-            stage("Invoice data loaded", if job.line_count > 0 || !job.document_number.is_empty() { "passed" } else { "not_run" }),
+            stage(
+                "Invoice data loaded",
+                if job.line_count > 0 || !job.document_number.is_empty() {
+                    "passed"
+                } else {
+                    "not_run"
+                },
+            ),
             stage("Printable content generated", "passed"),
             stage("Payload validated", "passed"),
             stage("Print transport selected", "passed"),
-            stage("Print job submitted", if submitted { "passed" } else { "failed" }),
+            stage(
+                "Print job submitted",
+                if submitted { "passed" } else { "failed" },
+            ),
             stage("Physical text verified", "not_run"),
         ],
         row_bytes,
@@ -2394,7 +2749,11 @@ fn record_print(
         text_bytes: job.plain_text.len(),
         command_summary: summary.to_string(),
         bytes_submitted: payload_bytes,
-        bytes_accepted: if trace.write_printer { trace.bytes_accepted } else { None },
+        bytes_accepted: if trace.write_printer {
+            trace.bytes_accepted
+        } else {
+            None
+        },
         outcome: submission_outcome(submitted, error).into(),
         executable_sha256: executable_sha256(),
         spooler_job_id: trace.job_id,
@@ -2412,7 +2771,8 @@ pub fn print_raster(db: &Db, job: &RasterJob) -> Result<(), String> {
     let resolved = match resolve_print(&settings) {
         Ok(resolved) => resolved,
         Err(message) => {
-            let (row_bytes, first_ink_row, last_ink_row) = ink_span(&job.data, job.width, job.height);
+            let (row_bytes, first_ink_row, last_ink_row) =
+                ink_span(&job.data, job.width, job.height);
             store_diagnostic(PrintDiagnostic {
                 recorded_at: now_secs(),
                 document_number: job.document_number.clone(),
@@ -2468,7 +2828,13 @@ pub fn print_raster(db: &Db, job: &RasterJob) -> Result<(), String> {
         Vec::new()
     };
     let planned = if job.kick_drawer && !sample_document(&job.document_number) {
-        plan_drawer_kick(&settings, &queues, now, LAST_KICK_AT.load(Ordering::Relaxed)).ok()
+        plan_drawer_kick(
+            &settings,
+            &queues,
+            now,
+            LAST_KICK_AT.load(Ordering::Relaxed),
+        )
+        .ok()
     } else {
         None
     };
@@ -2504,52 +2870,82 @@ pub fn print_raster(db: &Db, job: &RasterJob) -> Result<(), String> {
     PRINTING.store(true, Ordering::Relaxed);
     let result = match resolved.transport {
         crate::printer_discovery::PrintTransport::EscPos => {
-            let payload_type = if plain_text_has_ascii(&printable.plain_text) { "escpos-hybrid" } else { "escpos" };
+            let payload_type = if plain_text_has_ascii(&printable.plain_text) {
+                "escpos-hybrid"
+            } else {
+                "escpos"
+            };
             let built = if payload_type == "escpos" {
                 escpos_raster(&printable, settings.copies, kick)
             } else {
-                escpos_hybrid_receipt(&printable, settings.copies, if kicking { kick } else { &[] })
+                escpos_hybrid_receipt(
+                    &printable,
+                    settings.copies,
+                    if kicking { kick } else { &[] },
+                )
             };
             match built {
-            Ok(bytes) => {
-                if !crate::printer_gdi::graphics_precede_cut(&bytes) {
-                    let message = crate::printer_discovery::RENDER_FAILED.to_string();
-                    record_print(&printable, &resolved, bytes.len(), payload_type, false, Some(&message), &describe_escpos(&bytes));
-                    Err(message)
-                } else {
-                    let summary = describe_escpos(&bytes);
-                    let sent = send(&settings, &bytes);
+                Ok(bytes) => {
+                    if !crate::printer_gdi::graphics_precede_cut(&bytes) {
+                        let message = crate::printer_discovery::RENDER_FAILED.to_string();
+                        record_print(
+                            &printable,
+                            &resolved,
+                            bytes.len(),
+                            payload_type,
+                            false,
+                            Some(&message),
+                            &describe_escpos(&bytes),
+                        );
+                        Err(message)
+                    } else {
+                        let summary = describe_escpos(&bytes);
+                        let sent = send(&settings, &bytes);
+                        record_print(
+                            &printable,
+                            &resolved,
+                            bytes.len(),
+                            payload_type,
+                            sent.is_ok(),
+                            sent.as_ref().err().map(String::as_str),
+                            &summary,
+                        );
+                        sent
+                    }
+                }
+                Err(message) => {
                     record_print(
                         &printable,
                         &resolved,
-                        bytes.len(),
+                        0,
                         payload_type,
-                        sent.is_ok(),
-                        sent.as_ref().err().map(String::as_str),
-                        &summary,
+                        false,
+                        Some(&message),
+                        "ESC/POS payload was not built.",
                     );
-                    sent
+                    Err(message)
                 }
             }
-            Err(message) => {
-                record_print(&printable, &resolved, 0, payload_type, false, Some(&message), "ESC/POS payload was not built.");
-                Err(message)
-            }
         }
-        },
         crate::printer_discovery::PrintTransport::WindowsGdi => {
             let text_only = crate::printer_discovery::is_text_only_driver(&resolved.driver);
             let (payload_bytes, payload_type, summary, sent) = if text_only {
                 let text = printable.plain_text.trim();
                 let sent = if text.is_empty() {
-                    Err("This printer only prints text, and this receipt had no text to send.".into())
+                    Err(
+                        "This printer only prints text, and this receipt had no text to send."
+                            .into(),
+                    )
                 } else {
                     send_gdi_text(&resolved.queue, text, settings.copies, printable.width)
                 };
                 (
                     printable.plain_text.len(),
                     "text",
-                    format!("GDI text, {} characters. No raster and no drawer pulse.", printable.plain_text.len()),
+                    format!(
+                        "GDI text, {} characters. No raster and no drawer pulse.",
+                        printable.plain_text.len()
+                    ),
                     sent,
                 )
             } else {
@@ -2581,7 +2977,15 @@ pub fn print_raster(db: &Db, job: &RasterJob) -> Result<(), String> {
         }
         crate::printer_discovery::PrintTransport::None => {
             let message = crate::printer_discovery::UNSUPPORTED_METHOD.to_string();
-            record_print(&printable, &resolved, 0, "rejected", false, Some(&message), "No payload was built.");
+            record_print(
+                &printable,
+                &resolved,
+                0,
+                "rejected",
+                false,
+                Some(&message),
+                "No payload was built.",
+            );
             Err(message)
         }
     };
@@ -2619,13 +3023,20 @@ fn send_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> Result
     std::thread::Builder::new()
         .name("receipt-gdi-text".into())
         .spawn(move || {
-            let _ = sender.send(crate::printer_gdi::print_gdi_text(&owned_name, &owned_text, copies, paper_dots));
+            let _ = sender.send(crate::printer_gdi::print_gdi_text(
+                &owned_name,
+                &owned_text,
+                copies,
+                paper_dots,
+            ));
         })
         .map_err(|err| err.to_string())?;
     match receiver.recv_timeout(SPOOLER_TIMEOUT) {
         Ok(result) => result,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(spooler_timeout_message().into()),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err("The printer connection ended before a result.".into()),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err("The printer connection ended before a result.".into())
+        }
     }
 }
 
@@ -2651,25 +3062,37 @@ fn send_gdi(name: &str, job: &RasterJob, copies: u32) -> Result<(), String> {
     std::thread::Builder::new()
         .name("receipt-gdi".into())
         .spawn(move || {
-            let _ = sender.send(crate::printer_gdi::print_gdi(&owned_name, width, height, &data, copies));
+            let _ = sender.send(crate::printer_gdi::print_gdi(
+                &owned_name,
+                width,
+                height,
+                &data,
+                copies,
+            ));
         })
         .map_err(|err| err.to_string())?;
     match receiver.recv_timeout(SPOOLER_TIMEOUT) {
         Ok(result) => result,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(spooler_timeout_message().into()),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err("The printer connection ended before a result.".into()),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err("The printer connection ended before a result.".into())
+        }
     }
 }
 
 pub fn kick_drawer(db: &Db) -> Result<(), String> {
     let _ = refresh_discovery(db);
     let settings = load(db)?;
-    if crate::drawer_manager::route(&settings.drawer_connection) == crate::drawer_manager::KickRoute::Off {
+    if crate::drawer_manager::route(&settings.drawer_connection)
+        == crate::drawer_manager::KickRoute::Off
+    {
         let message = "Cash drawer is off for this register.";
         remember_kick(db, Some(message));
         return Err(message.into());
     }
-    if crate::drawer_manager::route(&settings.drawer_connection) == crate::drawer_manager::KickRoute::Separate {
+    if crate::drawer_manager::route(&settings.drawer_connection)
+        == crate::drawer_manager::KickRoute::Separate
+    {
         let now = now_secs();
         let message = match crate::drawer_manager::plan_separate(&settings, now, LAST_KICK_AT.load(Ordering::Relaxed)) {
             Ok(()) => "No verified independent drawer command is installed. AxizPOS will not send a pulse.".to_string(),
@@ -2684,7 +3107,12 @@ pub fn kick_drawer(db: &Db) -> Result<(), String> {
     } else {
         Vec::new()
     };
-    let plan = match plan_drawer_kick(&settings, &queues, now, LAST_KICK_AT.load(Ordering::Relaxed)) {
+    let plan = match plan_drawer_kick(
+        &settings,
+        &queues,
+        now,
+        LAST_KICK_AT.load(Ordering::Relaxed),
+    ) {
         Ok(plan) => plan,
         Err(message) => {
             if settings.transport != "none" {
@@ -2732,18 +3160,29 @@ fn watch_printers(app: &tauri::AppHandle, db: &Db) -> Result<(), String> {
     let mut printer = PRINTER_HANDLE::default();
     unsafe {
         if OpenPrinterW(std::ptr::null(), &mut printer, std::ptr::null()) == 0 {
-            return Err(format!("The local print server could not be opened ({}).", GetLastError()));
+            return Err(format!(
+                "The local print server could not be opened ({}).",
+                GetLastError()
+            ));
         }
         let notify = FindFirstPrinterChangeNotification(printer, 0x0000_00FF, 0, std::ptr::null());
         if notify.is_null() || notify == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
             ClosePrinter(printer);
-            return Err(format!("Printer change notifications could not start ({}).", GetLastError()));
+            return Err(format!(
+                "Printer change notifications could not start ({}).",
+                GetLastError()
+            ));
         }
         loop {
             let waited = WaitForSingleObject(notify, 30_000);
             if waited == WAIT_OBJECT_0 {
                 let mut change = 0u32;
-                FindNextPrinterChangeNotification(notify, &mut change, std::ptr::null_mut(), std::ptr::null_mut());
+                FindNextPrinterChangeNotification(
+                    notify,
+                    &mut change,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                );
                 let _ = refresh_discovery(db);
                 let _ = app.emit("printer-hardware-change", ());
             } else if waited != WAIT_TIMEOUT {
@@ -2853,8 +3292,15 @@ mod tests {
         let mut right_edge = vec![0u8; 2];
         right_edge[1] = 0x01;
         let shrunk = scale_packed_nearest(&right_edge, 16, 8, 1).unwrap();
-        assert!(black_pixels(&shrunk) > 0, "shrinking must not produce a blank row");
-        assert_eq!(shrunk[0] & 0x01, 0x01, "the rightmost source pixel stays inside the narrower row");
+        assert!(
+            black_pixels(&shrunk) > 0,
+            "shrinking must not produce a blank row"
+        );
+        assert_eq!(
+            shrunk[0] & 0x01,
+            0x01,
+            "the rightmost source pixel stays inside the narrower row"
+        );
         let mut block = vec![0u8; 2 * 4];
         block[3 * 2 + 1] = 0x01;
         let boxed = scale_packed_box(&block, 16, 4, 8, fitted_print_height(16, 4, 8)).unwrap();
@@ -2874,7 +3320,9 @@ mod tests {
         };
         let bytes = escpos_raster(&job, 1, &[]).unwrap();
         assert_eq!(&bytes[..5], &[0x1b, b'@', 0x1b, b'3', 0]);
-        assert!(bytes.windows(4).any(|window| window == [0x1d, b'W', 0x40, 0x02]));
+        assert!(bytes
+            .windows(4)
+            .any(|window| window == [0x1d, b'W', 0x40, 0x02]));
     }
 
     #[test]
@@ -2900,7 +3348,10 @@ mod tests {
         assert_eq!(bands, 6);
         assert_eq!(bytes.windows(5).filter(|w| w == &DRAWER_KICK).count(), 1);
         let heights = graphic_band_heights(&bytes);
-        assert!(heights.iter().all(|height| (1..=128).contains(height)), "{heights:?}");
+        assert!(
+            heights.iter().all(|height| (1..=128).contains(height)),
+            "{heights:?}"
+        );
         assert_eq!(heights.iter().sum::<u32>(), 600);
         assert!(sample_document("SAMPLE-1001"));
         assert!(sample_document("TEST-000000"));
@@ -2973,7 +3424,9 @@ mod tests {
             total_cents: 0,
             plain_text: String::new(),
         };
-        assert!(validate_raster(&job).unwrap_err().contains("could not be rendered"));
+        assert!(validate_raster(&job)
+            .unwrap_err()
+            .contains("could not be rendered"));
     }
 
     #[test]
@@ -3047,7 +3500,13 @@ mod tests {
         assert!(bands.iter().all(|rows| *rows <= 128));
         assert!(bytes.windows(10).any(|window| window == b"Cappuccino"));
         assert!(bytes.windows(7).any(|window| window == b"AED 55."));
-        assert_eq!(bytes.windows(5).filter(|window| *window == DRAWER_KICK).count(), 1);
+        assert_eq!(
+            bytes
+                .windows(5)
+                .filter(|window| *window == DRAWER_KICK)
+                .count(),
+            1
+        );
         assert!(!leading_feed(&bytes));
         assert!(crate::printer_gdi::graphics_precede_cut(&bytes));
         let full = escpos_raster(&job, 1, &[]).unwrap();
@@ -3085,12 +3544,18 @@ mod tests {
         let item = bytes.iter().position(|byte| *byte == 0xff).unwrap();
         let footer = bytes.iter().position(|byte| *byte == 0b1100_0011).unwrap();
         assert!(header < item && item < footer);
-        let cut = bytes.windows(3).position(|window| window == [0x1d, b'V', 66]).unwrap();
+        let cut = bytes
+            .windows(3)
+            .position(|window| window == [0x1d, b'V', 66])
+            .unwrap();
         assert!(footer < cut);
         assert!(describe_escpos(&bytes).contains("leading_feed=false"));
         let narrow = marked_job(512, 2, vec![0xff; 64 * 2]);
         let narrow_bytes = escpos_raster(&narrow, 1, &[]).unwrap();
-        let marker = narrow_bytes.windows(4).position(|window| window == [0x1d, b'v', b'0', 0]).unwrap();
+        let marker = narrow_bytes
+            .windows(4)
+            .position(|window| window == [0x1d, b'v', b'0', 0])
+            .unwrap();
         assert_eq!(narrow_bytes[marker + 4], 64);
         assert_eq!(narrow_bytes[marker + 5], 0);
     }
@@ -3106,16 +3571,35 @@ mod tests {
             "Line 3: AED 10.00",
             "END OF TEST",
         ]);
-        for line in ["AXIZPOS TEXT TEST", "Printer: MTP-3", "Paper: 80 mm", "Line 1: 1234567890", "Line 2: ABCDEFGHIJKLMN", "Line 3: AED 10.00", "END OF TEST"] {
-            assert!(bytes.windows(line.len()).any(|window| window == line.as_bytes()), "{line} missing");
+        for line in [
+            "AXIZPOS TEXT TEST",
+            "Printer: MTP-3",
+            "Paper: 80 mm",
+            "Line 1: 1234567890",
+            "Line 2: ABCDEFGHIJKLMN",
+            "Line 3: AED 10.00",
+            "END OF TEST",
+        ] {
+            assert!(
+                bytes
+                    .windows(line.len())
+                    .any(|window| window == line.as_bytes()),
+                "{line} missing"
+            );
         }
         assert!(!leading_feed(&bytes));
         assert!(!bytes.windows(2).any(|window| window == [0x1b, b'p']));
         assert!(bytes.windows(3).any(|window| window == [0x1b, b'3', 10]));
         assert!(bytes.windows(3).any(|window| window == [0x1b, b'd', 1]));
         assert!(bytes.windows(3).any(|window| window == [0x1d, b'V', 66]));
-        let end = bytes.windows(11).position(|window| window == b"END OF TEST").unwrap();
-        let cut = bytes.windows(3).position(|window| window == [0x1d, b'V', 66]).unwrap();
+        let end = bytes
+            .windows(11)
+            .position(|window| window == b"END OF TEST")
+            .unwrap();
+        let cut = bytes
+            .windows(3)
+            .position(|window| window == [0x1d, b'V', 66])
+            .unwrap();
         assert!(end < cut);
     }
 
@@ -3125,14 +3609,29 @@ mod tests {
         let short = spooler_accept(true, 4, 20, 0).unwrap_err();
         assert!(short.contains("4 of 20"));
         assert_eq!(failure_class(&short), "spooler");
-        assert_eq!(failure_class("The spooler refused the print job."), "spooler");
+        assert_eq!(
+            failure_class("The spooler refused the print job."),
+            "spooler"
+        );
         assert_eq!(failure_class(spooler_timeout_message()), "timeout");
-        assert_eq!(failure_class("The printer connection ended before a result."), "transport");
-        assert_eq!(failure_class("Printer at 192.0.2.40:9100 is unreachable: disconnected"), "transport");
-        assert_eq!(failure_class(crate::printer_discovery::RENDER_FAILED), "rendering");
+        assert_eq!(
+            failure_class("The printer connection ended before a result."),
+            "transport"
+        );
+        assert_eq!(
+            failure_class("Printer at 192.0.2.40:9100 is unreachable: disconnected"),
+            "transport"
+        );
+        assert_eq!(
+            failure_class(crate::printer_discovery::RENDER_FAILED),
+            "rendering"
+        );
         assert_eq!(failure_class("The receipt image is malformed."), "payload");
         assert_eq!(submission_outcome(true, None), "submitted");
-        assert_eq!(submission_outcome(false, Some(spooler_timeout_message())), "timeout");
+        assert_eq!(
+            submission_outcome(false, Some(spooler_timeout_message())),
+            "timeout"
+        );
     }
 
     #[test]
@@ -3155,13 +3654,33 @@ mod tests {
         kick.drawer_profile = "hp-vb400-bl1616".into();
         kick.host_voltage = "24".into();
         let plan = plan_drawer_kick(&kick, &[mapped.clone()], 100, 0).unwrap();
-        assert_eq!(plan.bytes.windows(5).filter(|window| *window == DRAWER_KICK).count(), 1);
+        assert_eq!(
+            plan.bytes
+                .windows(5)
+                .filter(|window| *window == DRAWER_KICK)
+                .count(),
+            1
+        );
         assert!(plan.bytes.starts_with(&[0x1b, b'@']));
-        let refused = plan_drawer_kick(&windows_settings(&mapped.name), &[mapped], 100, 0).unwrap_err();
+        let refused =
+            plan_drawer_kick(&windows_settings(&mapped.name), &[mapped], 100, 0).unwrap_err();
         assert!(refused.contains("drawer profile"));
-        let text_only = map_enumerated_queue(&enumerated("Generic / Text Only", "Generic / Text Only", "COM4:", 0, Some(true))).unwrap();
+        let text_only = map_enumerated_queue(&enumerated(
+            "Generic / Text Only",
+            "Generic / Text Only",
+            "COM4:",
+            0,
+            Some(true),
+        ))
+        .unwrap();
         assert!(!text_only.supports_drawer_kick);
-        let refused_com = plan_drawer_kick(&windows_settings(&text_only.name), &[text_only.clone()], 100, 0).unwrap_err();
+        let refused_com = plan_drawer_kick(
+            &windows_settings(&text_only.name),
+            &[text_only.clone()],
+            100,
+            0,
+        )
+        .unwrap_err();
         assert!(refused_com.contains("drawer profile"));
         let mut hp_on_com = windows_settings(&text_only.name);
         hp_on_com.drawer_profile = "hp-vb400-bl1616".into();
@@ -3173,7 +3692,13 @@ mod tests {
         assert_eq!(format_driver_version(0x000a_0001_0000_0020), "10.1.32");
     }
 
-    fn enumerated(name: &str, driver: &str, port: &str, status: u32, opened: Option<bool>) -> EnumeratedQueue {
+    fn enumerated(
+        name: &str,
+        driver: &str,
+        port: &str,
+        status: u32,
+        opened: Option<bool>,
+    ) -> EnumeratedQueue {
         EnumeratedQueue {
             name: name.into(),
             driver: driver.into(),
@@ -3230,10 +3755,17 @@ mod tests {
 
     #[test]
     fn a_missing_queue_is_not_replaced() {
-        let queues = vec![queue("Microsoft Print to PDF", 0), queue("Toshiba thermal extra", 0)];
+        let queues = vec![
+            queue("Microsoft Print to PDF", 0),
+            queue("Toshiba thermal extra", 0),
+        ];
         assert!(find_queue("Toshiba thermal", &queues).is_none());
-        assert_eq!(find_queue("Microsoft Print to PDF", &queues).unwrap().name, "Microsoft Print to PDF");
-        let missing = plan_drawer_kick(&windows_settings("Toshiba thermal"), &queues, 100, 0).unwrap_err();
+        assert_eq!(
+            find_queue("Microsoft Print to PDF", &queues).unwrap().name,
+            "Microsoft Print to PDF"
+        );
+        let missing =
+            plan_drawer_kick(&windows_settings("Toshiba thermal"), &queues, 100, 0).unwrap_err();
         assert!(missing.contains("was not found"));
         assert!(!missing.contains("Microsoft Print to PDF"));
     }
@@ -3248,11 +3780,18 @@ mod tests {
     #[test]
     fn a_ready_queue_plans_one_pulse() {
         let queues = vec![queue("Receipt", 0)];
-        let unconfigured = plan_drawer_kick(&windows_settings("Receipt"), &queues, 100, 0).unwrap_err();
+        let unconfigured =
+            plan_drawer_kick(&windows_settings("Receipt"), &queues, 100, 0).unwrap_err();
         assert!(unconfigured.contains("drawer profile"));
         let plan = plan_drawer_kick(&hp_settings("Receipt"), &queues, 100, 0).unwrap();
         assert_eq!(plan.queue, "Receipt");
-        assert_eq!(plan.bytes.windows(5).filter(|window| *window == DRAWER_KICK).count(), 1);
+        assert_eq!(
+            plan.bytes
+                .windows(5)
+                .filter(|window| *window == DRAWER_KICK)
+                .count(),
+            1
+        );
         let mut twelve = hp_settings("Receipt");
         twelve.host_voltage = "12".into();
         let mismatch = plan_drawer_kick(&twelve, &queues, 100, 0).unwrap_err();
@@ -3291,7 +3830,13 @@ mod tests {
         matched.host_voltage = "12".into();
         let plan = plan_drawer_kick(&matched, &[queue.clone()], 100, 0).unwrap();
         assert_eq!(plan.queue, "MTP-3");
-        assert_eq!(plan.bytes.windows(5).filter(|window| *window == DRAWER_KICK).count(), 1);
+        assert_eq!(
+            plan.bytes
+                .windows(5)
+                .filter(|window| *window == DRAWER_KICK)
+                .count(),
+            1
+        );
         let mut wrong = matched.clone();
         wrong.drawer_profile = "escpos-dk-24v".into();
         wrong.host_voltage = "12".into();
@@ -3349,19 +3894,41 @@ mod tests {
         let flagged = map_enumerated_queue(&work_offline).unwrap();
         assert_eq!(flagged.availability, "offline");
 
-        let closed = map_enumerated_queue(&enumerated("Front", "EPSON TM-T20 Receipt", "USB001", 0, Some(false))).unwrap();
+        let closed = map_enumerated_queue(&enumerated(
+            "Front",
+            "EPSON TM-T20 Receipt",
+            "USB001",
+            0,
+            Some(false),
+        ))
+        .unwrap();
         assert!(!closed.openable);
         assert_eq!(closed.status_label, "Unavailable");
-        assert!(queue_open_error(&closed.name, false).unwrap_err().contains("could not open"));
+        assert!(queue_open_error(&closed.name, false)
+            .unwrap_err()
+            .contains("could not open"));
         assert!(queue_open_error(&closed.name, true).is_ok());
 
-        let candidate = map_enumerated_queue(&enumerated("Label", "Generic Text Driver", "USB003", 0, Some(true))).unwrap();
+        let candidate = map_enumerated_queue(&enumerated(
+            "Label",
+            "Generic Text Driver",
+            "USB003",
+            0,
+            Some(true),
+        ))
+        .unwrap();
         assert_eq!(candidate.compatibility, "candidate");
         assert_eq!(candidate.status_label, "Candidate");
         assert!(!candidate.supports_drawer_kick);
         assert!(candidate.capabilities.contains("Text only"));
 
-        let mut pdf = enumerated("Microsoft Print to PDF", "Microsoft Print To PDF", "PORTPROMPT:", 0, Some(true));
+        let mut pdf = enumerated(
+            "Microsoft Print to PDF",
+            "Microsoft Print To PDF",
+            "PORTPROMPT:",
+            0,
+            Some(true),
+        );
         pdf.manufacturer = "Microsoft".into();
         pdf.identity = "{pdf}".into();
         let virtual_printer = map_enumerated_queue(&pdf).unwrap();
@@ -3373,13 +3940,21 @@ mod tests {
         assert!(!virtual_printer.supports_drawer_kick);
         let mut forced = virtual_printer.clone();
         forced.supports_drawer_kick = true;
-        let refused = plan_drawer_kick(&windows_settings(&forced.name), &[forced], 100, 0).unwrap_err();
+        let refused =
+            plan_drawer_kick(&windows_settings(&forced.name), &[forced], 100, 0).unwrap_err();
         assert!(refused.contains("does not support"));
         assert!(!refused.contains("Epson"));
 
-        let blank = map_enumerated_queue(&enumerated("  ", "EPSON TM-T20 Receipt", "USB001", 0, Some(true)));
+        let blank = map_enumerated_queue(&enumerated(
+            "  ",
+            "EPSON TM-T20 Receipt",
+            "USB001",
+            0,
+            Some(true),
+        ));
         assert!(blank.is_none());
-        let duplicated = dedupe_printers(vec![queue("Front", 0), queue("Front", 0), queue("Bar", 0)]);
+        let duplicated =
+            dedupe_printers(vec![queue("Front", 0), queue("Front", 0), queue("Bar", 0)]);
         assert_eq!(duplicated.len(), 2);
         assert_eq!(duplicated[0].name, "Front");
         assert_eq!(duplicated[1].name, "Bar");
@@ -3464,7 +4039,10 @@ mod tests {
         assert_eq!(load(&db).unwrap().address, "OneNote (Desktop) - Protected");
         assert!(hardware_change_allowed(&["devices:manage".into()]));
         assert!(hardware_change_allowed(&["settings:manage".into()]));
-        assert!(hardware_change_allowed(&["pos:access".into(), "pos:orders".into()]));
+        assert!(hardware_change_allowed(&[
+            "pos:access".into(),
+            "pos:orders".into()
+        ]));
         assert!(!hardware_change_allowed(&["portal:reports_read".into()]));
         let _ = std::fs::remove_file(&path);
         let queues = vec![queue("Receipt", 0)];
@@ -3503,7 +4081,9 @@ mod tests {
         assert_eq!(message, REGISTER_MANAGE_REQUIRED);
         assert_eq!(load(&db).unwrap().address, saved.address);
         let events = crate::audit::recent(&db, 5).unwrap();
-        assert!(events.iter().any(|event| event.action == "register.printer_settings"));
+        assert!(events
+            .iter()
+            .any(|event| event.action == "register.printer_settings"));
         let _ = std::fs::remove_file(&path);
     }
 
@@ -3554,7 +4134,9 @@ mod tests {
         let low_energy = save(&db, &ble).unwrap();
         assert_eq!(low_energy.verification, "candidate");
         assert_eq!(low_energy.protocol, "unknown");
-        assert!(plan_drawer_kick(&low_energy, &[], 100, 0).unwrap_err().contains("not verified"));
+        assert!(plan_drawer_kick(&low_energy, &[], 100, 0)
+            .unwrap_err()
+            .contains("not verified"));
         let mut usb = windows_settings("Front");
         usb.connection_kind = "usb".into();
         usb.saved_port = "192.168.1.9".into();
@@ -3654,8 +4236,14 @@ mod tests {
             assert_eq!(decision.outcome, "choose");
             assert_eq!(loaded.address, "Toshiba thermal");
         }
-        assert!(queues.iter().all(|queue| loaded.address == "Toshiba thermal" || queue.name == loaded.address));
-        assert!(queues.iter().filter(|queue| queue.compatibility == "unsupported").all(|queue| queue.name != loaded.address || available == 0 && loaded.address == "Toshiba thermal"));
+        assert!(queues
+            .iter()
+            .all(|queue| loaded.address == "Toshiba thermal" || queue.name == loaded.address));
+        assert!(queues
+            .iter()
+            .filter(|queue| queue.compatibility == "unsupported")
+            .all(|queue| queue.name != loaded.address
+                || available == 0 && loaded.address == "Toshiba thermal"));
         let _ = std::fs::remove_file(&path);
     }
 

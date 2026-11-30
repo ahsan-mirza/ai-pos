@@ -169,7 +169,8 @@ fn offline_lookup(
         let rows = statement
             .query_map(params![lowered, prefix], |row| row.get(0))
             .map_err(|err| err.to_string())?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|err| err.to_string())
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|err| err.to_string())
     })?;
     if queued.len() > 1 {
         return Err(
@@ -364,7 +365,12 @@ pub fn note_remote(db: &Db, notice: &Value) -> Result<(), String> {
 }
 
 fn text_str(value: &Value, key: &str) -> String {
-    value.get(key).and_then(Value::as_str).unwrap_or("").trim().to_string()
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string()
 }
 
 /// Queues one return and mirrors it in `local_returns` in the same transaction.

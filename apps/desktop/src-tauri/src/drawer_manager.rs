@@ -56,8 +56,15 @@ pub fn verified_controller(kind: &str, protocol: &str) -> bool {
 
 pub fn validate_connection(settings: &PrinterSettings) -> Result<(), String> {
     let connection = settings.drawer_connection.trim();
-    if !connection.is_empty() && !matches!(connection, CONNECTION_PRINTER | CONNECTION_SEPARATE | CONNECTION_NONE) {
-        return Err("Drawer connection must be the receipt printer, a separate device, or none.".into());
+    if !connection.is_empty()
+        && !matches!(
+            connection,
+            CONNECTION_PRINTER | CONNECTION_SEPARATE | CONNECTION_NONE
+        )
+    {
+        return Err(
+            "Drawer connection must be the receipt printer, a separate device, or none.".into(),
+        );
     }
     if normalize_connection(connection) != CONNECTION_SEPARATE {
         return Ok(());
@@ -78,7 +85,11 @@ pub fn validate_connection(settings: &PrinterSettings) -> Result<(), String> {
     }
 }
 
-pub fn plan_separate(settings: &PrinterSettings, now: i64, last_attempt: i64) -> Result<(), String> {
+pub fn plan_separate(
+    settings: &PrinterSettings,
+    now: i64,
+    last_attempt: i64,
+) -> Result<(), String> {
     if !kick_allowed(now, last_attempt, KICK_GAP_SECS) {
         return Err("Wait a moment before kicking the drawer again.".into());
     }
@@ -107,7 +118,10 @@ pub fn plan_separate(settings: &PrinterSettings, now: i64, last_attempt: i64) ->
         }
         "serial" => {
             if address.is_empty() {
-                return Err("Choose the COM port for this drawer controller. AxizPOS will not open a port.".into());
+                return Err(
+                    "Choose the COM port for this drawer controller. AxizPOS will not open a port."
+                        .into(),
+                );
             }
             validate_com(address)?;
             if verified_controller("serial", protocol) {
@@ -120,7 +134,10 @@ pub fn plan_separate(settings: &PrinterSettings, now: i64, last_attempt: i64) ->
         }
         "network" => {
             if address.is_empty() {
-                return Err("Enter the drawer controller address. AxizPOS will not search the network.".into());
+                return Err(
+                    "Enter the drawer controller address. AxizPOS will not search the network."
+                        .into(),
+                );
             }
             validate_host(address)?;
             if verified_controller("network", protocol) {
@@ -168,10 +185,15 @@ fn validate_com(address: &str) -> Result<(), String> {
 fn validate_host(address: &str) -> Result<(), String> {
     let value = address.trim();
     if value.is_empty() || value.contains(' ') || value.contains('/') {
-        return Err("Enter a drawer controller IP address or hostname. AxizPOS will not send a command.".into());
+        return Err(
+            "Enter a drawer controller IP address or hostname. AxizPOS will not send a command."
+                .into(),
+        );
     }
     let (host, port) = match value.rsplit_once(':') {
-        Some((host, port)) if !host.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => (host, Some(port)),
+        Some((host, port)) if !host.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => {
+            (host, Some(port))
+        }
         _ => (value, None),
     };
     if let Some(port) = port {
@@ -192,7 +214,10 @@ fn validate_host(address: &str) -> Result<(), String> {
     if ok {
         Ok(())
     } else {
-        Err("Enter a drawer controller IP address or hostname. AxizPOS will not send a command.".into())
+        Err(
+            "Enter a drawer controller IP address or hostname. AxizPOS will not send a command."
+                .into(),
+        )
     }
 }
 
@@ -226,22 +251,29 @@ mod tests {
         let usb = plan_separate(&printer_off, 100, 0).unwrap_err();
         assert!(usb.contains("USB"));
         assert!(usb.contains("will not send a pulse"));
-        let serial = plan_separate(&settings("separate", "", "serial", "COM4"), 100, 0).unwrap_err();
+        let serial =
+            plan_separate(&settings("separate", "", "serial", "COM4"), 100, 0).unwrap_err();
         assert!(serial.contains("serial"));
         assert!(serial.contains("will not send a pulse"));
-        let network = plan_separate(&settings("separate", "", "network", "192.168.1.40"), 100, 0).unwrap_err();
+        let network = plan_separate(&settings("separate", "", "network", "192.168.1.40"), 100, 0)
+            .unwrap_err();
         assert!(network.contains("will not send a command"));
-        let vendor = plan_separate(&settings("separate", "", "vendor", "controller-1"), 100, 0).unwrap_err();
+        let vendor =
+            plan_separate(&settings("separate", "", "vendor", "controller-1"), 100, 0).unwrap_err();
         assert!(vendor.contains("vendor"));
-        assert!(plan_separate(&settings("separate", "", "", ""), 100, 0).unwrap_err().contains("Choose"));
+        assert!(plan_separate(&settings("separate", "", "", ""), 100, 0)
+            .unwrap_err()
+            .contains("Choose"));
     }
 
     #[test]
     fn a_printer_profile_cannot_be_kicked_as_a_separate_device() {
-        let error = plan_separate(&settings("separate", "hp-vb400-bl1616", "usb", ""), 100, 0).unwrap_err();
+        let error =
+            plan_separate(&settings("separate", "hp-vb400-bl1616", "usb", ""), 100, 0).unwrap_err();
         assert!(error.contains("receipt printer"));
         assert!(error.contains("will not send a pulse"));
-        let rj = plan_separate(&settings("separate", "escpos-dk-12v", "usb", ""), 100, 0).unwrap_err();
+        let rj =
+            plan_separate(&settings("separate", "escpos-dk-12v", "usb", ""), 100, 0).unwrap_err();
         assert!(rj.contains("receipt printer"));
     }
 
@@ -249,9 +281,11 @@ mod tests {
     fn bad_addresses_and_a_second_kick_are_refused() {
         assert!(plan_separate(&settings("separate", "", "serial", "USB001"), 100, 0).is_err());
         assert!(plan_separate(&settings("separate", "", "network", "not a host"), 100, 0).is_err());
-        assert!(plan_separate(&settings("separate", "", "network", ""), 100, 0)
-            .unwrap_err()
-            .contains("will not search"));
+        assert!(
+            plan_separate(&settings("separate", "", "network", ""), 100, 0)
+                .unwrap_err()
+                .contains("will not search")
+        );
         let again = plan_separate(&settings("separate", "", "usb", ""), 102, 100).unwrap_err();
         assert!(again.contains("Wait a moment"));
         assert!(validate_connection(&settings("separate", "", "serial", "COM1")).is_ok());
@@ -261,7 +295,13 @@ mod tests {
     #[test]
     fn separate_status_stays_blocked_until_a_controller_is_verified() {
         assert_eq!(status_label(&settings("none", "", "", "")), "off");
-        assert_eq!(status_label(&settings("", "hp-vb400-bl1616", "", "")), "printer");
-        assert_eq!(status_label(&settings("separate", "", "usb", "")), "blocked");
+        assert_eq!(
+            status_label(&settings("", "hp-vb400-bl1616", "", "")),
+            "printer"
+        );
+        assert_eq!(
+            status_label(&settings("separate", "", "usb", "")),
+            "blocked"
+        );
     }
 }

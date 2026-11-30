@@ -65,7 +65,10 @@ fn feed(config: &DesktopConfig) -> Result<Option<AppUpdate>, String> {
         .build()
         .map_err(|err| err.to_string())?;
     let response = client
-        .get(format!("{}/api/v1/downloads/latest.json", config.api_base_url))
+        .get(format!(
+            "{}/api/v1/downloads/latest.json",
+            config.api_base_url
+        ))
         .send()
         .map_err(|err| err.to_string())?;
     if response.status().as_u16() == 404 {
@@ -136,7 +139,11 @@ pub async fn install(app: &AppHandle, config: &DesktopConfig, current: &str) -> 
         .timeout(DOWNLOAD_TIMEOUT)
         .build()
         .map_err(|err| err.to_string())?;
-    let mut response = client.get(&update.url).send().await.map_err(|err| err.to_string())?;
+    let mut response = client
+        .get(&update.url)
+        .send()
+        .await
+        .map_err(|err| err.to_string())?;
     if !response.status().is_success() {
         return Err(format!("Download failed ({})", response.status()));
     }
@@ -146,7 +153,11 @@ pub async fn install(app: &AppHandle, config: &DesktopConfig, current: &str) -> 
     while let Some(chunk) = response.chunk().await.map_err(|err| err.to_string())? {
         received += chunk.len() as u64;
         bytes.extend_from_slice(&chunk);
-        let percent = if total == 0 { 0 } else { ((received * 100) / total).min(100) as u8 };
+        let percent = if total == 0 {
+            0
+        } else {
+            ((received * 100) / total).min(100) as u8
+        };
         let _ = app.emit("update-progress", Progress { percent });
     }
     let digest = hex(&Sha256::digest(&bytes));
@@ -156,9 +167,12 @@ pub async fn install(app: &AppHandle, config: &DesktopConfig, current: &str) -> 
     let path = std::env::temp_dir().join(format!("AI-POS-Setup-{}.exe", update.version));
     // Close the file before starting it. Windows will not run an exe that this process still has open.
     {
-        let mut file = std::fs::File::create(&path).map_err(|err| format!("Could not save the installer: {err}"))?;
-        file.write_all(&bytes).map_err(|err| format!("Could not save the installer: {err}"))?;
-        file.sync_all().map_err(|err| format!("Could not save the installer: {err}"))?;
+        let mut file = std::fs::File::create(&path)
+            .map_err(|err| format!("Could not save the installer: {err}"))?;
+        file.write_all(&bytes)
+            .map_err(|err| format!("Could not save the installer: {err}"))?;
+        file.sync_all()
+            .map_err(|err| format!("Could not save the installer: {err}"))?;
     }
     launch_installer(&path)?;
     app.exit(0);

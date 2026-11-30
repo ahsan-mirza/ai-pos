@@ -31,13 +31,22 @@ pub struct NewStaff {
 fn permissions_for(role: &str) -> Result<&'static str, String> {
     match role {
         "Cashier" => Ok("[\"pos:access\"]"),
-        "Store Manager" => Ok("[\"pos:access\",\"users:create\",\"users:update\",\"inventory:adjust_stock\"]"),
-        "Super Admin" | "Platform Super Admin" => Err("This register cannot grant that role.".into()),
+        "Store Manager" => {
+            Ok("[\"pos:access\",\"users:create\",\"users:update\",\"inventory:adjust_stock\"]")
+        }
+        "Super Admin" | "Platform Super Admin" => {
+            Err("This register cannot grant that role.".into())
+        }
         _ => Err("That role is not available on this register.".into()),
     }
 }
 
-fn assert_actor(actor_role: &str, requested: &str, actor_store: &str, staff_store: &str) -> Result<(), String> {
+fn assert_actor(
+    actor_role: &str,
+    requested: &str,
+    actor_store: &str,
+    staff_store: &str,
+) -> Result<(), String> {
     if actor_store != staff_store {
         return Err("You can only manage staff at your own branch.".into());
     }
@@ -53,7 +62,12 @@ pub fn create_local(db: &Db, staff: NewStaff) -> Result<String, String> {
     if staff.username.trim().is_empty() || staff.full_name.trim().is_empty() {
         return Err("A staff member needs a name and a username.".into());
     }
-    assert_actor(&staff.actor_role, &staff.role_name, &staff.actor_store_id, &staff.store_id)?;
+    assert_actor(
+        &staff.actor_role,
+        &staff.role_name,
+        &staff.actor_store_id,
+        &staff.store_id,
+    )?;
     let permissions = permissions_for(&staff.role_name)?;
     if staff.pin.len() != 4 || !staff.pin.chars().all(|item| item.is_ascii_digit()) {
         return Err("A register PIN is four digits.".into());
@@ -132,7 +146,13 @@ pub fn create_local(db: &Db, staff: NewStaff) -> Result<String, String> {
     Ok(status_label)
 }
 
-pub fn disable_local(db: &Db, actor_id: &str, actor_role: &str, user_id: &str, event_id: &str) -> Result<(), String> {
+pub fn disable_local(
+    db: &Db,
+    actor_id: &str,
+    actor_role: &str,
+    user_id: &str,
+    event_id: &str,
+) -> Result<(), String> {
     if actor_role != "Store Manager" && actor_role != "Super Admin" {
         return Err("You cannot manage staff.".into());
     }
@@ -164,7 +184,12 @@ pub fn disable_local(db: &Db, actor_id: &str, actor_role: &str, user_id: &str, e
     })
 }
 
-pub fn mark_provisioning(db: &Db, event_id: &str, status: &str, error: Option<&str>) -> Result<(), String> {
+pub fn mark_provisioning(
+    db: &Db,
+    event_id: &str,
+    status: &str,
+    error: Option<&str>,
+) -> Result<(), String> {
     if status == "rejected" {
         db.transaction(|tx| {
             let user_id: String = tx
@@ -446,7 +471,15 @@ pub fn import_accepted(
                 failed_attempts, locked_until, updated_at, max_discount_bps, addon_modules,
                 provisioning_status, is_active
              ) VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, 0, NULL, 1, 0, '[]', 'accepted', ?7)",
-            params![user_id, username, store_id, role_name, permissions, verifier, is_active],
+            params![
+                user_id,
+                username,
+                store_id,
+                role_name,
+                permissions,
+                verifier,
+                is_active
+            ],
         )
         .map_err(|err| err.to_string())?;
         Ok(())
@@ -459,14 +492,21 @@ mod tests {
     use crate::auth::hash_pin;
 
     fn open() -> (Db, std::path::PathBuf) {
-        let path = std::env::temp_dir().join(format!("axiz-o7-{}-{}.db", std::process::id(), rand_suffix()));
+        let path = std::env::temp_dir().join(format!(
+            "axiz-o7-{}-{}.db",
+            std::process::id(),
+            rand_suffix()
+        ));
         let _ = std::fs::remove_file(&path);
         (Db::open(&path).unwrap(), path)
     }
 
     fn rand_suffix() -> u32 {
         use std::time::{SystemTime, UNIX_EPOCH};
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().subsec_nanos()
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .subsec_nanos()
     }
 
     fn sample(role: &str, pin: &str, seats: Option<i64>) -> NewStaff {
@@ -495,16 +535,24 @@ mod tests {
         assert_eq!(label, PENDING);
         let stored: String = db
             .read(|conn| {
-                conn.query_row("SELECT pin_hash FROM cached_users WHERE user_id = 'cashier-local'", [], |row| row.get(0))
-                    .map_err(|err| err.to_string())
+                conn.query_row(
+                    "SELECT pin_hash FROM cached_users WHERE user_id = 'cashier-local'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())
             })
             .unwrap();
         assert!(stored.starts_with("$argon2"));
         assert!(!stored.contains("1357"));
         let payload: String = db
             .read(|conn| {
-                conn.query_row("SELECT payload FROM staff_provisioning WHERE id = 'event-create-1'", [], |row| row.get(0))
-                    .map_err(|err| err.to_string())
+                conn.query_row(
+                    "SELECT payload FROM staff_provisioning WHERE id = 'event-create-1'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())
             })
             .unwrap();
         assert!(!payload.contains("1357"));
@@ -524,14 +572,19 @@ mod tests {
         blank.username = " ".into();
         blank.user_id = "cashier-blank".into();
         blank.event_id = "event-blank".into();
-        assert!(create_local(&db, blank).unwrap_err().contains("name and a username"));
+        assert!(create_local(&db, blank)
+            .unwrap_err()
+            .contains("name and a username"));
         assert!(create_local(&db, sample("Super Admin", "1357", Some(2))).is_err());
         assert!(create_local(&db, sample("Cashier", "1357", Some(1))).is_err());
         assert!(create_local(&db, sample("Cashier", "1357", None)).is_err());
         drop(db);
         let db = Db::open(&path).unwrap();
         assert_eq!(
-            db.cached_user("new.cashier").unwrap().unwrap().provisioning_status,
+            db.cached_user("new.cashier")
+                .unwrap()
+                .unwrap()
+                .provisioning_status,
             "pending"
         );
         let _ = std::fs::remove_file(&path);
@@ -542,9 +595,22 @@ mod tests {
     fn disablement_survives_a_rejected_provisioning_event() {
         let (db, path) = open();
         create_local(&db, sample("Cashier", "2468", Some(5))).unwrap();
-        disable_local(&db, "manager", "Store Manager", "cashier-local", "event-disable-1").unwrap();
+        disable_local(
+            &db,
+            "manager",
+            "Store Manager",
+            "cashier-local",
+            "event-disable-1",
+        )
+        .unwrap();
         assert_eq!(db.cached_user("new.cashier").unwrap().unwrap().is_active, 0);
-        mark_provisioning(&db, "event-disable-1", "rejected", Some("The manager no longer has this permission.")).unwrap();
+        mark_provisioning(
+            &db,
+            "event-disable-1",
+            "rejected",
+            Some("The manager no longer has this permission."),
+        )
+        .unwrap();
         assert_eq!(db.cached_user("new.cashier").unwrap().unwrap().is_active, 0);
         let audits: i64 = db
             .read(|conn| {
@@ -563,15 +629,46 @@ mod tests {
         create_local(&origin, sample("Cashier", "1357", Some(5))).unwrap();
         let verifier: String = origin
             .read(|conn| {
-                conn.query_row("SELECT pin_hash FROM cached_users WHERE user_id = 'cashier-local'", [], |row| row.get(0))
-                    .map_err(|err| err.to_string())
+                conn.query_row(
+                    "SELECT pin_hash FROM cached_users WHERE user_id = 'cashier-local'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())
             })
             .unwrap();
         let (other, other_path) = open();
         assert!(other.cached_user("new.cashier").unwrap().is_none());
-        import_accepted(&other, "cashier-local", "new.cashier", &verifier, "branch-a", "Cashier", true).unwrap();
-        assert!(import_accepted(&other, "x", "x", "not-a-verifier", "branch-a", "Cashier", true).is_err());
-        assert!(import_accepted(&other, "y", "y", &verifier, "branch-a", "Platform Super Admin", true).is_err());
+        import_accepted(
+            &other,
+            "cashier-local",
+            "new.cashier",
+            &verifier,
+            "branch-a",
+            "Cashier",
+            true,
+        )
+        .unwrap();
+        assert!(import_accepted(
+            &other,
+            "x",
+            "x",
+            "not-a-verifier",
+            "branch-a",
+            "Cashier",
+            true
+        )
+        .is_err());
+        assert!(import_accepted(
+            &other,
+            "y",
+            "y",
+            &verifier,
+            "branch-a",
+            "Platform Super Admin",
+            true
+        )
+        .is_err());
         let row = other.cached_user("new.cashier").unwrap().unwrap();
         assert_eq!(row.provisioning_status, "accepted");
         assert!(row.pin_hash.starts_with("$argon2"));
@@ -587,12 +684,27 @@ mod tests {
     fn a_missing_token_or_401_keeps_the_cashier_and_the_original_event() {
         let (db, path) = open();
         create_local(&db, sample("Cashier", "1357", Some(5))).unwrap();
-        assert_eq!(classify_provision_response(401, "", ""), "awaiting_authentication");
-        assert_eq!(classify_provision_response(403, "forbidden", ""), "permission_denied");
-        assert_eq!(classify_provision_response(200, "", "duplicate"), "accepted");
+        assert_eq!(
+            classify_provision_response(401, "", ""),
+            "awaiting_authentication"
+        );
+        assert_eq!(
+            classify_provision_response(403, "forbidden", ""),
+            "permission_denied"
+        );
+        assert_eq!(
+            classify_provision_response(200, "", "duplicate"),
+            "accepted"
+        );
         assert_eq!(classify_provision_response(200, "", "accepted"), "accepted");
-        assert_eq!(classify_provision_response(409, "provisioning_conflict", ""), "conflict");
-        assert_eq!(classify_provision_response(422, "invalid_verifier", ""), "rejected");
+        assert_eq!(
+            classify_provision_response(409, "provisioning_conflict", ""),
+            "conflict"
+        );
+        assert_eq!(
+            classify_provision_response(422, "invalid_verifier", ""),
+            "rejected"
+        );
         assert_eq!(classify_provision_response(503, "", ""), "retryable");
         hold_for_authentication(&db).unwrap();
         let waiting = pending_outbox(&db).unwrap();
@@ -601,16 +713,32 @@ mod tests {
         let person = db.cached_user("new.cashier").unwrap().unwrap();
         assert_eq!(person.is_active, 1);
         assert_eq!(person.provisioning_status, "pending");
-        mark_provisioning(&db, "event-create-1", "permission_denied", Some("You cannot manage staff.")).unwrap();
+        mark_provisioning(
+            &db,
+            "event-create-1",
+            "permission_denied",
+            Some("You cannot manage staff."),
+        )
+        .unwrap();
         assert!(pending_outbox(&db).unwrap().is_empty());
         let still = db.cached_user("new.cashier").unwrap().unwrap();
         assert_eq!(still.is_active, 1);
         assert_eq!(still.provisioning_status, "pending");
-        mark_provisioning(&db, "event-create-1", "retryable", Some("The server could not be reached.")).unwrap();
+        mark_provisioning(
+            &db,
+            "event-create-1",
+            "retryable",
+            Some("The server could not be reached."),
+        )
+        .unwrap();
         let status: String = db
             .read(|conn| {
-                conn.query_row("SELECT status FROM staff_provisioning WHERE id = 'event-create-1'", [], |row| row.get(0))
-                    .map_err(|err| err.to_string())
+                conn.query_row(
+                    "SELECT status FROM staff_provisioning WHERE id = 'event-create-1'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())
             })
             .unwrap();
         assert_eq!(status, "permission_denied");

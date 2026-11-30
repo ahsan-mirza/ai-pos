@@ -9,6 +9,7 @@ import type {
   Quote,
   QuoteUpsert,
   Receipt,
+  ReceiptLanguage,
   ReceiptProfile,
   ReturnUpsert,
   SaleUpsert,
@@ -957,6 +958,10 @@ export function conflictCount(): Promise<number> {
 
 export function fetchBusinessCurrency(): Promise<CurrencySnapshot> {
   return invoke<CurrencySnapshot>("business_currency");
+}
+
+export function saveReceiptLanguage(language: ReceiptLanguage): Promise<void> {
+  return invoke("set_receipt_language", { language });
 }
 
 export interface LocalReturn {

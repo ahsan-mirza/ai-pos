@@ -472,7 +472,12 @@ pub struct ShiftHistory {
 }
 
 fn text_of(value: &Value, key: &str) -> String {
-    value.get(key).and_then(|item| item.as_str()).unwrap_or("").trim().to_string()
+    value
+        .get(key)
+        .and_then(|item| item.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string()
 }
 
 fn cents_of(value: &Value, key: &str) -> i64 {
@@ -496,7 +501,13 @@ fn read_history(conn: &Connection, shift_id: &str) -> Result<ShiftHistory, Strin
         )
         .map_err(|err| err.to_string())?;
     let queued_returns = statement
-        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
         .map_err(|err| err.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|err| err.to_string())?;
@@ -524,7 +535,11 @@ fn read_history(conn: &Connection, shift_id: &str) -> Result<ShiftHistory, Strin
                 text_of(&value, "id"),
                 text_of(&value, "credit_note_number"),
                 sale_id,
-                if text_of(&value, "processed_at").is_empty() { occurred_at } else { text_of(&value, "processed_at") },
+                if text_of(&value, "processed_at").is_empty() {
+                    occurred_at
+                } else {
+                    text_of(&value, "processed_at")
+                },
                 refund,
                 status,
                 count,
@@ -542,7 +557,11 @@ fn read_history(conn: &Connection, shift_id: &str) -> Result<ShiftHistory, Strin
         .map_err(|err| err.to_string())?;
     let queued_sales = statement
         .query_map(params![shift_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
         })
         .map_err(|err| err.to_string())?
         .collect::<Result<Vec<_>, _>>()
@@ -556,7 +575,11 @@ fn read_history(conn: &Connection, shift_id: &str) -> Result<ShiftHistory, Strin
         let id = text_of(&value, "id");
         let invoice = {
             let number = text_of(&value, "invoice_number");
-            if number.is_empty() { id.clone() } else { number }
+            if number.is_empty() {
+                id.clone()
+            } else {
+                number
+            }
         };
         invoices.insert(id.clone(), invoice.clone());
         let mut lines = Vec::new();
@@ -567,10 +590,15 @@ fn read_history(conn: &Connection, shift_id: &str) -> Result<ShiftHistory, Strin
             for item in items {
                 let line_id = text_of(item, "id");
                 let sold = cents_of(item, "quantity");
-                let returned = returns_by_item.get(&line_id).copied().unwrap_or(0).min(sold.max(0));
+                let returned = returns_by_item
+                    .get(&line_id)
+                    .copied()
+                    .unwrap_or(0)
+                    .min(sold.max(0));
                 quantity += sold;
                 returned_quantity += returned;
-                let line_discount = cents_of(item, "discount_cents") + cents_of(item, "manual_discount_cents");
+                let line_discount =
+                    cents_of(item, "discount_cents") + cents_of(item, "manual_discount_cents");
                 discount += line_discount;
                 let (name, sku) = line_label(conn, item);
                 lines.push(ShiftSaleLine {
@@ -598,7 +626,11 @@ fn read_history(conn: &Connection, shift_id: &str) -> Result<ShiftHistory, Strin
         let payment = if tenders.is_empty() {
             text_of(&value, "payment_method")
         } else {
-            tenders.iter().map(|tender| tender.method.clone()).collect::<Vec<_>>().join(" + ")
+            tenders
+                .iter()
+                .map(|tender| tender.method.clone())
+                .collect::<Vec<_>>()
+                .join(" + ")
         };
         let status = if quantity > 0 && returned_quantity >= quantity {
             "returned"
@@ -609,7 +641,11 @@ fn read_history(conn: &Connection, shift_id: &str) -> Result<ShiftHistory, Strin
         };
         let sold_at = {
             let stamp = text_of(&value, "sold_at");
-            if stamp.is_empty() { occurred_at } else { stamp }
+            if stamp.is_empty() {
+                occurred_at
+            } else {
+                stamp
+            }
         };
         sales.push(ShiftSale {
             id: id.clone(),
@@ -633,16 +669,25 @@ fn read_history(conn: &Connection, shift_id: &str) -> Result<ShiftHistory, Strin
     }
     let returns = return_rows
         .into_iter()
-        .map(|(id, number, sale_id, processed_at, refund, sync_status, item_count)| ShiftReturn {
-            id,
-            credit_note_number: if number.is_empty() { "Pending number".into() } else { number },
-            original_invoice: invoices.get(&sale_id).cloned().unwrap_or_else(|| sale_id.clone()),
-            original_sale_id: sale_id,
-            processed_at,
-            total_refund_cents: refund,
-            sync_status,
-            item_count,
-        })
+        .map(
+            |(id, number, sale_id, processed_at, refund, sync_status, item_count)| ShiftReturn {
+                id,
+                credit_note_number: if number.is_empty() {
+                    "Pending number".into()
+                } else {
+                    number
+                },
+                original_invoice: invoices
+                    .get(&sale_id)
+                    .cloned()
+                    .unwrap_or_else(|| sale_id.clone()),
+                original_sale_id: sale_id,
+                processed_at,
+                total_refund_cents: refund,
+                sync_status,
+                item_count,
+            },
+        )
         .collect();
     Ok(ShiftHistory { sales, returns })
 }
@@ -652,7 +697,11 @@ fn customer_label(conn: &Connection, id: &str) -> String {
         return "Walk-in".into();
     }
     let payload: Option<String> = conn
-        .query_row("SELECT payload FROM customers WHERE id = ?1", params![id], |row| row.get(0))
+        .query_row(
+            "SELECT payload FROM customers WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
         .optional()
         .ok()
         .flatten();
@@ -667,7 +716,11 @@ fn customer_label(conn: &Connection, id: &str) -> String {
         return company;
     }
     let name = text_of(&value, "name");
-    if name.is_empty() { "Customer".into() } else { name }
+    if name.is_empty() {
+        "Customer".into()
+    } else {
+        name
+    }
 }
 
 fn line_label(conn: &Connection, item: &Value) -> (String, String) {
@@ -863,7 +916,8 @@ mod tests {
 
     #[test]
     fn a_shift_queued_in_the_seed_currency_is_recounted_in_the_business_currency() {
-        let directory = std::env::temp_dir().join(format!("aipos-shift-currency-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("aipos-shift-currency-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let db = Db::open(&directory.join("shift.db")).unwrap();
         db.transaction(|tx| {
@@ -900,15 +954,20 @@ mod tests {
             .unwrap();
         assert!(payload.contains("\"currency\":\"AED\""), "{payload}");
         db.transaction(|tx| {
-            tx.execute("UPDATE sync_queue SET payload = replace(payload, 'AED', 'USD')", [])
-                .map_err(|err| err.to_string())?;
+            tx.execute(
+                "UPDATE sync_queue SET payload = replace(payload, 'AED', 'USD')",
+                [],
+            )
+            .map_err(|err| err.to_string())?;
             Ok(())
         })
         .unwrap();
         let batch: String = db
             .read(|conn| {
-                conn.query_row("SELECT batch_id FROM sync_queue LIMIT 1", [], |row| row.get(0))
-                    .map_err(|err| err.to_string())
+                conn.query_row("SELECT batch_id FROM sync_queue LIMIT 1", [], |row| {
+                    row.get(0)
+                })
+                .map_err(|err| err.to_string())
             })
             .unwrap();
         assert!(db.relabel_shift_currency(&batch, "AED").unwrap());
@@ -918,7 +977,8 @@ mod tests {
 
     #[test]
     fn shift_history_links_a_partial_return_to_the_original_invoice() {
-        let directory = std::env::temp_dir().join(format!("aipos-shift-history-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("aipos-shift-history-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         let db = Db::open(&directory.join("shift.db")).unwrap();

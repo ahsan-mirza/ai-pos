@@ -189,7 +189,11 @@ pub fn parse_state(plain: &[u8]) -> Result<TerminalState, String> {
         return serde_json::from_value(value)
             .map_err(|err| format!("The terminal configuration is damaged: {err}"));
     }
-    if value.get("tenant_slug").and_then(|item| item.as_str()).is_some() {
+    if value
+        .get("tenant_slug")
+        .and_then(|item| item.as_str())
+        .is_some()
+    {
         let config: TerminalConfig = serde_json::from_value(value)
             .map_err(|err| format!("The terminal configuration is damaged: {err}"))?;
         return Ok(TerminalState::from_config(config));
@@ -201,7 +205,8 @@ pub(crate) fn read_plain(path: &Path) -> Result<Option<Vec<u8>>, String> {
     if !path.exists() {
         return Ok(None);
     }
-    let sealed = std::fs::read(path).map_err(|err| format!("Unable to read {}: {err}", path.display()))?;
+    let sealed =
+        std::fs::read(path).map_err(|err| format!("Unable to read {}: {err}", path.display()))?;
     let plain = protect::unseal(&sealed)?;
     Ok(Some(plain))
 }
@@ -363,7 +368,8 @@ pub const SERVER_UNREACHABLE: &str =
 
 pub fn sync_before_retire(sales: i64) -> String {
     if sales == 1 {
-        "1 sale is waiting to sync. Synchronize it before retiring the previous register identity.".into()
+        "1 sale is waiting to sync. Synchronize it before retiring the previous register identity."
+            .into()
     } else {
         format!("{sales} sales are waiting to sync. Synchronize them before retiring the previous register identity.")
     }
@@ -429,13 +435,18 @@ pub fn preflight(
     local: &LocalActivationContext,
 ) -> Result<ActivationDecision, String> {
     let (slug, domain) = normalize_subdomain(subdomain)?;
-    let key: String = activation_key.chars().filter(|ch| ch.is_ascii_alphanumeric()).collect();
+    let key: String = activation_key
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .collect();
     let api_base_url = tenant_api_url(&slug);
     let response = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|err| err.to_string())?
-        .post(format!("{api_base_url}/api/v1/terminals/activation-preflight"))
+        .post(format!(
+            "{api_base_url}/api/v1/terminals/activation-preflight"
+        ))
         .header("X-Tenant-Domain", &domain)
         .json(&serde_json::json!({
             "store_code": slug,
@@ -541,7 +552,9 @@ pub fn activate(
     let activated: ActivationResponse = serde_json::from_str(&body)
         .map_err(|err| format!("Unexpected activation response: {err}"))?;
     if !device_public_key.is_empty() && activated.entitlement.is_none() {
-        return Err("The server did not return a permanent entitlement. The register was not saved.".into());
+        return Err(
+            "The server did not return a permanent entitlement. The register was not saved.".into(),
+        );
     }
     Ok(ActivationOutcome {
         config: TerminalConfig {
@@ -671,16 +684,25 @@ mod tests {
     #[test]
     fn subdomains_normalise() {
         let live = |input: &str| normalize_subdomain_for(input, "axizpos.com");
-        assert_eq!(live("Client1").unwrap(), ("client1".into(), "client1".into()));
+        assert_eq!(
+            live("Client1").unwrap(),
+            ("client1".into(), "client1".into())
+        );
         assert_eq!(
             live("https://client1.axizpos.com/login").unwrap(),
             ("client1".into(), "client1".into())
         );
-        assert_eq!(live("demo.localhost:5173").unwrap(), ("demo".into(), "demo".into()));
+        assert_eq!(
+            live("demo.localhost:5173").unwrap(),
+            ("demo".into(), "demo".into())
+        );
         assert!(live("client1.example.com").is_err());
         assert!(live("bad_name").is_err());
         let dev = |input: &str| normalize_subdomain_for(input, "dev.axizpos.com");
-        assert_eq!(dev("client1").unwrap(), ("client1".into(), "client1".into()));
+        assert_eq!(
+            dev("client1").unwrap(),
+            ("client1".into(), "client1".into())
+        );
         assert_eq!(
             dev("https://client1.dev.axizpos.com/").unwrap(),
             ("client1".into(), "client1".into())
@@ -695,7 +717,9 @@ mod tests {
         assert!(replacement_block("same_store_replacement", 1)
             .unwrap()
             .contains("1 sale is waiting to sync"));
-        assert!(replacement_block("signing", 1).unwrap().contains("permanent device entitlement"));
+        assert!(replacement_block("signing", 1)
+            .unwrap()
+            .contains("permanent device entitlement"));
         assert!(replacement_block("offline", 1).unwrap().contains("محفوظ"));
         let different = ActivationDecision {
             code: "pending_different_store".into(),
@@ -703,7 +727,9 @@ mod tests {
             message: DIFFERENT_STORE_PENDING.into(),
             ..ActivationDecision::default()
         };
-        assert!(activation_block(&different, false).unwrap().contains("another store"));
+        assert!(activation_block(&different, false)
+            .unwrap()
+            .contains("another store"));
         assert!(activation_block(&different, true).is_none());
         let unsigned = ActivationDecision {
             code: "entitlement_unconfigured".into(),
@@ -711,7 +737,9 @@ mod tests {
             message: "Traceback (most recent call last)".into(),
             ..ActivationDecision::default()
         };
-        assert!(activation_block(&unsigned, false).unwrap().contains("permanent device entitlement"));
+        assert!(activation_block(&unsigned, false)
+            .unwrap()
+            .contains("permanent device entitlement"));
         let ip = |input: &str| normalize_subdomain_for(input, "130.210.53.214");
         assert_eq!(ip("Client1").unwrap(), ("client1".into(), "client1".into()));
         assert_eq!(

@@ -263,7 +263,11 @@ fn with_pending(db: &Db, customers: Vec<Value>) -> Result<Vec<Value>, String> {
                     .get("balance_includes_pending_settlements")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let relief = if includes { 0 } else { settled.get(&id).copied().unwrap_or(0) };
+                let relief = if includes {
+                    0
+                } else {
+                    settled.get(&id).copied().unwrap_or(0)
+                };
                 let balance = object
                     .get("current_balance_cents")
                     .and_then(Value::as_i64)
@@ -298,9 +302,12 @@ fn pending_settlements(db: &Db) -> Result<HashMap<String, i64>, String> {
             )
             .map_err(|err| err.to_string())?;
         let rows = statement
-            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
             .map_err(|err| err.to_string())?;
-        rows.collect::<rusqlite::Result<HashMap<_, _>>>().map_err(|err| err.to_string())
+        rows.collect::<rusqlite::Result<HashMap<_, _>>>()
+            .map_err(|err| err.to_string())
     })
 }
 

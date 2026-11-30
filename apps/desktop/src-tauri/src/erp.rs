@@ -326,14 +326,22 @@ pub fn list_table_sessions(
 
 fn require_orders(state: &AppState) -> Result<crate::auth::Session, String> {
     let session = require_session(state)?;
-    if session.user.permissions.iter().any(|item| item == "pos:orders") {
+    if session
+        .user
+        .permissions
+        .iter()
+        .any(|item| item == "pos:orders")
+    {
         return Ok(session);
     }
     Err("You cannot assign order tags.".into())
 }
 
 #[tauri::command]
-pub fn order_tag_for_session(state: tauri::State<AppState>, session_id: String) -> Result<Option<String>, String> {
+pub fn order_tag_for_session(
+    state: tauri::State<AppState>,
+    session_id: String,
+) -> Result<Option<String>, String> {
     require_orders(&state)?;
     crate::table_sessions::tag_for(&state.db, &session_id)
 }
@@ -579,16 +587,26 @@ pub fn refresh_register_permissions(state: tauri::State<AppState>) -> Result<Vec
     let Some(mut session) = state.session()? else {
         return Err("Unlock the register first.".into());
     };
-    let token = state.user_token.lock().map_err(|err| err.to_string())?.clone();
+    let token = state
+        .user_token
+        .lock()
+        .map_err(|err| err.to_string())?
+        .clone();
     let Some(token) = token else {
         return Ok(session.user.permissions.clone());
     };
-    let Some(permissions) = crate::auth::account_permissions(&state.config, &token, &session.user.id)? else {
+    let Some(permissions) =
+        crate::auth::account_permissions(&state.config, &token, &session.user.id)?
+    else {
         return Ok(session.user.permissions.clone());
     };
     session.user.permissions = permissions.clone();
-    state.db.replace_cached_permissions(&session.user.id, &permissions)?;
-    state.db.save_register_session(&session.user, session.mode, session.unlocked_at)?;
+    state
+        .db
+        .replace_cached_permissions(&session.user.id, &permissions)?;
+    state
+        .db
+        .save_register_session(&session.user, session.mode, session.unlocked_at)?;
     *state.session.lock().map_err(|err| err.to_string())? = Some(session);
     Ok(permissions)
 }
@@ -605,7 +623,11 @@ pub fn save_printer_settings(
 ) -> Result<printer::PrinterSettings, String> {
     let session = require_session(&state)?;
     if !printer::hardware_change_allowed(&session.user.permissions) {
-        return Err(printer::refuse_hardware_change(&state.db, &session, &state.config.store_id));
+        return Err(printer::refuse_hardware_change(
+            &state.db,
+            &session,
+            &state.config.store_id,
+        ));
     }
     let previous = printer::load(&state.db)?;
     let saved = printer::save(&state.db, &settings)?;
@@ -651,19 +673,25 @@ pub fn save_printer_settings(
 }
 
 #[tauri::command]
-pub async fn list_bluetooth_printers(state: tauri::State<'_, AppState>) -> Result<Vec<crate::printer_profile::BluetoothSerial>, String> {
+pub async fn list_bluetooth_printers(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<crate::printer_profile::BluetoothSerial>, String> {
     require_session(&state)?;
     Ok(printer::list_bluetooth_serial())
 }
 
 #[tauri::command]
-pub async fn list_serial_ports(state: tauri::State<'_, AppState>) -> Result<Vec<crate::printer_profile::ComPort>, String> {
+pub async fn list_serial_ports(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<crate::printer_profile::ComPort>, String> {
     require_session(&state)?;
     Ok(printer::list_serial_ports())
 }
 
 #[tauri::command]
-pub async fn list_windows_printers(state: tauri::State<'_, AppState>) -> Result<Vec<printer::InstalledPrinter>, String> {
+pub async fn list_windows_printers(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<printer::InstalledPrinter>, String> {
     require_session(&state)?;
     tauri::async_runtime::spawn_blocking(printer::list_windows_printers)
         .await
@@ -671,7 +699,9 @@ pub async fn list_windows_printers(state: tauri::State<'_, AppState>) -> Result<
 }
 
 #[tauri::command]
-pub async fn probe_printer(state: tauri::State<'_, AppState>) -> Result<printer::PrinterProbe, String> {
+pub async fn probe_printer(
+    state: tauri::State<'_, AppState>,
+) -> Result<printer::PrinterProbe, String> {
     require_session(&state)?;
     let db = state.db.clone();
     tauri::async_runtime::spawn_blocking(move || printer::probe(&db))

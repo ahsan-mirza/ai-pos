@@ -79,9 +79,24 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
     add_note_column(conn)?;
     add_price_option_column(conn)?;
     add_skip_recipe_column(conn)?;
-    add_text_column(conn, "table_sessions", "table_id", "TEXT NOT NULL DEFAULT ''")?;
-    add_text_column(conn, "table_sessions", "created_by_user_id", "TEXT NOT NULL DEFAULT ''")?;
-    add_text_column(conn, "table_sessions", "last_modified_by_user_id", "TEXT NOT NULL DEFAULT ''")
+    add_text_column(
+        conn,
+        "table_sessions",
+        "table_id",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_text_column(
+        conn,
+        "table_sessions",
+        "created_by_user_id",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_text_column(
+        conn,
+        "table_sessions",
+        "last_modified_by_user_id",
+        "TEXT NOT NULL DEFAULT ''",
+    )
 }
 
 fn add_text_column(conn: &Connection, table: &str, name: &str, ddl: &str) -> Result<(), String> {
@@ -318,9 +333,14 @@ fn acceptable_tag(tag: &str) -> bool {
     let value = parts.next();
     prefix.is_some_and(|item| item == "TW" || item == "DL")
         && device.is_some_and(|item| {
-            (2..=8).contains(&item.len()) && item.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+            (2..=8).contains(&item.len())
+                && item
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
         })
-        && value.is_some_and(|item| (3..=6).contains(&item.len()) && item.chars().all(|c| c.is_ascii_digit()))
+        && value.is_some_and(|item| {
+            (3..=6).contains(&item.len()) && item.chars().all(|c| c.is_ascii_digit())
+        })
         && parts.next().is_none()
 }
 
@@ -348,7 +368,11 @@ fn lookup_tag(tx: &rusqlite::Transaction<'_>, session_id: &str) -> Result<Option
     .map_err(|err| err.to_string())
 }
 
-fn next_local_value(tx: &rusqlite::Transaction<'_>, store_id: &str, mode: &str) -> Result<i64, String> {
+fn next_local_value(
+    tx: &rusqlite::Transaction<'_>,
+    store_id: &str,
+    mode: &str,
+) -> Result<i64, String> {
     tx.query_row(
         "INSERT INTO order_tag_counters (store_id, order_mode, last_value) VALUES (?1, ?2, 1)
          ON CONFLICT(store_id, order_mode) DO UPDATE SET last_value = last_value + 1
@@ -359,7 +383,10 @@ fn next_local_value(tx: &rusqlite::Transaction<'_>, store_id: &str, mode: &str) 
     .map_err(|err| err.to_string())
 }
 
-fn enforce_service_tag(tx: &rusqlite::Transaction<'_>, session: &TableSession) -> Result<(), String> {
+fn enforce_service_tag(
+    tx: &rusqlite::Transaction<'_>,
+    session: &TableSession,
+) -> Result<(), String> {
     if session.order_mode != "takeaway" && session.order_mode != "delivery" {
         return Ok(());
     }
@@ -531,7 +558,14 @@ fn session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TableSession> {
 fn is_uuid(value: &str) -> bool {
     let parts: Vec<&str> = value.split('-').collect();
     parts.len() == 5
-        && [8, 4, 4, 4, 12] == [parts[0].len(), parts[1].len(), parts[2].len(), parts[3].len(), parts[4].len()]
+        && [8, 4, 4, 4, 12]
+            == [
+                parts[0].len(),
+                parts[1].len(),
+                parts[2].len(),
+                parts[3].len(),
+                parts[4].len(),
+            ]
         && value.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-')
 }
 
@@ -562,19 +596,34 @@ fn enqueue_order(tx: &rusqlite::Transaction<'_>, session: &TableSession) -> Resu
         .map(|item| item.id.as_str())
         .collect();
     item_ids.sort_unstable();
-    let fingerprint = if item_ids.is_empty() { "seat".to_string() } else { item_ids.join("-") };
+    let fingerprint = if item_ids.is_empty() {
+        "seat".to_string()
+    } else {
+        item_ids.join("-")
+    };
     let key = crate::db::sanitize_idempotency_key(&format!("open_order-{order_id}-{fingerprint}"));
-    let action = if item_ids.is_empty() { "create" } else { "add_item" };
+    let action = if item_ids.is_empty() {
+        "create"
+    } else {
+        "add_item"
+    };
     let items = session
         .items
         .iter()
-        .filter(|item| item.kitchen_status != "VOIDED" && is_uuid(&item.id) && is_uuid(&item.product_id))
+        .filter(|item| {
+            item.kitchen_status != "VOIDED" && is_uuid(&item.id) && is_uuid(&item.product_id)
+        })
         .map(|item| {
             let sent = matches!(item.kitchen_status.as_str(), "SENT_TO_KDS" | "SERVED");
             let option_id = item.price_option_json.as_deref().and_then(|raw| {
                 serde_json::from_str::<serde_json::Value>(raw)
                     .ok()
-                    .and_then(|value| value.get("id").and_then(|id| id.as_str()).map(str::to_string))
+                    .and_then(|value| {
+                        value
+                            .get("id")
+                            .and_then(|id| id.as_str())
+                            .map(str::to_string)
+                    })
             });
             serde_json::json!({
                 "id": item.id,
@@ -624,15 +673,26 @@ fn enqueue_order(tx: &rusqlite::Transaction<'_>, session: &TableSession) -> Resu
 
 /// A local open ticket keeps the table occupied. A server status of free does not clear it.
 pub fn occupy_floor(mut floor: serde_json::Value, sessions: &[TableSession]) -> serde_json::Value {
-    let Some(areas) = floor.get_mut("areas").and_then(|value| value.as_array_mut()) else {
+    let Some(areas) = floor
+        .get_mut("areas")
+        .and_then(|value| value.as_array_mut())
+    else {
         return floor;
     };
     for area in areas {
-        let Some(tables) = area.get_mut("tables").and_then(|value| value.as_array_mut()) else {
+        let Some(tables) = area
+            .get_mut("tables")
+            .and_then(|value| value.as_array_mut())
+        else {
             continue;
         };
         for table in tables {
-            let label = table.get("label").and_then(|value| value.as_str()).unwrap_or("").trim().to_lowercase();
+            let label = table
+                .get("label")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_lowercase();
             if label.is_empty() {
                 continue;
             }
@@ -663,16 +723,33 @@ pub fn occupy_floor(mut floor: serde_json::Value, sessions: &[TableSession]) -> 
             } else {
                 "seated"
             };
-            let order_id = session.server_order_id.clone().filter(|id| !id.is_empty()).unwrap_or_else(|| session.id.clone());
+            let order_id = session
+                .server_order_id
+                .clone()
+                .filter(|id| !id.is_empty())
+                .unwrap_or_else(|| session.id.clone());
             if let Some(object) = table.as_object_mut() {
                 object.insert("status".into(), serde_json::json!(status));
                 object.insert("order_id".into(), serde_json::json!(order_id));
-                object.insert("covers".into(), serde_json::json!(session.guest_count.max(1)));
+                object.insert(
+                    "covers".into(),
+                    serde_json::json!(session.guest_count.max(1)),
+                );
                 object.insert("open_cents".into(), serde_json::json!(cents));
                 object.insert("seated_at".into(), serde_json::json!(session.created_at));
                 object.insert("guest_name".into(), serde_json::json!(session.guest_name));
-                object.insert("payment".into(), serde_json::json!(if session.status == "BILL_PRINTED" { "pending" } else { "unpaid" }));
-                object.insert("order_progress".into(), serde_json::json!(if sent { "submitted" } else { "draft" }));
+                object.insert(
+                    "payment".into(),
+                    serde_json::json!(if session.status == "BILL_PRINTED" {
+                        "pending"
+                    } else {
+                        "unpaid"
+                    }),
+                );
+                object.insert(
+                    "order_progress".into(),
+                    serde_json::json!(if sent { "submitted" } else { "draft" }),
+                );
             }
         }
     }
@@ -719,7 +796,10 @@ mod tests {
     fn skip_recipe_survives_save_and_reload() {
         let path = std::env::temp_dir().join(format!(
             "aipos-skip-recipe-{}.sqlite",
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         let db = Db::open(&path).expect("open");
         let session = TableSession {
@@ -792,7 +872,10 @@ mod tests {
     fn temp_db(name: &str) -> (Db, std::path::PathBuf) {
         let path = std::env::temp_dir().join(format!(
             "aipos-{name}-{}.sqlite",
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         let db = Db::open(&path).expect("open");
         (db, path)
@@ -866,7 +949,10 @@ mod tests {
         let second = allocate(&db, "order-2", "store", "takeaway", "device-aaaa", None).unwrap();
         assert_ne!(first, second);
         assert!(first.starts_with("TW-DEVI-"), "{first}");
-        assert_eq!(allocate(&db, "order-1", "store", "takeaway", "device-aaaa", None).unwrap(), first);
+        assert_eq!(
+            allocate(&db, "order-1", "store", "takeaway", "device-aaaa", None).unwrap(),
+            first
+        );
         let mut session = takeaway("order-1", &first);
         save(&db, &session).unwrap();
         session.guest_name = "Noura".into();
@@ -877,14 +963,38 @@ mod tests {
         assert_eq!(loaded[0].table_number, first);
         assert_eq!(loaded[0].guest_name, "Noura");
         session.table_number = "TW999".into();
-        assert!(save(&db, &session).unwrap_err().contains("cannot be changed"));
-        assert!(allocate(&db, "order-1", "store", "takeaway", "device-aaaa", Some("TW002"))
+        assert!(save(&db, &session)
             .unwrap_err()
             .contains("cannot be changed"));
-        assert!(allocate(&db, "order-3", "store", "takeaway", "device-aaaa", Some("TW1"))
-            .unwrap_err()
-            .contains("not accepted"));
-        let remembered = allocate(&db, "order-4", "store", "delivery", "device-bbbb", Some("DL001")).unwrap();
+        assert!(allocate(
+            &db,
+            "order-1",
+            "store",
+            "takeaway",
+            "device-aaaa",
+            Some("TW002")
+        )
+        .unwrap_err()
+        .contains("cannot be changed"));
+        assert!(allocate(
+            &db,
+            "order-3",
+            "store",
+            "takeaway",
+            "device-aaaa",
+            Some("TW1")
+        )
+        .unwrap_err()
+        .contains("not accepted"));
+        let remembered = allocate(
+            &db,
+            "order-4",
+            "store",
+            "delivery",
+            "device-bbbb",
+            Some("DL001"),
+        )
+        .unwrap();
         assert_eq!(remembered, "DL001");
         assert_eq!(tag_for(&db, "order-4").unwrap().as_deref(), Some("DL001"));
         let _ = std::fs::remove_file(path);

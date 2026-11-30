@@ -73,16 +73,24 @@ pub fn refresh(db: &Db, config: &DesktopConfig) -> Result<Value, String> {
 
 /// An option saved at zero uses the item's own price, so the register never offers a blank portion.
 fn fill_option_prices(db: &Db, mut menu: Value) -> Value {
-    let Some(groups) = menu.get_mut("price_options").and_then(|value| value.as_object_mut()) else {
+    let Some(groups) = menu
+        .get_mut("price_options")
+        .and_then(|value| value.as_object_mut())
+    else {
         return menu;
     };
     let prices: std::collections::HashMap<String, i64> = db
         .read(|conn| {
-            let mut statement = conn.prepare("SELECT id, price_cents FROM products").map_err(|err| err.to_string())?;
-            let rows = statement
-                .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+            let mut statement = conn
+                .prepare("SELECT id, price_cents FROM products")
                 .map_err(|err| err.to_string())?;
-            rows.collect::<Result<_, _>>().map_err(|err: rusqlite::Error| err.to_string())
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                })
+                .map_err(|err| err.to_string())?;
+            rows.collect::<Result<_, _>>()
+                .map_err(|err: rusqlite::Error| err.to_string())
         })
         .unwrap_or_default();
     for (product_id, rows) in groups {
@@ -93,7 +101,10 @@ fn fill_option_prices(db: &Db, mut menu: Value) -> Value {
             continue;
         };
         for option in list {
-            let cents = option.get("price_cents").and_then(|value| value.as_i64()).unwrap_or(0);
+            let cents = option
+                .get("price_cents")
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0);
             if cents <= 0 && shelf > 0 {
                 if let Some(object) = option.as_object_mut() {
                     object.insert("price_cents".into(), Value::from(shelf));
@@ -120,7 +131,11 @@ fn overlay_price_options(db: &Db, mut menu: Value) -> Value {
         if value.get("kind").and_then(|item| item.as_str()) != Some("price_option") {
             continue;
         }
-        if !value.get("is_active").and_then(|item| item.as_bool()).unwrap_or(true) {
+        if !value
+            .get("is_active")
+            .and_then(|item| item.as_bool())
+            .unwrap_or(true)
+        {
             continue;
         }
         let Some(product_id) = value.get("product_id").and_then(|item| item.as_str()) else {

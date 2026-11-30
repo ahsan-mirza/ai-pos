@@ -65,7 +65,9 @@ pub fn enrollment_api_base() -> String {
 }
 
 pub fn read_handoff(path: &Path) -> Result<String, String> {
-    let canonical = path.canonicalize().map_err(|_| "The connection file could not be opened.".to_string())?;
+    let canonical = path
+        .canonicalize()
+        .map_err(|_| "The connection file could not be opened.".to_string())?;
     if !canonical.is_file() {
         return Err("Choose the AxizPOS connection file.".into());
     }
@@ -80,17 +82,24 @@ pub fn read_handoff(path: &Path) -> Result<String, String> {
     if !inside_user_profile(&canonical) {
         return Err("Open a connection file from your own user folder.".into());
     }
-    let meta = std::fs::metadata(&canonical).map_err(|_| "The connection file could not be opened.".to_string())?;
+    let meta = std::fs::metadata(&canonical)
+        .map_err(|_| "The connection file could not be opened.".to_string())?;
     if meta.len() == 0 || meta.len() > MAX_HANDOFF_BYTES {
         return Err("That connection file is not valid.".into());
     }
-    let text = std::fs::read_to_string(&canonical).map_err(|_| "The connection file could not be read.".to_string())?;
-    let parsed: HandoffFile = serde_json::from_str(&text).map_err(|_| "That connection file is not valid.".to_string())?;
+    let text = std::fs::read_to_string(&canonical)
+        .map_err(|_| "The connection file could not be read.".to_string())?;
+    let parsed: HandoffFile = serde_json::from_str(&text)
+        .map_err(|_| "That connection file is not valid.".to_string())?;
     if parsed.version != 1 {
         return Err("That connection file is not valid.".into());
     }
     let ticket = parsed.enrollment_ticket.trim();
-    if ticket.len() < 12 || ticket.len() > 180 || ticket.chars().any(char::is_whitespace) || !ticket.contains('.') {
+    if ticket.len() < 12
+        || ticket.len() > 180
+        || ticket.chars().any(char::is_whitespace)
+        || !ticket.contains('.')
+    {
         return Err("That connection file is not valid.".into());
     }
     Ok(ticket.to_string())
@@ -123,7 +132,8 @@ pub fn posdemo_argument(args: &[String]) -> Option<String> {
 
 pub fn delete_handoff(path: &Path) -> Result<(), String> {
     if path.exists() {
-        std::fs::remove_file(path).map_err(|_| "The connection file could not be removed.".to_string())?;
+        std::fs::remove_file(path)
+            .map_err(|_| "The connection file could not be removed.".to_string())?;
     }
     Ok(())
 }
@@ -160,8 +170,13 @@ pub fn exchange_ticket(ticket: &str) -> Result<TerminalConfig, DemoFault> {
     }
     let exchanged: ExchangeBody = serde_json::from_str(&body)
         .map_err(|_| DemoFault::Refused("The demo connection response was not valid.".into()))?;
-    if exchanged.device_token.is_empty() || exchanged.tenant_slug.is_empty() || exchanged.tenant_domain.is_empty() {
-        return Err(DemoFault::Refused("The demo connection response was not valid.".into()));
+    if exchanged.device_token.is_empty()
+        || exchanged.tenant_slug.is_empty()
+        || exchanged.tenant_domain.is_empty()
+    {
+        return Err(DemoFault::Refused(
+            "The demo connection response was not valid.".into(),
+        ));
     }
     Ok(TerminalConfig {
         tenant_slug: exchanged.tenant_slug,
@@ -189,12 +204,19 @@ pub fn open_session(config: &DesktopConfig) -> Result<PinUnlock, DemoFault> {
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|err| DemoFault::Offline(err.to_string()))?
-        .post(format!("{}/api/v1/demo-access/pos/session", config.api_base_url.trim_end_matches('/')))
+        .post(format!(
+            "{}/api/v1/demo-access/pos/session",
+            config.api_base_url.trim_end_matches('/')
+        ))
         .headers(config.auth_headers())
         .send();
     let response = match response {
         Ok(response) => response,
-        Err(_) => return Err(DemoFault::Offline("Unable to connect. The saved demo can continue offline.".into())),
+        Err(_) => {
+            return Err(DemoFault::Offline(
+                "Unable to connect. The saved demo can continue offline.".into(),
+            ))
+        }
     };
     let status = response.status();
     let body = response.text().unwrap_or_default();
@@ -204,12 +226,16 @@ pub fn open_session(config: &DesktopConfig) -> Result<PinUnlock, DemoFault> {
         ));
     }
     if !status.is_success() {
-        return Err(DemoFault::Offline("The demo session could not be opened. Please try again shortly.".into()));
+        return Err(DemoFault::Offline(
+            "The demo session could not be opened. Please try again shortly.".into(),
+        ));
     }
     let parsed: TokenResponse = serde_json::from_str(&body)
         .map_err(|_| DemoFault::Refused("The demo session response was not valid.".into()))?;
     if !parsed.is_pos_scope() {
-        return Err(DemoFault::Refused("The demo session response was not valid.".into()));
+        return Err(DemoFault::Refused(
+            "The demo session response was not valid.".into(),
+        ));
     }
     auth::accept_demo_session(parsed).map_err(DemoFault::Refused)
 }
@@ -224,7 +250,9 @@ fn public_error(body: &str) -> String {
         message: String,
     }
     match serde_json::from_str::<Body>(body) {
-        Ok(parsed) if !parsed.error.message.is_empty() && parsed.error.message.len() < 200 => parsed.error.message,
+        Ok(parsed) if !parsed.error.message.is_empty() && parsed.error.message.len() < 200 => {
+            parsed.error.message
+        }
         _ => "This demo connection is no longer available. Download a new connection file.".into(),
     }
 }
@@ -247,7 +275,11 @@ mod tests {
         let dir = std::env::temp_dir().join("axizpos-handoff-test");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("Harbor.posdemo");
-        std::fs::write(&file, r#"{"version":1,"enrollment_ticket":"restaurant.ticket-value"}"#).unwrap();
+        std::fs::write(
+            &file,
+            r#"{"version":1,"enrollment_ticket":"restaurant.ticket-value"}"#,
+        )
+        .unwrap();
         if !inside_user_profile(&file) {
             let _ = std::fs::remove_dir_all(&dir);
             return;

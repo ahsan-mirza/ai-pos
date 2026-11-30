@@ -24,7 +24,10 @@ pub fn assert_isolated(identifier: &str, directory: &Path) -> Result<(), String>
         return Err("Acceptance build is not using the acceptance application identifier.".into());
     }
     let Some(appdata) = std::env::var_os("APPDATA") else {
-        return Err("Acceptance build cannot see APPDATA, so it cannot prove data-directory isolation.".into());
+        return Err(
+            "Acceptance build cannot see APPDATA, so it cannot prove data-directory isolation."
+                .into(),
+        );
     };
     let resolved = normalize(directory);
     for name in DEVELOPER_IDENTIFIERS {
@@ -40,7 +43,12 @@ pub fn assert_isolated(identifier: &str, directory: &Path) -> Result<(), String>
     Ok(())
 }
 
-pub fn assert_database(identifier: &str, directory: &Path, database: &Path, api_base_url: &str) -> Result<(), String> {
+pub fn assert_database(
+    identifier: &str,
+    directory: &Path,
+    database: &Path,
+    api_base_url: &str,
+) -> Result<(), String> {
     if !enabled() {
         return Ok(());
     }
@@ -82,8 +90,11 @@ pub fn write_diagnostics(
         "guard": "passed",
     });
     let path = directory.join("acceptance-diagnostics.json");
-    std::fs::write(&path, serde_json::to_vec_pretty(&report).map_err(|err| err.to_string())?)
-        .map_err(|err| format!("Unable to write acceptance diagnostics: {err}"))
+    std::fs::write(
+        &path,
+        serde_json::to_vec_pretty(&report).map_err(|err| err.to_string())?,
+    )
+    .map_err(|err| format!("Unable to write acceptance diagnostics: {err}"))
 }
 
 fn normalize(path: &Path) -> String {
@@ -106,10 +117,10 @@ mod tests {
     #[test]
     fn developer_directory_is_forbidden_and_acceptance_directory_is_not() {
         let developer = r"c:\users\cashier\appdata\roaming\com.aipos.desktop";
-        let nested = r"c:\users\cashier\appdata\roaming\com.aipos.desktop\tenants\pharmacy-accept\ai-pos.db";
+        let nested =
+            r"c:\users\cashier\appdata\roaming\com.aipos.desktop\tenants\pharmacy-accept\ai-pos.db";
         let acceptance = r"c:\users\cashier\appdata\roaming\com.axizpos.pharmacy.acceptance";
-        let acceptance_db =
-            r"c:\users\cashier\appdata\roaming\com.axizpos.pharmacy.acceptance\tenants\pharmacy-accept\ai-pos.db";
+        let acceptance_db = r"c:\users\cashier\appdata\roaming\com.axizpos.pharmacy.acceptance\tenants\pharmacy-accept\ai-pos.db";
         assert!(same_or_inside(developer, developer));
         assert!(same_or_inside(nested, developer));
         assert!(!same_or_inside(acceptance, developer));

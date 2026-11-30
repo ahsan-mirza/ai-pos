@@ -59,7 +59,10 @@ pub struct SyncReport {
 
 enum PushError {
     /// The server refused the batch. `server_time` is the Date header, when it could be read.
-    Rejected { reason: String, server_time: Option<String> },
+    Rejected {
+        reason: String,
+        server_time: Option<String>,
+    },
     /// The same key was stored with a different payload. The local event stays unchanged.
     Conflict { reason: String },
     /// Network, auth, or server failure. The batch stays queued.
@@ -213,7 +216,11 @@ pub fn flush(db: &Db, config: &DesktopConfig) -> Result<SyncReport, String> {
         db.mark_outbox(&batch_id, "in_flight")?;
         match post_batch(&posted, &events, &attempt) {
             Ok(response) => {
-                let queued = if response.results.iter().any(|result| result.status == "awaiting_review") {
+                let queued = if response
+                    .results
+                    .iter()
+                    .any(|result| result.status == "awaiting_review")
+                {
                     "awaiting_review"
                 } else {
                     "synced"
@@ -236,7 +243,10 @@ pub fn flush(db: &Db, config: &DesktopConfig) -> Result<SyncReport, String> {
                 rejected += 1;
                 last_rejection = Some(reason);
             }
-            Err(PushError::Rejected { reason, server_time }) => {
+            Err(PushError::Rejected {
+                reason,
+                server_time,
+            }) => {
                 // A register clock ahead of head office keeps failing until the stamp is pulled back.
                 // One correction per batch: a second rejection with the same stamp stays rejected.
                 let realigned = server_time.as_deref().is_some_and(|stamp| {
@@ -385,7 +395,10 @@ pub fn install_allocations(
     expected: &crate::entitlement::ExpectedBinding,
 ) -> Result<usize, String> {
     let response = client()?
-        .get(format!("{}/api/v1/inventory/allocation-feed", config.api_base_url))
+        .get(format!(
+            "{}/api/v1/inventory/allocation-feed",
+            config.api_base_url
+        ))
         .headers(config.auth_headers())
         .send()
         .map_err(|err| err.to_string())?;
@@ -397,7 +410,9 @@ pub fn install_allocations(
     let feed: AllocationFeed = serde_json::from_str(&body).map_err(|err| err.to_string())?;
     let mut installed = 0usize;
     for item in feed.allocations {
-        if crate::allocation::install(db, &item.payload, &item.signature, &item.key_id, expected).is_ok() {
+        if crate::allocation::install(db, &item.payload, &item.signature, &item.key_id, expected)
+            .is_ok()
+        {
             installed += 1;
         }
     }
@@ -430,9 +445,14 @@ pub fn fetch_products(config: &DesktopConfig) -> Result<Vec<ProductRow>, String>
         if !status.is_success() {
             return Err(error_message(&body, status.as_u16()));
         }
-        let raw: Vec<serde_json::Value> = serde_json::from_str(&body).map_err(|err| err.to_string())?;
+        let raw: Vec<serde_json::Value> =
+            serde_json::from_str(&body).map_err(|err| err.to_string())?;
         let received = raw.len();
-        let next_after = raw.last().and_then(|item| item.get("id").and_then(|value| value.as_str()).map(str::to_string));
+        let next_after = raw.last().and_then(|item| {
+            item.get("id")
+                .and_then(|value| value.as_str())
+                .map(str::to_string)
+        });
         let mut page = Vec::with_capacity(received);
         for mut item in raw {
             if let Some(object) = item.as_object_mut() {
@@ -442,7 +462,10 @@ pub fn fetch_products(config: &DesktopConfig) -> Result<Vec<ProductRow>, String>
                     .map(str::is_empty)
                     .unwrap_or(true);
                 if missing_store && !config.store_id.is_empty() {
-                    object.insert("store_id".to_string(), serde_json::Value::String(config.store_id.clone()));
+                    object.insert(
+                        "store_id".to_string(),
+                        serde_json::Value::String(config.store_id.clone()),
+                    );
                 }
             }
             // One dish the till cannot read stays off this page. The rest of the menu still loads.
@@ -554,7 +577,11 @@ pub fn branch_availability(
     serde_json::from_str(&body).map_err(|err| err.to_string())
 }
 
-fn post_batch(config: &DesktopConfig, events: &[QueuedEvent], attempt: &str) -> Result<PushResponse, PushError> {
+fn post_batch(
+    config: &DesktopConfig,
+    events: &[QueuedEvent],
+    attempt: &str,
+) -> Result<PushResponse, PushError> {
     let payload = serde_json::json!({
         "device_id": config.device_id,
         "events": events.iter().map(|event| serde_json::json!({
@@ -566,13 +593,19 @@ fn post_batch(config: &DesktopConfig, events: &[QueuedEvent], attempt: &str) -> 
         })).collect::<Vec<_>>()
     });
     let response = client()
-        .map_err(|_| PushError::Unavailable { reason: connection_failure(), halt: true })?
+        .map_err(|_| PushError::Unavailable {
+            reason: connection_failure(),
+            halt: true,
+        })?
         .post(format!("{}/api/v1/sync/push", config.api_base_url))
         .headers(config.auth_headers())
         .header("X-Sync-Attempt", attempt)
         .json(&payload)
         .send()
-        .map_err(|_| PushError::Unavailable { reason: connection_failure(), halt: true })?;
+        .map_err(|_| PushError::Unavailable {
+            reason: connection_failure(),
+            halt: true,
+        })?;
     let server_time = response
         .headers()
         .get(reqwest::header::DATE)
@@ -590,10 +623,18 @@ fn post_batch(config: &DesktopConfig, events: &[QueuedEvent], attempt: &str) -> 
         });
     }
     let code = error_code(&body);
-    let reason = failure_message(status.as_u16(), &code, &error_message(&body, status.as_u16()), attempt);
+    let reason = failure_message(
+        status.as_u16(),
+        &code,
+        &error_message(&body, status.as_u16()),
+        attempt,
+    );
     match queue_status_for(status.as_u16(), &code) {
         "conflict" => Err(PushError::Conflict { reason }),
-        "rejected" => Err(PushError::Rejected { reason, server_time }),
+        "rejected" => Err(PushError::Rejected {
+            reason,
+            server_time,
+        }),
         _ => Err(PushError::Unavailable {
             reason,
             halt: halts_flush(status.as_u16(), &code),
@@ -663,7 +704,10 @@ fn server_failure(attempt: &str) -> String {
 
 /// A dead connection or a refused login stops the flush. One bad record does not.
 pub fn halts_flush(status: u16, code: &str) -> bool {
-    matches!(status, 401 | 403) || code == "database_unavailable" || code == "database_outdated" || status == 503
+    matches!(status, 401 | 403)
+        || code == "database_unavailable"
+        || code == "database_outdated"
+        || status == 503
 }
 
 fn error_code(body: &str) -> String {
@@ -700,7 +744,9 @@ fn http_date_to_iso(value: &str) -> Option<String> {
     if !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 59 {
         return None;
     }
-    Some(format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z"))
+    Some(format!(
+        "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z"
+    ))
 }
 
 pub(crate) fn client() -> Result<reqwest::blocking::Client, String> {
@@ -745,7 +791,9 @@ fn checkout_settings_page(
     if first.get("record").is_none_or(|item| item.is_null()) {
         return Ok(None);
     }
-    serde_json::to_string(&first["record"]).map(Some).map_err(|err| err.to_string())
+    serde_json::to_string(&first["record"])
+        .map(Some)
+        .map_err(|err| err.to_string())
 }
 
 fn dataset_page(
@@ -777,12 +825,16 @@ fn dataset_page(
             return Err(error_message(&body, status.as_u16()));
         }
         let page: serde_json::Value = serde_json::from_str(&body).map_err(|err| err.to_string())?;
-        for record in page["records"].as_array().ok_or("The config page has no records.")? {
+        for record in page["records"]
+            .as_array()
+            .ok_or("The config page has no records.")?
+        {
             let id = record["id"].as_str().unwrap_or_default().to_string();
             if id.is_empty() {
                 continue;
             }
-            let payload = serde_json::to_string(&record["record"]).map_err(|err| err.to_string())?;
+            let payload =
+                serde_json::to_string(&record["record"]).map_err(|err| err.to_string())?;
             rows.push((id, payload));
         }
         if page["done"].as_bool().unwrap_or(false) {
@@ -800,7 +852,10 @@ fn dataset_page(
 pub fn bootstrap_catalogue(config: &DesktopConfig, db: &crate::db::Db) -> Result<i64, String> {
     let http = client()?;
     let response = http
-        .post(format!("{}/api/v1/terminals/bootstrap/sessions", config.api_base_url))
+        .post(format!(
+            "{}/api/v1/terminals/bootstrap/sessions",
+            config.api_base_url
+        ))
         .headers(config.auth_headers())
         .send()
         .map_err(|err| err.to_string())?;
@@ -810,7 +865,9 @@ pub fn bootstrap_catalogue(config: &DesktopConfig, db: &crate::db::Db) -> Result
         return Err(error_message(&body, status.as_u16()));
     }
     let started: serde_json::Value = serde_json::from_str(&body).map_err(|err| err.to_string())?;
-    let session_id = started["session_id"].as_str().ok_or("The bootstrap session id is missing.")?;
+    let session_id = started["session_id"]
+        .as_str()
+        .ok_or("The bootstrap session id is missing.")?;
     let expected = started["product_count"].as_i64().unwrap_or(0);
     let generation = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -819,21 +876,21 @@ pub fn bootstrap_catalogue(config: &DesktopConfig, db: &crate::db::Db) -> Result
     let settings = checkout_settings_page(&http, config, session_id)?;
     let menu = dataset_page(&http, config, session_id, "menu")?;
     let floor = dataset_page(&http, config, session_id, "floor")?;
-        let mut after = -1_i64;
-        let mut cursor = String::new();
-        loop {
-            let after_text = after.to_string();
-            let response = http
-                .get(format!(
-                    "{}/api/v1/terminals/bootstrap/sessions/{session_id}/pages",
-                    config.api_base_url
-                ))
-                .headers(config.auth_headers())
-                .query(&[
-                    ("dataset", "products"),
-                    ("after_position", after_text.as_str()),
-                    ("limit", "50"),
-                ])
+    let mut after = -1_i64;
+    let mut cursor = String::new();
+    loop {
+        let after_text = after.to_string();
+        let response = http
+            .get(format!(
+                "{}/api/v1/terminals/bootstrap/sessions/{session_id}/pages",
+                config.api_base_url
+            ))
+            .headers(config.auth_headers())
+            .query(&[
+                ("dataset", "products"),
+                ("after_position", after_text.as_str()),
+                ("limit", "50"),
+            ])
             .send()
             .map_err(|err| err.to_string())?;
         let status = response.status();
@@ -842,11 +899,14 @@ pub fn bootstrap_catalogue(config: &DesktopConfig, db: &crate::db::Db) -> Result
             return Err(error_message(&body, status.as_u16()));
         }
         let page: serde_json::Value = serde_json::from_str(&body).map_err(|err| err.to_string())?;
-        let records = page["records"].as_array().ok_or("The bootstrap page has no records.")?;
+        let records = page["records"]
+            .as_array()
+            .ok_or("The bootstrap page has no records.")?;
         let mut rows = Vec::new();
         for record in records {
             let id = record["id"].as_str().unwrap_or_default().to_string();
-            let payload = serde_json::to_string(&record["record"]).map_err(|err| err.to_string())?;
+            let payload =
+                serde_json::to_string(&record["record"]).map_err(|err| err.to_string())?;
             rows.push((id, payload));
         }
         db.stage_products(generation, &rows)?;
@@ -854,7 +914,14 @@ pub fn bootstrap_catalogue(config: &DesktopConfig, db: &crate::db::Db) -> Result
             cursor = value.to_string();
         }
         if page["done"].as_bool().unwrap_or(false) {
-            db.finish_bootstrap(generation, expected, &cursor, settings.as_deref(), &menu, &floor)?;
+            db.finish_bootstrap(
+                generation,
+                expected,
+                &cursor,
+                settings.as_deref(),
+                &menu,
+                &floor,
+            )?;
             return Ok(expected);
         }
         after = page["next_position"].as_i64().unwrap_or(after);
@@ -871,7 +938,10 @@ pub fn pull_catalogue(config: &DesktopConfig, db: &crate::db::Db) -> Result<usiz
     let mut total = 0usize;
     for _ in 0..40 {
         let response = http
-            .get(format!("{}/api/v1/terminals/bootstrap/pull", config.api_base_url))
+            .get(format!(
+                "{}/api/v1/terminals/bootstrap/pull",
+                config.api_base_url
+            ))
             .headers(config.auth_headers())
             .query(&[("cursor", cursor.as_str()), ("limit", "50")])
             .send()
@@ -884,8 +954,13 @@ pub fn pull_catalogue(config: &DesktopConfig, db: &crate::db::Db) -> Result<usiz
         let page: serde_json::Value = serde_json::from_str(&body).map_err(|err| err.to_string())?;
         let next = page["cursor"].as_str().unwrap_or(&cursor).to_string();
         let mut changes = Vec::new();
-        for change in page["changes"].as_array().ok_or("The pull response has no changes.")? {
-            let seq = change["seq"].as_i64().ok_or("A pull change has no sequence.")?;
+        for change in page["changes"]
+            .as_array()
+            .ok_or("The pull response has no changes.")?
+        {
+            let seq = change["seq"]
+                .as_i64()
+                .ok_or("A pull change has no sequence.")?;
             let dataset = change["dataset"].as_str().unwrap_or("products").to_string();
             let operation = change["operation"].as_str().unwrap_or("upsert").to_string();
             let id = change["record_id"].as_str().unwrap_or_default().to_string();
@@ -922,11 +997,18 @@ fn error_message(body: &str, status: u16) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{catalogue_must_restart, failure_message, halts_flush, http_date_to_iso, queue_status_for};
+    use super::{
+        catalogue_must_restart, failure_message, halts_flush, http_date_to_iso, queue_status_for,
+    };
 
     #[test]
     fn a_server_error_names_the_attempt_and_does_not_stop_later_batches() {
-        let message = failure_message(500, "internal_error", "The server hit an unexpected error.", "sync-abc");
+        let message = failure_message(
+            500,
+            "internal_error",
+            "The server hit an unexpected error.",
+            "sync-abc",
+        );
         assert!(message.contains("Reference: sync-abc"));
         assert!(!halts_flush(500, "internal_error"));
         assert!(halts_flush(401, "unauthorized"));
@@ -935,11 +1017,20 @@ mod tests {
             failure_message(401, "unauthorized", "Sign in again.", "sync-abc"),
             "This register could not authenticate with the server. No pending records were removed."
         );
-        assert!(failure_message(401, "device_revoked", "Register it again.", "sync-abc").contains("revoked"));
+        assert!(
+            failure_message(401, "device_revoked", "Register it again.", "sync-abc")
+                .contains("revoked")
+        );
         assert!(halts_flush(401, "device_revoked"));
-        assert!(catalogue_must_restart("This register must download the catalogue again."));
-        assert!(catalogue_must_restart("The pull cursor is not valid for this register."));
-        assert!(!catalogue_must_restart("Cannot connect to the configured server."));
+        assert!(catalogue_must_restart(
+            "This register must download the catalogue again."
+        ));
+        assert!(catalogue_must_restart(
+            "The pull cursor is not valid for this register."
+        ));
+        assert!(!catalogue_must_restart(
+            "Cannot connect to the configured server."
+        ));
     }
 
     #[test]

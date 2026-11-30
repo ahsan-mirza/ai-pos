@@ -1,28 +1,26 @@
 mod acceptance;
-mod zoom;
 mod allocation;
-mod staff;
 mod audit;
 mod auth;
+mod bootstrap;
+mod cash_drawer;
 mod checkout_approvals;
 mod connectivity;
-mod local_bills;
-mod local_expenses;
 mod customers;
-mod bootstrap;
-mod demo;
-mod entitlement;
 mod db;
+mod demo;
 mod documents;
+mod drawer_manager;
+mod entitlement;
 mod erp;
 mod held;
 mod keyboard_detector;
+mod local_bills;
+mod local_expenses;
 mod margin;
 mod media_cache;
 mod menu;
 mod payments;
-mod cash_drawer;
-mod drawer_manager;
 mod printer;
 mod printer_discovery;
 mod printer_gdi;
@@ -36,6 +34,7 @@ mod search_index;
 mod serials;
 mod settings;
 mod shifts;
+mod staff;
 mod sync;
 mod sync_center;
 mod table_sessions;
@@ -43,6 +42,7 @@ mod terminal;
 mod timeclock;
 mod updates;
 mod window_mode;
+mod zoom;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -92,7 +92,9 @@ struct CatalogSnapshot {
 }
 
 #[tauri::command]
-async fn list_cashiers(state: tauri::State<'_, AppState>) -> Result<Vec<auth::CashierCard>, String> {
+async fn list_cashiers(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<auth::CashierCard>, String> {
     let db = state.db.clone();
     let config = state.config.clone();
     tauri::async_runtime::spawn_blocking(move || auth::cashier_directory(&db, &config))
@@ -122,7 +124,12 @@ async fn unlock_cashier(
     state
         .db
         .save_register_session(&session.user, session.mode, session.unlocked_at)?;
-    if state.user_token.lock().map_err(|err| err.to_string())?.is_some() {
+    if state
+        .user_token
+        .lock()
+        .map_err(|err| err.to_string())?
+        .is_some()
+    {
         let _ = deliver_staff_provisioning(&state);
     }
     Ok(session)
@@ -150,7 +157,12 @@ async fn pin_login(
     state
         .db
         .save_register_session(&session.user, session.mode, session.unlocked_at)?;
-    if state.user_token.lock().map_err(|err| err.to_string())?.is_some() {
+    if state
+        .user_token
+        .lock()
+        .map_err(|err| err.to_string())?
+        .is_some()
+    {
         let _ = deliver_staff_provisioning(&state);
     }
     Ok(session)
@@ -168,7 +180,11 @@ fn current_session(state: tauri::State<AppState>) -> Result<Option<Session>, Str
         return Ok(None);
     };
     let now = auth::now_secs();
-    let same_store = user.store_id.as_ref().map(|id| id == &state.config.store_id).unwrap_or(true);
+    let same_store = user
+        .store_id
+        .as_ref()
+        .map(|id| id == &state.config.store_id)
+        .unwrap_or(true);
     let fresh = unlocked_at <= now && now - unlocked_at <= auth::REGISTER_SESSION_SECS;
     if !same_store || !fresh {
         state.db.clear_register_session()?;
@@ -190,7 +206,11 @@ fn current_session(state: tauri::State<AppState>) -> Result<Option<Session>, Str
     }
     let session = Session {
         user,
-        mode: if mode == "offline" { "offline" } else { "online" },
+        mode: if mode == "offline" {
+            "offline"
+        } else {
+            "online"
+        },
         unlocked_at,
     };
     *state.session.lock().map_err(|err| err.to_string())? = Some(session.clone());
@@ -312,7 +332,12 @@ fn enqueue_events(
     if session.mode == "offline" {
         match saved_terminal(&state) {
             Ok(saved) => {
-                return allocation::commit_queued(&state.db, &expected_binding(&saved), &batch_id, &events);
+                return allocation::commit_queued(
+                    &state.db,
+                    &expected_binding(&saved),
+                    &batch_id,
+                    &events,
+                );
             }
             Err(message) => {
                 if allocation::requires_grant(&state.db, &events)? {
@@ -341,7 +366,10 @@ fn list_local_bills(
 }
 
 #[tauri::command]
-fn remember_local_bills(state: tauri::State<AppState>, bills: Vec<serde_json::Value>) -> Result<usize, String> {
+fn remember_local_bills(
+    state: tauri::State<AppState>,
+    bills: Vec<serde_json::Value>,
+) -> Result<usize, String> {
     local_bills::remember(&state.db, &bills)
 }
 
@@ -565,9 +593,18 @@ fn local_activation_context(state: &AppState) -> Result<terminal::LocalActivatio
     let (pending_sales, pending_returns, pending_cash_movements) = state.db.pending_breakdown()?;
     let saved = terminal::load(&state.terminal_path)?;
     Ok(terminal::LocalActivationContext {
-        tenant_id: saved.as_ref().map(|item| item.config.tenant_id.clone()).unwrap_or_default(),
-        store_id: saved.as_ref().map(|item| item.config.store_id.clone()).unwrap_or_default(),
-        register_id: saved.as_ref().map(|item| item.config.register_id.clone()).unwrap_or_default(),
+        tenant_id: saved
+            .as_ref()
+            .map(|item| item.config.tenant_id.clone())
+            .unwrap_or_default(),
+        store_id: saved
+            .as_ref()
+            .map(|item| item.config.store_id.clone())
+            .unwrap_or_default(),
+        register_id: saved
+            .as_ref()
+            .map(|item| item.config.register_id.clone())
+            .unwrap_or_default(),
         device_public_key: saved.map(|item| item.device_public_key).unwrap_or_default(),
         pending_sales,
         pending_returns,
@@ -616,7 +653,10 @@ fn export_pending_records(state: tauri::State<AppState>) -> Result<Vec<String>, 
     let excel_path = directory.join("pending-records.xls");
     std::fs::write(&csv_path, pending_csv(&rows)).map_err(|err| err.to_string())?;
     std::fs::write(&excel_path, pending_spreadsheet(&rows)).map_err(|err| err.to_string())?;
-    Ok(vec![csv_path.display().to_string(), excel_path.display().to_string()])
+    Ok(vec![
+        csv_path.display().to_string(),
+        excel_path.display().to_string(),
+    ])
 }
 
 #[tauri::command]
@@ -634,8 +674,11 @@ fn archive_pending_for_migration(
         "queue_cleared": false,
         "note": "Export and this archive do not sync, settle, or delete the original store's pending records.",
     });
-    std::fs::write(&path, serde_json::to_vec_pretty(&document).map_err(|err| err.to_string())?)
-        .map_err(|err| err.to_string())?;
+    std::fs::write(
+        &path,
+        serde_json::to_vec_pretty(&document).map_err(|err| err.to_string())?,
+    )
+    .map_err(|err| err.to_string())?;
     Ok(path.display().to_string())
 }
 
@@ -681,7 +724,10 @@ fn pending_spreadsheet(rows: &[(String, String, String, String)]) -> String {
     for (entity, key, occurred, payload) in rows {
         out.push_str("<Row>");
         for value in [entity, key, occurred, payload] {
-            out.push_str(&format!("<Cell><Data ss:Type=\"String\">{}</Data></Cell>", xml_cell(value)));
+            out.push_str(&format!(
+                "<Cell><Data ss:Type=\"String\">{}</Data></Cell>",
+                xml_cell(value)
+            ));
         }
         out.push_str("</Row>\n");
     }
@@ -701,7 +747,9 @@ async fn activate_terminal(
     let local = local_activation_context(&state)?;
     let decision = terminal::preflight(&subdomain, &activation_key, &local)?;
     let target = subdomain.trim().to_lowercase();
-    if let Some(blocked) = terminal::activation_block(&decision, migration_archived(&state.terminal_path, &target)) {
+    if let Some(blocked) =
+        terminal::activation_block(&decision, migration_archived(&state.terminal_path, &target))
+    {
         return Err(format!("[{}] {blocked}", decision.code));
     }
     if decision.same_store && local.pending_total() > 0 {
@@ -716,8 +764,13 @@ async fn activate_terminal(
             Err(message) => return Err(message),
         };
         let (public_key, private_key) = match existing.as_ref() {
-            Some(saved) if !saved.device_public_key.is_empty() && !saved.device_private_key.is_empty() => {
-                (saved.device_public_key.clone(), saved.device_private_key.clone())
+            Some(saved)
+                if !saved.device_public_key.is_empty() && !saved.device_private_key.is_empty() =>
+            {
+                (
+                    saved.device_public_key.clone(),
+                    saved.device_private_key.clone(),
+                )
             }
             _ => entitlement::generate_device_key()?,
         };
@@ -734,7 +787,10 @@ async fn activate_terminal(
             entitlement_key_id: String::new(),
         };
         let Some(signed) = outcome.entitlement else {
-            return Err("The server did not return a permanent entitlement. The register was not saved.".into());
+            return Err(
+                "The server did not return a permanent entitlement. The register was not saved."
+                    .into(),
+            );
         };
         let expected = entitlement::ExpectedBinding {
             tenant_id: if stored.config.tenant_id.is_empty() {
@@ -804,7 +860,10 @@ fn open_posdemo_from_args(app: &tauri::AppHandle, args: &[String]) {
 }
 
 /// Opens a demo connection file, exchanges it once, and stores the device token with DPAPI.
-async fn enroll_demo_path(app: tauri::AppHandle, path: String) -> Result<terminal::TerminalStatus, String> {
+async fn enroll_demo_path(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<terminal::TerminalStatus, String> {
     let state = app.state::<AppState>();
     if state.terminal.activated && !state.terminal.demo {
         return Err("This register is already activated.".into());
@@ -826,7 +885,10 @@ async fn enroll_demo_path(app: tauri::AppHandle, path: String) -> Result<termina
                 return Err(fault.message().to_string());
             }
         };
-        if let Err(message) = terminal::save(&config_path, &terminal::TerminalState::from_config(config.clone())) {
+        if let Err(message) = terminal::save(
+            &config_path,
+            &terminal::TerminalState::from_config(config.clone()),
+        ) {
             let _ = demo::delete_handoff(&file);
             return Err(format!("{message} Download a new connection file."));
         }
@@ -843,7 +905,10 @@ async fn enroll_demo_path(app: tauri::AppHandle, path: String) -> Result<termina
 }
 
 #[tauri::command]
-async fn enroll_demo_file(app: tauri::AppHandle, path: String) -> Result<terminal::TerminalStatus, String> {
+async fn enroll_demo_file(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<terminal::TerminalStatus, String> {
     enroll_demo_path(app, path).await
 }
 
@@ -858,7 +923,10 @@ fn take_demo_notice(state: tauri::State<AppState>) -> Result<Option<String>, Str
 
 /// Asks the server for the demo POS session. A revoked demo clears the local device token.
 #[tauri::command]
-async fn open_demo_session(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<Session, String> {
+async fn open_demo_session(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<Session, String> {
     if !state.terminal.demo {
         return Err("This register is not running a demo.".into());
     }
@@ -1026,7 +1094,10 @@ async fn approve_return(
 }
 
 #[tauri::command]
-fn note_remote_return(state: tauri::State<AppState>, notice: serde_json::Value) -> Result<(), String> {
+fn note_remote_return(
+    state: tauri::State<AppState>,
+    notice: serde_json::Value,
+) -> Result<(), String> {
     returns::note_remote(&state.db, &notice)
 }
 
@@ -1103,7 +1174,12 @@ fn bootstrap_readiness(
         return Ok(ReadinessReport {
             entitlement_code: entitlement::MISSING.into(),
             readiness: entitlement::NOT_ACTIVATED.into(),
-            selling: if state.terminal.source == "env" { "legacy" } else { "blocked" }.into(),
+            selling: if state.terminal.source == "env" {
+                "legacy"
+            } else {
+                "blocked"
+            }
+            .into(),
             message: if state.terminal.source == "env" {
                 "Developer configuration keeps the subscription lease.".into()
             } else {
@@ -1234,11 +1310,18 @@ fn assemble_local_floor(store_id: &str, payloads: &[String]) -> serde_json::Valu
         let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
             continue;
         };
-        let row_store = value.get("store_id").and_then(|item| item.as_str()).unwrap_or("");
+        let row_store = value
+            .get("store_id")
+            .and_then(|item| item.as_str())
+            .unwrap_or("");
         if !store_id.is_empty() && !row_store.is_empty() && row_store != store_id {
             continue;
         }
-        match value.get("kind").and_then(|item| item.as_str()).unwrap_or("") {
+        match value
+            .get("kind")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+        {
             "area" => areas.push(value),
             "table" => tables.push(value),
             _ => {}
@@ -1246,20 +1329,39 @@ fn assemble_local_floor(store_id: &str, payloads: &[String]) -> serde_json::Valu
     }
     let mut assembled = Vec::new();
     for area in areas {
-        if !area.get("is_active").and_then(|item| item.as_bool()).unwrap_or(true) {
+        if !area
+            .get("is_active")
+            .and_then(|item| item.as_bool())
+            .unwrap_or(true)
+        {
             continue;
         }
-        let id = area.get("id").and_then(|item| item.as_str()).unwrap_or("").to_string();
+        let id = area
+            .get("id")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .to_string();
         let mut rows = Vec::new();
         for table in &tables {
             if table.get("area_id").and_then(|item| item.as_str()) != Some(id.as_str()) {
                 continue;
             }
-            if !table.get("is_active").and_then(|item| item.as_bool()).unwrap_or(true) {
+            if !table
+                .get("is_active")
+                .and_then(|item| item.as_bool())
+                .unwrap_or(true)
+            {
                 continue;
             }
-            let shape = table.get("shape").and_then(|item| item.as_str()).unwrap_or("square");
-            let shape = if shape == "round" || shape == "rect" { shape } else { "square" };
+            let shape = table
+                .get("shape")
+                .and_then(|item| item.as_str())
+                .unwrap_or("square");
+            let shape = if shape == "round" || shape == "rect" {
+                shape
+            } else {
+                "square"
+            };
             rows.push(serde_json::json!({
                 "id": table.get("id").cloned().unwrap_or(serde_json::Value::Null),
                 "area_id": id,
@@ -1304,7 +1406,9 @@ async fn refresh_products(
     let db = state.db.clone();
     let config = state.config.clone();
     let media_dir = state.media_dir.clone();
-    let expected = saved_terminal(&state).ok().map(|saved| expected_binding(&saved));
+    let expected = saved_terminal(&state)
+        .ok()
+        .map(|saved| expected_binding(&saved));
     let snapshot =
         tauri::async_runtime::spawn_blocking(move || -> Result<CatalogSnapshot, String> {
             let cached = db.list_products().unwrap_or_default();
@@ -1398,9 +1502,34 @@ async fn business_currency(
 ) -> Result<settings::CurrencySnapshot, String> {
     let db = state.db.clone();
     let config = state.config.clone();
-    tauri::async_runtime::spawn_blocking(move || settings::refresh(&db, &config))
-        .await
+    let token = state
+        .user_token
+        .lock()
         .map_err(|err| err.to_string())?
+        .clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // A queued local language remains authoritative until the backend accepts it.
+        let _ = settings::flush_receipt_language(&db, &config, token.as_deref());
+        settings::refresh(&db, &config)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+fn set_receipt_language(state: tauri::State<AppState>, language: String) -> Result<(), String> {
+    let session = state
+        .session()?
+        .ok_or_else(|| "Unlock the register first.".to_string())?;
+    if !session
+        .user
+        .permissions
+        .iter()
+        .any(|permission| permission == "settings:manage")
+    {
+        return Err("A user with settings permission must change the receipt language.".into());
+    }
+    settings::set_receipt_language(&state.db, &language)
 }
 
 #[tauri::command]
@@ -1429,7 +1558,10 @@ async fn check_app_update(
 }
 
 #[tauri::command]
-async fn install_app_update(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+async fn install_app_update(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
     let config = state.config.clone();
     updates::install(&app, &config, &app.package_info().version.to_string()).await
 }
@@ -1469,7 +1601,8 @@ struct StaffSeatReport {
 }
 
 fn saved_terminal(state: &AppState) -> Result<terminal::TerminalState, String> {
-    terminal::load(&state.terminal_path)?.ok_or_else(|| "This register is not activated.".to_string())
+    terminal::load(&state.terminal_path)?
+        .ok_or_else(|| "This register is not activated.".to_string())
 }
 
 fn expected_binding(saved: &terminal::TerminalState) -> entitlement::ExpectedBinding {
@@ -1516,9 +1649,17 @@ fn staff_cap(saved: &terminal::TerminalState) -> (Option<i64>, bool) {
 }
 
 fn staff_actor(state: &tauri::State<AppState>) -> Result<auth::CashierProfile, String> {
-    let session = current_session(state.clone())?.ok_or("Unlock the register before managing staff.")?;
-    let allowed = session.user.role_name == "Store Manager" || session.user.role_name == "Super Admin";
-    if !allowed || !session.user.permissions.iter().any(|item| item == "users:create") {
+    let session =
+        current_session(state.clone())?.ok_or("Unlock the register before managing staff.")?;
+    let allowed =
+        session.user.role_name == "Store Manager" || session.user.role_name == "Super Admin";
+    if !allowed
+        || !session
+            .user
+            .permissions
+            .iter()
+            .any(|item| item == "users:create")
+    {
         return Err("You cannot manage staff.".into());
     }
     Ok(session.user)
@@ -1542,16 +1683,20 @@ fn fresh_staff_id(prefix: &str) -> String {
 }
 
 #[tauri::command]
-fn terminal_allocation_balances(state: tauri::State<AppState>) -> Result<Vec<AllocationBalanceOut>, String> {
+fn terminal_allocation_balances(
+    state: tauri::State<AppState>,
+) -> Result<Vec<AllocationBalanceOut>, String> {
     let saved = saved_terminal(&state)?;
     let rows = allocation::verified_balances(&state.db, &expected_binding(&saved))?;
     Ok(rows
         .into_iter()
-        .map(|(product_id, allocation_id, remaining)| AllocationBalanceOut {
-            product_id,
-            allocation_id,
-            remaining,
-        })
+        .map(
+            |(product_id, allocation_id, remaining)| AllocationBalanceOut {
+                product_id,
+                allocation_id,
+                remaining,
+            },
+        )
         .collect())
 }
 
@@ -1568,7 +1713,11 @@ fn register_staff_seats(state: tauri::State<AppState>) -> Result<StaffSeatReport
         )
         .map_err(|err| err.to_string())
     })?;
-    Ok(StaffSeatReport { trusted, limit, active })
+    Ok(StaffSeatReport {
+        trusted,
+        limit,
+        active,
+    })
 }
 
 #[tauri::command]
@@ -1609,7 +1758,11 @@ fn create_register_staff(
     let actor = staff_actor(&state)?;
     let saved = saved_terminal(&state)?;
     let (limit, trusted) = staff_cap(&saved);
-    let store_id = actor.store_id.clone().filter(|item| !item.is_empty()).unwrap_or_else(|| saved.config.store_id.clone());
+    let store_id = actor
+        .store_id
+        .clone()
+        .filter(|item| !item.is_empty())
+        .unwrap_or_else(|| saved.config.store_id.clone());
     staff::create_local(
         &state.db,
         staff::NewStaff {
@@ -1640,7 +1793,11 @@ fn edit_register_staff(
 ) -> Result<(), String> {
     let actor = staff_actor(&state)?;
     let saved = saved_terminal(&state)?;
-    let store_id = actor.store_id.clone().filter(|item| !item.is_empty()).unwrap_or_else(|| saved.config.store_id.clone());
+    let store_id = actor
+        .store_id
+        .clone()
+        .filter(|item| !item.is_empty())
+        .unwrap_or_else(|| saved.config.store_id.clone());
     staff::edit_local(
         &state.db,
         &actor.id,
@@ -1656,7 +1813,11 @@ fn edit_register_staff(
 }
 
 #[tauri::command]
-fn reset_register_staff_pin(state: tauri::State<AppState>, user_id: String, pin: String) -> Result<(), String> {
+fn reset_register_staff_pin(
+    state: tauri::State<AppState>,
+    user_id: String,
+    pin: String,
+) -> Result<(), String> {
     let actor = staff_actor(&state)?;
     let saved = saved_terminal(&state)?;
     staff::reset_pin_local(
@@ -1690,12 +1851,20 @@ fn submit_staff_provisioning(state: tauri::State<AppState>) -> Result<String, St
 
 fn deliver_staff_provisioning(state: &tauri::State<AppState>) -> Result<String, String> {
     let _actor = staff_actor(state)?;
-    let token = state.user_token.lock().map_err(|err| err.to_string())?.clone();
+    let token = state
+        .user_token
+        .lock()
+        .map_err(|err| err.to_string())?
+        .clone();
     let Some(token) = token else {
         staff::hold_for_authentication(&state.db)?;
         return Err("This register has no online access token. The staff change stays here until an authorized online session is available.".into());
     };
-    let blocked = state.provision_auth_block.lock().map_err(|err| err.to_string())?.clone();
+    let blocked = state
+        .provision_auth_block
+        .lock()
+        .map_err(|err| err.to_string())?
+        .clone();
     if blocked.as_deref() == Some(token.as_str()) {
         return Err("This online session was refused. Sign in again before the same staff change is sent. It stays on this register.".into());
     }
@@ -1707,7 +1876,8 @@ fn deliver_staff_provisioning(state: &tauri::State<AppState>) -> Result<String, 
         .map_err(|err| err.to_string())?;
     let mut accepted = 0_i64;
     for event in events {
-        let mut body: serde_json::Value = serde_json::from_str(&event.payload).unwrap_or_else(|_| serde_json::json!({}));
+        let mut body: serde_json::Value =
+            serde_json::from_str(&event.payload).unwrap_or_else(|_| serde_json::json!({}));
         body["event_id"] = serde_json::Value::String(event.id.clone());
         body["operation"] = serde_json::Value::String(event.operation.clone());
         body["origin_terminal_id"] = serde_json::Value::String(event.origin_terminal_id.clone());
@@ -1723,8 +1893,15 @@ fn deliver_staff_provisioning(state: &tauri::State<AppState>) -> Result<String, 
         let response = match response {
             Ok(response) => response,
             Err(_) => {
-                let _ = staff::mark_provisioning(&state.db, &event.id, "retryable", Some("The server could not be reached."));
-                return Err("The server could not be reached. The staff change stays pending.".into());
+                let _ = staff::mark_provisioning(
+                    &state.db,
+                    &event.id,
+                    "retryable",
+                    Some("The server could not be reached."),
+                );
+                return Err(
+                    "The server could not be reached. The staff change stays pending.".into(),
+                );
             }
         };
         let status = response.status();
@@ -1739,7 +1916,10 @@ fn deliver_staff_provisioning(state: &tauri::State<AppState>) -> Result<String, 
             .and_then(|item| item.get("message"))
             .and_then(|item| item.as_str())
             .unwrap_or("The server did not accept this staff change.");
-        let body_status = value.get("status").and_then(|item| item.as_str()).unwrap_or("");
+        let body_status = value
+            .get("status")
+            .and_then(|item| item.as_str())
+            .unwrap_or("");
         match staff::classify_provision_response(status.as_u16(), code, body_status) {
             "accepted" => {
                 staff::mark_provisioning(&state.db, &event.id, "accepted", None)?;
@@ -1756,7 +1936,10 @@ fn deliver_staff_provisioning(state: &tauri::State<AppState>) -> Result<String, 
                 return Err("The signed-in user cannot provision staff. This event will not be retried, and the person stays on this register.".into());
             }
             "awaiting_authentication" => {
-                *state.provision_auth_block.lock().map_err(|err| err.to_string())? = Some(token);
+                *state
+                    .provision_auth_block
+                    .lock()
+                    .map_err(|err| err.to_string())? = Some(token);
                 staff::mark_provisioning(
                     &state.db,
                     &event.id,
@@ -1766,8 +1949,15 @@ fn deliver_staff_provisioning(state: &tauri::State<AppState>) -> Result<String, 
                 return Err("The online session was refused. The staff change stays on this register until you sign in again.".into());
             }
             _ => {
-                staff::mark_provisioning(&state.db, &event.id, "retryable", Some("The server could not be reached. The same event will be sent again."))?;
-                return Err("The server could not be reached. The staff change stays pending.".into());
+                staff::mark_provisioning(
+                    &state.db,
+                    &event.id,
+                    "retryable",
+                    Some("The server could not be reached. The same event will be sent again."),
+                )?;
+                return Err(
+                    "The server could not be reached. The staff change stays pending.".into(),
+                );
             }
         }
     }
@@ -1780,16 +1970,38 @@ fn deliver_staff_provisioning(state: &tauri::State<AppState>) -> Result<String, 
             if let Ok(feed) = response.json::<serde_json::Value>() {
                 if let Some(rows) = feed.get("staff").and_then(|item| item.as_array()) {
                     for row in rows {
-                        let verifier = row.get("pin_verifier").and_then(|item| item.as_str()).unwrap_or("");
-                        let user_id = row.get("user_id").and_then(|item| item.as_str()).unwrap_or("");
-                        let username = row.get("username").and_then(|item| item.as_str()).unwrap_or("");
-                        let store_id = row.get("store_id").and_then(|item| item.as_str()).unwrap_or("");
-                        let role_name = row.get("role_name").and_then(|item| item.as_str()).unwrap_or("");
-                        let active = row.get("is_active").and_then(|item| item.as_bool()).unwrap_or(false);
+                        let verifier = row
+                            .get("pin_verifier")
+                            .and_then(|item| item.as_str())
+                            .unwrap_or("");
+                        let user_id = row
+                            .get("user_id")
+                            .and_then(|item| item.as_str())
+                            .unwrap_or("");
+                        let username = row
+                            .get("username")
+                            .and_then(|item| item.as_str())
+                            .unwrap_or("");
+                        let store_id = row
+                            .get("store_id")
+                            .and_then(|item| item.as_str())
+                            .unwrap_or("");
+                        let role_name = row
+                            .get("role_name")
+                            .and_then(|item| item.as_str())
+                            .unwrap_or("");
+                        let active = row
+                            .get("is_active")
+                            .and_then(|item| item.as_bool())
+                            .unwrap_or(false);
                         if user_id.is_empty() || store_id.is_empty() {
                             continue;
                         }
-                        if staff::import_accepted(&state.db, user_id, username, verifier, store_id, role_name, active).is_err() {
+                        if staff::import_accepted(
+                            &state.db, user_id, username, verifier, store_id, role_name, active,
+                        )
+                        .is_err()
+                        {
                             continue;
                         }
                     }
@@ -1810,9 +2022,12 @@ struct ConnectivityStatus {
 }
 
 #[tauri::command]
-async fn connectivity_status(state: tauri::State<'_, AppState>) -> Result<ConnectivityStatus, String> {
+async fn connectivity_status(
+    state: tauri::State<'_, AppState>,
+) -> Result<ConnectivityStatus, String> {
     let kind = connectivity::endpoint_kind(&state.config.api_base_url, !cfg!(debug_assertions));
-    let activated = !state.config.api_base_url.contains("not-activated") && !state.config.api_key.is_empty();
+    let activated =
+        !state.config.api_base_url.contains("not-activated") && !state.config.api_key.is_empty();
     let config = state.config.clone();
     let probe = if connectivity::may_probe(kind) {
         tauri::async_runtime::spawn_blocking(move || probe_register(&config))
@@ -1900,27 +2115,51 @@ fn probe_register(config: &DesktopConfig) -> RegisterProbe {
 }
 
 #[tauri::command]
-fn save_local_expense(state: tauri::State<AppState>, draft: local_expenses::LocalExpenseDraft) -> Result<local_expenses::LocalExpense, String> {
-    let _ = state.session()?.ok_or_else(|| "Unlock the register first.".to_string())?;
+fn save_local_expense(
+    state: tauri::State<AppState>,
+    draft: local_expenses::LocalExpenseDraft,
+) -> Result<local_expenses::LocalExpense, String> {
+    let _ = state
+        .session()?
+        .ok_or_else(|| "Unlock the register first.".to_string())?;
     local_expenses::save(&state.db, &draft)
 }
 
 #[tauri::command]
-fn list_local_expenses(state: tauri::State<AppState>, store_id: String) -> Result<Vec<local_expenses::LocalExpense>, String> {
-    let _ = state.session()?.ok_or_else(|| "Unlock the register first.".to_string())?;
+fn list_local_expenses(
+    state: tauri::State<AppState>,
+    store_id: String,
+) -> Result<Vec<local_expenses::LocalExpense>, String> {
+    let _ = state
+        .session()?
+        .ok_or_else(|| "Unlock the register first.".to_string())?;
     local_expenses::list(&state.db, &store_id)
 }
 
 #[tauri::command]
-fn remember_petty_balance(state: tauri::State<AppState>, store_id: String, balance_cents: i64) -> Result<(), String> {
-    let _ = state.session()?.ok_or_else(|| "Unlock the register first.".to_string())?;
+fn remember_petty_balance(
+    state: tauri::State<AppState>,
+    store_id: String,
+    balance_cents: i64,
+) -> Result<(), String> {
+    let _ = state
+        .session()?
+        .ok_or_else(|| "Unlock the register first.".to_string())?;
     local_expenses::remember_petty(&state.db, &store_id, balance_cents)
 }
 
 #[tauri::command]
-fn flush_local_expenses(state: tauri::State<AppState>) -> Result<local_expenses::ExpenseFlush, String> {
-    let _ = state.session()?.ok_or_else(|| "Unlock the register first.".to_string())?;
-    let token = state.user_token.lock().map_err(|err| err.to_string())?.clone();
+fn flush_local_expenses(
+    state: tauri::State<AppState>,
+) -> Result<local_expenses::ExpenseFlush, String> {
+    let _ = state
+        .session()?
+        .ok_or_else(|| "Unlock the register first.".to_string())?;
+    let token = state
+        .user_token
+        .lock()
+        .map_err(|err| err.to_string())?
+        .clone();
     local_expenses::flush(&state.db, &state.config, token.as_deref())
 }
 
@@ -1945,8 +2184,10 @@ pub fn run() {
             // Activated: that tenant's own database. Developer .env: the legacy shared file. Neither: activation.
             let (config, status, database) = match terminal::load(&terminal_path) {
                 Ok(Some(activated)) => {
-                    let mut status = terminal::TerminalStatus::from_config(&activated.config, "activation");
-                    let binding = entitlement::device_binding(&activated.device_public_key).unwrap_or_default();
+                    let mut status =
+                        terminal::TerminalStatus::from_config(&activated.config, "activation");
+                    let binding = entitlement::device_binding(&activated.device_public_key)
+                        .unwrap_or_default();
                     let expected = entitlement::ExpectedBinding {
                         tenant_id: if activated.config.tenant_id.is_empty() {
                             activated.config.tenant_slug.clone()
@@ -2017,13 +2258,23 @@ pub fn run() {
                         entitlement::MALFORMED.into()
                     };
                     status.readiness = entitlement::REQUIRES_ONLINE_RECOVERY.into();
-                    (DesktopConfig::unactivated(), status, directory.join("ai-pos.db"))
+                    (
+                        DesktopConfig::unactivated(),
+                        status,
+                        directory.join("ai-pos.db"),
+                    )
                 }
             };
             acceptance::assert_database(&identifier, &directory, &database, &config.api_base_url)
                 .map_err(std::io::Error::other)?;
-            acceptance::write_diagnostics(&directory, &database, &identifier, &config.api_base_url, &status.source)
-                .map_err(std::io::Error::other)?;
+            acceptance::write_diagnostics(
+                &directory,
+                &database,
+                &identifier,
+                &config.api_base_url,
+                &status.source,
+            )
+            .map_err(std::io::Error::other)?;
             if let Some(parent) = database.parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -2112,6 +2363,7 @@ pub fn run() {
             catalog_revision,
             local_product_image,
             business_currency,
+            set_receipt_language,
             approve_manager,
             refresh_customers,
             search_customers,

@@ -98,9 +98,18 @@ fn sale_item_columns(conn: &Connection) -> Result<(), String> {
 /// Settlement rows keep the method, reference, and note. Existing debit rows stay valid.
 fn ledger_columns(conn: &Connection) -> Result<(), String> {
     for (name, ddl) in [
-        ("method", "ALTER TABLE customer_ledger ADD COLUMN method TEXT NOT NULL DEFAULT ''"),
-        ("reference", "ALTER TABLE customer_ledger ADD COLUMN reference TEXT NOT NULL DEFAULT ''"),
-        ("note", "ALTER TABLE customer_ledger ADD COLUMN note TEXT NOT NULL DEFAULT ''"),
+        (
+            "method",
+            "ALTER TABLE customer_ledger ADD COLUMN method TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "reference",
+            "ALTER TABLE customer_ledger ADD COLUMN reference TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "note",
+            "ALTER TABLE customer_ledger ADD COLUMN note TEXT NOT NULL DEFAULT ''",
+        ),
     ] {
         let present = conn
             .prepare("SELECT 1 FROM pragma_table_info('customer_ledger') WHERE name = ?1")
@@ -120,7 +129,9 @@ pub fn archive(tx: &rusqlite::Transaction<'_>, events: &[QueuedEvent]) -> Result
     for event in events {
         match event.entity_type.as_str() {
             "sale" => write_queued_sale(tx, event)?,
-            "sale_return" => record_return(tx, &event.id, &event.payload, &event.occurred_at, "pending")?,
+            "sale_return" => {
+                record_return(tx, &event.id, &event.payload, &event.occurred_at, "pending")?
+            }
             _ => {}
         }
     }
@@ -164,7 +175,15 @@ pub fn record_return(
     )
     .map_err(|err| err.to_string())?;
     if sync_status == "pending" {
-        mirror_outbox(tx, event_id, payload, "sale", &sale_id, occurred_at, "pending")?;
+        mirror_outbox(
+            tx,
+            event_id,
+            payload,
+            "sale",
+            &sale_id,
+            occurred_at,
+            "pending",
+        )?;
     }
     Ok(())
 }
@@ -274,7 +293,13 @@ pub struct LocalTender {
     pub reference: String,
 }
 
-pub fn page(db: &Db, branch_id: &str, from: &str, to: &str, query: &str) -> Result<BillPage, String> {
+pub fn page(
+    db: &Db,
+    branch_id: &str,
+    from: &str,
+    to: &str,
+    query: &str,
+) -> Result<BillPage, String> {
     db.read(|conn| {
         prune(conn)?;
         let kpis = kpis(conn, branch_id, from, to)?;
@@ -289,7 +314,11 @@ pub fn remember(db: &Db, rows: &[Value]) -> Result<usize, String> {
     db.transaction(|tx| {
         let mut applied = 0;
         for row in rows {
-            if row.get("is_quote_proforma").and_then(|item| item.as_bool()).unwrap_or(false) {
+            if row
+                .get("is_quote_proforma")
+                .and_then(|item| item.as_bool())
+                .unwrap_or(false)
+            {
                 continue;
             }
             let id = text(row, "id");
@@ -361,13 +390,21 @@ fn fetch_page(
         .send()
         .map_err(|err| err.to_string())?;
     if !response.status().is_success() {
-        return Err(format!("Bill archive sync was refused ({}).", response.status()));
+        return Err(format!(
+            "Bill archive sync was refused ({}).",
+            response.status()
+        ));
     }
     response.json().map_err(|err| err.to_string())
 }
 
 fn write_queued_sale(tx: &rusqlite::Transaction<'_>, event: &QueuedEvent) -> Result<(), String> {
-    if event.payload.get("is_quote_proforma").and_then(|item| item.as_bool()).unwrap_or(false) {
+    if event
+        .payload
+        .get("is_quote_proforma")
+        .and_then(|item| item.as_bool())
+        .unwrap_or(false)
+    {
         return Ok(());
     }
     if event.payload.get("status").and_then(|item| item.as_str()) == Some("quote") {
@@ -378,13 +415,25 @@ fn write_queued_sale(tx: &rusqlite::Transaction<'_>, event: &QueuedEvent) -> Res
         return Ok(());
     }
     write_sale(tx, &event.payload, &id, &event.occurred_at, "pending", true)?;
-    mirror_outbox(tx, &event.id, &event.payload, "sale", &id, &event.occurred_at, "pending")?;
+    mirror_outbox(
+        tx,
+        &event.id,
+        &event.payload,
+        "sale",
+        &id,
+        &event.occurred_at,
+        "pending",
+    )?;
     post_customer_credit(tx, event, &id)
 }
 
 /// A credit sale debits the customer for the sale total in the same transaction as the bill and the
 /// sale outbox row. The ledger outbox uses its own id so it does not keep the sale pending.
-fn post_customer_credit(tx: &rusqlite::Transaction<'_>, event: &QueuedEvent, invoice_id: &str) -> Result<(), String> {
+fn post_customer_credit(
+    tx: &rusqlite::Transaction<'_>,
+    event: &QueuedEvent,
+    invoice_id: &str,
+) -> Result<(), String> {
     let amount = credit_amount(&event.payload);
     if amount <= 0 {
         return Ok(());
@@ -413,7 +462,15 @@ fn post_customer_credit(tx: &rusqlite::Transaction<'_>, event: &QueuedEvent, inv
         return Ok(());
     }
     let ledger_event = format!("{}:ledger", event.id);
-    mirror_outbox(tx, &ledger_event, &event.payload, "customer_ledger", &entry_id, &event.occurred_at, "pending")
+    mirror_outbox(
+        tx,
+        &ledger_event,
+        &event.payload,
+        "customer_ledger",
+        &entry_id,
+        &event.occurred_at,
+        "pending",
+    )
 }
 
 fn credit_amount(payload: &Value) -> i64 {
@@ -482,7 +539,12 @@ pub struct SettlementResult {
 /// Clears a customer's outstanding balance in one transaction. The ledger row is append-only.
 /// A repeated entry id returns the original settlement and does not post it again.
 /// Receipt printing is not part of this write, so skipping a receipt cannot roll it back.
-pub fn settle(db: &Db, cashier_id: &str, store_id: &str, input: &BalanceSettlement) -> Result<SettlementResult, String> {
+pub fn settle(
+    db: &Db,
+    cashier_id: &str,
+    store_id: &str,
+    input: &BalanceSettlement,
+) -> Result<SettlementResult, String> {
     let entry_id = input.entry_id.trim();
     if !sync_key(entry_id) {
         return Err("Settlement id is not valid.".into());
@@ -639,7 +701,9 @@ pub fn pending_settlements(db: &Db, customer_id: &str) -> Result<Vec<SettlementR
             .map_err(|err| err.to_string())?;
         drop(statement);
         ids.into_iter()
-            .map(|id| load_settlement(conn, &id)?.ok_or_else(|| "Settlement row is missing.".to_string()))
+            .map(|id| {
+                load_settlement(conn, &id)?.ok_or_else(|| "Settlement row is missing.".to_string())
+            })
             .collect()
     })
 }
@@ -700,20 +764,38 @@ fn open_sales(conn: &Connection, customer_id: &str) -> Result<Vec<OpenSale>, Str
 
 fn customer_balance(conn: &Connection, customer_id: &str) -> Result<Option<i64>, String> {
     let raw: Option<String> = conn
-        .query_row("SELECT payload FROM customers WHERE id = ?1", params![customer_id], |row| row.get(0))
+        .query_row(
+            "SELECT payload FROM customers WHERE id = ?1",
+            params![customer_id],
+            |row| row.get(0),
+        )
         .optional()
         .map_err(|err| err.to_string())?;
     let Some(raw) = raw else {
         return Ok(None);
     };
     let value: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
-    Ok(Some(value.get("current_balance_cents").and_then(Value::as_i64).unwrap_or(0)))
+    Ok(Some(
+        value
+            .get("current_balance_cents")
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
+    ))
 }
 
 /// Lowers outstanding and raises paid. Returns the stored outstanding after the write.
-fn apply_customer_totals(conn: &Connection, customer_id: &str, amount: i64, applied: i64) -> Result<Option<i64>, String> {
+fn apply_customer_totals(
+    conn: &Connection,
+    customer_id: &str,
+    amount: i64,
+    applied: i64,
+) -> Result<Option<i64>, String> {
     let raw: Option<String> = conn
-        .query_row("SELECT payload FROM customers WHERE id = ?1", params![customer_id], |row| row.get(0))
+        .query_row(
+            "SELECT payload FROM customers WHERE id = ?1",
+            params![customer_id],
+            |row| row.get(0),
+        )
         .optional()
         .map_err(|err| err.to_string())?;
     let Some(raw) = raw else {
@@ -723,9 +805,20 @@ fn apply_customer_totals(conn: &Connection, customer_id: &str, amount: i64, appl
     let Some(object) = value.as_object_mut() else {
         return Ok(None);
     };
-    let balance = object.get("current_balance_cents").and_then(Value::as_i64).unwrap_or(0) - amount;
-    let limit = object.get("credit_limit_cents").and_then(Value::as_i64).unwrap_or(0);
-    let paid = object.get("paid_cents").and_then(Value::as_i64).unwrap_or(0) + applied;
+    let balance = object
+        .get("current_balance_cents")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        - amount;
+    let limit = object
+        .get("credit_limit_cents")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let paid = object
+        .get("paid_cents")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        + applied;
     let open: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM sales WHERE customer_id = ?1 AND due_cents > 0 AND status NOT IN ('voided', 'cancelled', 'quote')",
@@ -734,18 +827,31 @@ fn apply_customer_totals(conn: &Connection, customer_id: &str, amount: i64, appl
         )
         .map_err(|err| err.to_string())?;
     let local_sales: i64 = conn
-        .query_row("SELECT COUNT(*) FROM sales WHERE customer_id = ?1", params![customer_id], |row| row.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM sales WHERE customer_id = ?1",
+            params![customer_id],
+            |row| row.get(0),
+        )
         .map_err(|err| err.to_string())?;
     object.insert("current_balance_cents".into(), Value::from(balance));
-    object.insert("available_credit_cents".into(), Value::from(limit - balance));
+    object.insert(
+        "available_credit_cents".into(),
+        Value::from(limit - balance),
+    );
     object.insert("paid_cents".into(), Value::from(paid));
-    object.insert("balance_includes_pending_settlements".into(), Value::from(true));
+    object.insert(
+        "balance_includes_pending_settlements".into(),
+        Value::from(true),
+    );
     if local_sales > 0 {
         object.insert("open_invoice_count".into(), Value::from(open));
     }
     let encoded = serde_json::to_string(&value).map_err(|err| err.to_string())?;
-    conn.execute("UPDATE customers SET payload = ?1 WHERE id = ?2", params![encoded, customer_id])
-        .map_err(|err| err.to_string())?;
+    conn.execute(
+        "UPDATE customers SET payload = ?1 WHERE id = ?2",
+        params![encoded, customer_id],
+    )
+    .map_err(|err| err.to_string())?;
     Ok(Some(balance))
 }
 
@@ -755,7 +861,16 @@ fn load_settlement(conn: &Connection, entry_id: &str) -> Result<Option<Settlemen
             "SELECT amount, balance_after, method, reference, note, created_at
              FROM customer_ledger WHERE entry_uuid = ?1",
             params![entry_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            },
         )
         .optional()
         .map_err(|err| err.to_string())?;
@@ -787,7 +902,8 @@ fn load_settlement(conn: &Connection, entry_id: &str) -> Result<Option<Settlemen
     drop(statement);
     let amount_cents = -amount;
     let applied: i64 = allocations.iter().map(|row| row.applied_cents).sum();
-    let outstanding = customer_balance(conn, &customer_of(conn, entry_id)?)?.unwrap_or(balance_after);
+    let outstanding =
+        customer_balance(conn, &customer_of(conn, entry_id)?)?.unwrap_or(balance_after);
     Ok(Some(SettlementResult {
         entry_id: entry_id.to_string(),
         amount_cents,
@@ -814,7 +930,10 @@ fn customer_of(conn: &Connection, entry_id: &str) -> Result<String, String> {
 
 fn sync_key(value: &str) -> bool {
     let len = value.len();
-    (8..=128).contains(&len) && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '.' | '-'))
+    (8..=128).contains(&len)
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '.' | '-'))
 }
 
 fn clip(value: &str, max: usize) -> String {
@@ -831,7 +950,11 @@ fn write_sale(
 ) -> Result<(), String> {
     if !replace {
         let existing: Option<String> = tx
-            .query_row("SELECT invoice_uuid FROM sales WHERE invoice_uuid = ?1", params![invoice_id], |row| row.get(0))
+            .query_row(
+                "SELECT invoice_uuid FROM sales WHERE invoice_uuid = ?1",
+                params![invoice_id],
+                |row| row.get(0),
+            )
             .optional()
             .map_err(|err| err.to_string())?;
         if existing.is_some() {
@@ -867,16 +990,26 @@ fn write_sale(
         .filter(|value| !value.is_empty())
         .or_else(|| {
             let stamp = occurred_at.trim();
-            if stamp.is_empty() { None } else { Some(stamp.to_string()) }
+            if stamp.is_empty() {
+                None
+            } else {
+                Some(stamp.to_string())
+            }
         })
         .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_string());
     let updated_at = first_text(payload, &["updated_at"]).unwrap_or_else(|| created_at.clone());
     let status = local_status(text(payload, "status").as_str());
     if replace {
-        tx.execute("DELETE FROM sale_items WHERE invoice_uuid = ?1", params![invoice_id])
-            .map_err(|err| err.to_string())?;
-        tx.execute("DELETE FROM sale_payments WHERE invoice_uuid = ?1", params![invoice_id])
-            .map_err(|err| err.to_string())?;
+        tx.execute(
+            "DELETE FROM sale_items WHERE invoice_uuid = ?1",
+            params![invoice_id],
+        )
+        .map_err(|err| err.to_string())?;
+        tx.execute(
+            "DELETE FROM sale_payments WHERE invoice_uuid = ?1",
+            params![invoice_id],
+        )
+        .map_err(|err| err.to_string())?;
     }
     tx.execute(
         "INSERT INTO sales (
@@ -937,7 +1070,11 @@ fn write_sale(
         for (index, item) in items.iter().enumerate() {
             let item_id = {
                 let id = text(item, "id");
-                if id.is_empty() { format!("{invoice_id}:{index}") } else { id }
+                if id.is_empty() {
+                    format!("{invoice_id}:{index}")
+                } else {
+                    id
+                }
             };
             let product_id = text(item, "product_id");
             tx.execute(
@@ -996,7 +1133,11 @@ fn mirror_outbox(
     created_at: &str,
     sync_status: &str,
 ) -> Result<(), String> {
-    let event_uuid = if event_id.is_empty() { entity_uuid.to_string() } else { event_id.to_string() };
+    let event_uuid = if event_id.is_empty() {
+        entity_uuid.to_string()
+    } else {
+        event_id.to_string()
+    };
     let mut outbound = payload.clone();
     if entity_type == "sale" || entity_type == "sale_return" || entity_type == "customer_ledger" {
         crate::db::normalize_outbound_payment(&mut outbound);
@@ -1016,7 +1157,11 @@ fn mirror_outbox(
 
 fn blocked(tx: &rusqlite::Transaction<'_>, invoice_id: &str) -> Result<bool, String> {
     let status: Option<String> = tx
-        .query_row("SELECT sync_status FROM sales WHERE invoice_uuid = ?1", params![invoice_id], |row| row.get(0))
+        .query_row(
+            "SELECT sync_status FROM sales WHERE invoice_uuid = ?1",
+            params![invoice_id],
+            |row| row.get(0),
+        )
         .optional()
         .map_err(|err| err.to_string())?;
     if status.as_deref().is_some_and(|value| value != "synced") {
@@ -1054,14 +1199,28 @@ fn backfill(conn: &Connection) -> Result<(), String> {
         .collect::<Result<Vec<_>, _>>()
         .map_err(|err| err.to_string())?;
     drop(statement);
-    let tx = conn.unchecked_transaction().map_err(|err| err.to_string())?;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|err| err.to_string())?;
     for (id, entity, payload, occurred_at, status) in rows {
         let value: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
-        let sync_status = if status == "synced" { "synced" } else { "pending" };
+        let sync_status = if status == "synced" {
+            "synced"
+        } else {
+            "pending"
+        };
         if entity == "sale" {
             let invoice = invoice_id(&id, &value);
             write_sale(&tx, &value, &invoice, &occurred_at, sync_status, false)?;
-            mirror_outbox(&tx, &id, &value, "sale", &invoice, &occurred_at, sync_status)?;
+            mirror_outbox(
+                &tx,
+                &id,
+                &value,
+                "sale",
+                &invoice,
+                &occurred_at,
+                sync_status,
+            )?;
         } else {
             record_return(&tx, &id, &value, &occurred_at, sync_status)?;
         }
@@ -1086,10 +1245,22 @@ fn kpis(conn: &Connection, branch_id: &str, from: &str, to: &str) -> Result<Bill
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )
         .map_err(|err| err.to_string())?;
-    Ok(BillKpis { count, sales_cents, returns, cancelled, currency })
+    Ok(BillKpis {
+        count,
+        sales_cents,
+        returns,
+        cancelled,
+        currency,
+    })
 }
 
-fn list_bills(conn: &Connection, branch_id: &str, from: &str, to: &str, query: &str) -> Result<Vec<LocalBill>, String> {
+fn list_bills(
+    conn: &Connection,
+    branch_id: &str,
+    from: &str,
+    to: &str,
+    query: &str,
+) -> Result<Vec<LocalBill>, String> {
     let pattern = like_pattern(query);
     let mut statement = conn
         .prepare(
@@ -1188,7 +1359,11 @@ fn assemble(conn: &Connection, header: Header) -> Result<LocalBill, String> {
         .map_err(|err| err.to_string())?;
     let tenders = pay_stmt
         .query_map(params![header.id], |row| {
-            Ok(LocalTender { method: row.get(0)?, amount_cents: row.get(1)?, reference: row.get(2)? })
+            Ok(LocalTender {
+                method: row.get(0)?,
+                amount_cents: row.get(1)?,
+                reference: row.get(2)?,
+            })
         })
         .map_err(|err| err.to_string())?
         .collect::<Result<Vec<_>, _>>()
@@ -1207,7 +1382,11 @@ fn assemble(conn: &Connection, header: Header) -> Result<LocalBill, String> {
         invoice_number: header.invoice_number,
         items,
         sale_type: header.channel,
-        customer_id: if header.customer_id.is_empty() { None } else { Some(header.customer_id) },
+        customer_id: if header.customer_id.is_empty() {
+            None
+        } else {
+            Some(header.customer_id)
+        },
         customer_name: header.customer_name,
         payment_status: header.payment_status,
         amount_paid_cents: header.paid,
@@ -1286,7 +1465,11 @@ fn payments_of(payload: &Value, total: i64) -> (i64, i64, String) {
             paid += amount;
         }
     }
-    let due = if on_account > 0 { on_account } else { (total - paid).max(0) };
+    let due = if on_account > 0 {
+        on_account
+    } else {
+        (total - paid).max(0)
+    };
     (paid, due, method)
 }
 
@@ -1299,7 +1482,11 @@ fn named_customer(tx: &rusqlite::Transaction<'_>, payload: &Value, customer_id: 
         return String::new();
     }
     let stored: Option<String> = tx
-        .query_row("SELECT payload FROM customers WHERE id = ?1", params![customer_id], |row| row.get(0))
+        .query_row(
+            "SELECT payload FROM customers WHERE id = ?1",
+            params![customer_id],
+            |row| row.get(0),
+        )
         .optional()
         .ok()
         .flatten();
@@ -1317,25 +1504,39 @@ fn line_name(tx: &rusqlite::Transaction<'_>, item: &Value, product_id: &str) -> 
     if product_id.is_empty() {
         return "Item".to_string();
     }
-    tx.query_row("SELECT name FROM products WHERE id = ?1", params![product_id], |row| row.get::<_, String>(0))
-        .optional()
-        .ok()
-        .flatten()
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| "Item".to_string())
+    tx.query_row(
+        "SELECT name FROM products WHERE id = ?1",
+        params![product_id],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .filter(|name| !name.trim().is_empty())
+    .unwrap_or_else(|| "Item".to_string())
 }
 
 fn text(value: &Value, key: &str) -> String {
-    value.get(key).and_then(|item| item.as_str()).unwrap_or("").trim().to_string()
+    value
+        .get(key)
+        .and_then(|item| item.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string()
 }
 
 fn first_text(value: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter().map(|key| text(value, key)).find(|value| !value.is_empty())
+    keys.iter()
+        .map(|key| text(value, key))
+        .find(|value| !value.is_empty())
 }
 
 fn number(value: &Value, key: &str) -> i64 {
     match value.get(key) {
-        Some(Value::Number(number)) => number.as_i64().or_else(|| number.as_f64().map(|value| value.round() as i64)).unwrap_or(0),
+        Some(Value::Number(number)) => number
+            .as_i64()
+            .or_else(|| number.as_f64().map(|value| value.round() as i64))
+            .unwrap_or(0),
         _ => 0,
     }
 }
@@ -1354,7 +1555,9 @@ fn encode(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -1368,7 +1571,8 @@ mod tests {
 
     #[test]
     fn a_sale_is_readable_before_it_syncs_and_a_pull_cannot_overwrite_it() {
-        let path = std::env::temp_dir().join(format!("axiz-bills-{}-{}.db", std::process::id(), line!()));
+        let path =
+            std::env::temp_dir().join(format!("axiz-bills-{}-{}.db", std::process::id(), line!()));
         let _ = std::fs::remove_file(&path);
         let db = Db::open(&path).expect("database");
         db.enqueue(
@@ -1427,9 +1631,15 @@ mod tests {
             "updated_at": "2026-11-28T12:00:00Z"
         });
         assert_eq!(remember(&db, &[remote.clone()]).unwrap(), 0);
-        assert_eq!(page(&db, "branch-1", "", "", "").unwrap().bills[0].total_cents, 1050);
+        assert_eq!(
+            page(&db, "branch-1", "", "", "").unwrap().bills[0].total_cents,
+            1050
+        );
         db.mark_batch("batch-sale", "synced", None).unwrap();
-        assert_eq!(page(&db, "", "", "", "").unwrap().bills[0].sync_status, "synced");
+        assert_eq!(
+            page(&db, "", "", "", "").unwrap().bills[0].sync_status,
+            "synced"
+        );
         assert_eq!(remember(&db, &[remote]).unwrap(), 1);
         assert_eq!(page(&db, "", "", "", "").unwrap().bills[0].total_cents, 1);
         db.transaction(|tx| {
@@ -1467,7 +1677,8 @@ mod tests {
 
     #[test]
     fn a_credit_sale_debits_the_customer_in_the_same_transaction() {
-        let path = std::env::temp_dir().join(format!("axiz-credit-{}-{}.db", std::process::id(), line!()));
+        let path =
+            std::env::temp_dir().join(format!("axiz-credit-{}-{}.db", std::process::id(), line!()));
         let _ = std::fs::remove_file(&path);
         let db = Db::open(&path).expect("database");
         db.enqueue(
@@ -1585,7 +1796,8 @@ mod tests {
     }
 
     fn settlement_db(name: &str) -> (Db, std::path::PathBuf) {
-        let path = std::env::temp_dir().join(format!("axiz-{name}-{}-{}.db", std::process::id(), line!()));
+        let path =
+            std::env::temp_dir().join(format!("axiz-{name}-{}-{}.db", std::process::id(), line!()));
         let _ = std::fs::remove_file(&path);
         (Db::open(&path).expect("database"), path)
     }
@@ -1645,15 +1857,44 @@ mod tests {
     fn full_balance_clearing_pays_every_open_invoice_and_queues_sync() {
         let (db, path) = settlement_db("full-clear");
         seed_customer(&db, "cust-1", 6720);
-        seed_invoice(&db, "inv-a", "INV-A", "cust-1", 3000, "2026-11-01T08:00:00Z");
-        seed_invoice(&db, "inv-b", "INV-B", "cust-1", 3720, "2026-11-02T08:00:00Z");
-        let posted = settle(&db, "cashier-1", "branch-1", &settlement("settle-full-0001", 6720, &[])).unwrap();
+        seed_invoice(
+            &db,
+            "inv-a",
+            "INV-A",
+            "cust-1",
+            3000,
+            "2026-11-01T08:00:00Z",
+        );
+        seed_invoice(
+            &db,
+            "inv-b",
+            "INV-B",
+            "cust-1",
+            3720,
+            "2026-11-02T08:00:00Z",
+        );
+        let posted = settle(
+            &db,
+            "cashier-1",
+            "branch-1",
+            &settlement("settle-full-0001", 6720, &[]),
+        )
+        .unwrap();
         assert!(!posted.duplicate);
         assert_eq!(posted.unapplied_cents, 0);
         assert_eq!(posted.outstanding_cents, 0);
         assert_eq!(posted.allocations.len(), 2);
-        assert!(posted.allocations.iter().all(|row| row.payment_status == "PAID" && row.remaining_cents == 0));
-        let again = settle(&db, "cashier-1", "branch-1", &settlement("settle-full-0001", 6720, &[])).unwrap();
+        assert!(posted
+            .allocations
+            .iter()
+            .all(|row| row.payment_status == "PAID" && row.remaining_cents == 0));
+        let again = settle(
+            &db,
+            "cashier-1",
+            "branch-1",
+            &settlement("settle-full-0001", 6720, &[]),
+        )
+        .unwrap();
         assert!(again.duplicate);
         assert_eq!(again.outstanding_cents, 0);
         db.read(|conn| {
@@ -1694,10 +1935,15 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        db.mark_batch("ledger-settle-full-0001", "synced", None).unwrap();
+        db.mark_batch("ledger-settle-full-0001", "synced", None)
+            .unwrap();
         db.read(|conn| {
             let status: String = conn
-                .query_row("SELECT sync_status FROM customer_ledger WHERE entry_uuid = 'settle-full-0001'", [], |row| row.get(0))
+                .query_row(
+                    "SELECT sync_status FROM customer_ledger WHERE entry_uuid = 'settle-full-0001'",
+                    [],
+                    |row| row.get(0),
+                )
                 .map_err(|err| err.to_string())?;
             assert_eq!(status, "synced");
             Ok(())
@@ -1710,21 +1956,53 @@ mod tests {
     fn partial_balance_clearing_leaves_the_remainder_and_is_idempotent() {
         let (db, path) = settlement_db("partial-clear");
         seed_customer(&db, "cust-1", 6720);
-        seed_invoice(&db, "inv-old", "INV-OLD", "cust-1", 4000, "2026-11-01T08:00:00Z");
-        seed_invoice(&db, "inv-new", "INV-NEW", "cust-1", 2720, "2026-11-02T08:00:00Z");
-        let posted = settle(&db, "cashier-1", "branch-1", &settlement("settle-part-0001", 2000, &[])).unwrap();
+        seed_invoice(
+            &db,
+            "inv-old",
+            "INV-OLD",
+            "cust-1",
+            4000,
+            "2026-11-01T08:00:00Z",
+        );
+        seed_invoice(
+            &db,
+            "inv-new",
+            "INV-NEW",
+            "cust-1",
+            2720,
+            "2026-11-02T08:00:00Z",
+        );
+        let posted = settle(
+            &db,
+            "cashier-1",
+            "branch-1",
+            &settlement("settle-part-0001", 2000, &[]),
+        )
+        .unwrap();
         assert_eq!(posted.allocations.len(), 1);
         assert_eq!(posted.allocations[0].invoice_uuid, "inv-old");
         assert_eq!(posted.allocations[0].payment_status, "PARTIAL");
         assert_eq!(posted.allocations[0].remaining_cents, 2000);
         assert_eq!(posted.outstanding_cents, 4720);
         assert_eq!(posted.unapplied_cents, 0);
-        let selected = settle(&db, "cashier-1", "branch-1", &settlement("settle-part-0002", 2720, &["inv-new"])).unwrap();
+        let selected = settle(
+            &db,
+            "cashier-1",
+            "branch-1",
+            &settlement("settle-part-0002", 2720, &["inv-new"]),
+        )
+        .unwrap();
         assert_eq!(selected.allocations.len(), 1);
         assert_eq!(selected.allocations[0].invoice_uuid, "inv-new");
         assert_eq!(selected.allocations[0].payment_status, "PAID");
         assert_eq!(selected.outstanding_cents, 2000);
-        let replay = settle(&db, "cashier-1", "branch-1", &settlement("settle-part-0002", 2720, &["inv-new"])).unwrap();
+        let replay = settle(
+            &db,
+            "cashier-1",
+            "branch-1",
+            &settlement("settle-part-0002", 2720, &["inv-new"]),
+        )
+        .unwrap();
         assert!(replay.duplicate);
         assert_eq!(replay.outstanding_cents, 2000);
         db.read(|conn| {
@@ -1748,7 +2026,13 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        assert!(settle(&db, "cashier-1", "branch-1", &settlement("settle-part-0003", 5000, &[])).is_err());
+        assert!(settle(
+            &db,
+            "cashier-1",
+            "branch-1",
+            &settlement("settle-part-0003", 5000, &[])
+        )
+        .is_err());
         let _ = std::fs::remove_file(&path);
     }
 
@@ -1756,7 +2040,13 @@ mod tests {
     fn settlement_without_local_invoices_still_posts_the_ledger_and_outbox() {
         let (db, path) = settlement_db("unapplied-clear");
         seed_customer(&db, "cust-1", 1500);
-        let posted = settle(&db, "cashier-1", "branch-1", &settlement("settle-open-0001", 1500, &[])).unwrap();
+        let posted = settle(
+            &db,
+            "cashier-1",
+            "branch-1",
+            &settlement("settle-open-0001", 1500, &[]),
+        )
+        .unwrap();
         assert_eq!(posted.allocations.len(), 0);
         assert_eq!(posted.unapplied_cents, 1500);
         assert_eq!(posted.outstanding_cents, 0);

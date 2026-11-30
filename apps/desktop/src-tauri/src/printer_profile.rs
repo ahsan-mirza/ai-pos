@@ -17,7 +17,8 @@ pub const TCP_OPEN_NOTICE: &str =
     "The address accepted a connection. That does not prove it is a receipt printer.";
 pub const USB_VIA_WINDOWS: &str =
     "USB printers are used through their Windows queue. AxizPOS does not take the USB device away from Windows.";
-pub const NO_VENDOR_ADAPTER: &str = "No documented vendor printing adapter is configured for this printer.";
+pub const NO_VENDOR_ADAPTER: &str =
+    "No documented vendor printing adapter is configured for this printer.";
 pub const DRAWER_UNVERIFIED: &str = "Drawer kick is not verified for this connection.";
 
 /// No vendor protocol is registered. Adding one requires a documented command set, not a model-name guess.
@@ -81,7 +82,9 @@ pub fn adapter_for(transport: &str, connection_kind: &str) -> Adapter {
 
 /// Windows-rendered output uses the driver adapter. Network printing is the TCP adapter under either name.
 pub fn transport_adapter(adapter: Adapter, protocol: &str) -> &'static str {
-    if protocol == "windows-gdi" && matches!(adapter, Adapter::WindowsSpooler | Adapter::UsbViaSpooler) {
+    if protocol == "windows-gdi"
+        && matches!(adapter, Adapter::WindowsSpooler | Adapter::UsbViaSpooler)
+    {
         "WindowsDriverRenderTransport"
     } else {
         adapter.name()
@@ -113,8 +116,16 @@ pub fn capability_report(protocol: &str, drawer_profile: bool) -> CapabilityRepo
         raw_printing: escpos,
         escpos,
         raster: escpos || rendered,
-        cutter: if escpos { "not-verified" } else { "not-claimed" },
-        drawer: if drawer_profile { "profile" } else { "not-verified" },
+        cutter: if escpos {
+            "not-verified"
+        } else {
+            "not-claimed"
+        },
+        drawer: if drawer_profile {
+            "profile"
+        } else {
+            "not-verified"
+        },
         physical_output: "not-verified",
     }
 }
@@ -130,7 +141,12 @@ pub struct GenericProfile {
 /// Unknown models use this only after the cashier selects the language. The brand name is not required.
 pub fn generic_profile(protocol: &str) -> Option<GenericProfile> {
     match protocol {
-        "escpos" => Some(GenericProfile { id: "generic-escpos", protocol: "escpos", verified: false, drawer: false }),
+        "escpos" => Some(GenericProfile {
+            id: "generic-escpos",
+            protocol: "escpos",
+            verified: false,
+            drawer: false,
+        }),
         "windows-gdi" => Some(GenericProfile {
             id: "windows-driver",
             protocol: "windows-gdi",
@@ -269,11 +285,15 @@ pub fn port_is_usb(port: &str) -> bool {
 pub fn normalize_com(value: &str) -> Result<String, String> {
     let trimmed = value.trim();
     let folded = trimmed.to_ascii_uppercase();
-    let number = folded.strip_prefix("COM").ok_or_else(|| "Select a Bluetooth serial port such as COM5.".to_string())?;
+    let number = folded
+        .strip_prefix("COM")
+        .ok_or_else(|| "Select a Bluetooth serial port such as COM5.".to_string())?;
     if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) || number.len() > 3 {
         return Err("Select a Bluetooth serial port such as COM5.".into());
     }
-    let parsed: u16 = number.parse().map_err(|_| "Select a Bluetooth serial port such as COM5.".to_string())?;
+    let parsed: u16 = number
+        .parse()
+        .map_err(|_| "Select a Bluetooth serial port such as COM5.".to_string())?;
     if parsed == 0 || parsed > 256 {
         return Err("Select a Bluetooth serial port such as COM5.".into());
     }
@@ -302,7 +322,8 @@ pub struct BluetoothSerial {
 /// Detection is not verification.
 pub fn bluetooth_serial_port(device_name: &str, com: &str) -> Option<BluetoothSerial> {
     let folded = device_name.to_ascii_lowercase();
-    if !(folded.contains("bthmodem") || folded.contains("bthenum") || folded.contains("bluetooth")) {
+    if !(folded.contains("bthmodem") || folded.contains("bthenum") || folded.contains("bluetooth"))
+    {
         return None;
     }
     let port = normalize_com(com).ok()?;
@@ -321,7 +342,9 @@ pub fn ble_service_supported(service_uuid: &str) -> bool {
     if wanted.is_empty() {
         return false;
     }
-    documented_ble_services().iter().any(|service| service.eq_ignore_ascii_case(&wanted))
+    documented_ble_services()
+        .iter()
+        .any(|service| service.eq_ignore_ascii_case(&wanted))
 }
 
 fn documented_ble_services() -> &'static [&'static str] {
@@ -401,7 +424,10 @@ mod tests {
         assert_eq!(adapter_for("windows", "usb"), Adapter::UsbViaSpooler);
         assert_eq!(adapter_for("tcp", "wifi"), Adapter::NetworkTcp);
         assert_eq!(adapter_for("tcp", "network"), Adapter::NetworkTcp);
-        assert_eq!(adapter_for("serial", "bluetooth-classic"), Adapter::BluetoothClassic);
+        assert_eq!(
+            adapter_for("serial", "bluetooth-classic"),
+            Adapter::BluetoothClassic
+        );
         assert_eq!(adapter_for("ble", "bluetooth-ble"), Adapter::BluetoothBle);
         assert_eq!(adapter_for("none", "none"), Adapter::None);
         assert_eq!(adapter_for("serial", "serial"), Adapter::SerialCom);
@@ -410,8 +436,14 @@ mod tests {
         assert_eq!(adapter_name(Adapter::SerialCom), "SerialComTransport");
         assert_eq!(adapter_name(Adapter::BluetoothBle), "BluetoothBleTransport");
         assert_eq!(adapter_name(Adapter::Vendor), "VendorSdkTransport");
-        assert_eq!(transport_adapter(Adapter::WindowsSpooler, "windows-gdi"), "WindowsDriverRenderTransport");
-        assert_eq!(transport_adapter(Adapter::NetworkTcp, "escpos"), "NetworkTcpTransport");
+        assert_eq!(
+            transport_adapter(Adapter::WindowsSpooler, "windows-gdi"),
+            "WindowsDriverRenderTransport"
+        );
+        assert_eq!(
+            transport_adapter(Adapter::NetworkTcp, "escpos"),
+            "NetworkTcpTransport"
+        );
         assert_eq!(supported_protocols(), &["escpos", "windows-gdi"]);
         assert!(!supported_protocols().contains(&"zpl"));
         let generic = generic_profile("escpos").unwrap();
@@ -425,7 +457,10 @@ mod tests {
         assert_eq!(report.physical_output, "not-verified");
         assert_eq!(capability_report("windows-gdi", false).raw_printing, false);
         assert_eq!(com_connection_kind(r"\Device\Serial0"), "serial");
-        assert_eq!(com_connection_kind(r"\Device\BthModem0"), "bluetooth-classic");
+        assert_eq!(
+            com_connection_kind(r"\Device\BthModem0"),
+            "bluetooth-classic"
+        );
         assert!(serial_open_error("serial", "COM3").contains("Serial port"));
         assert!(serial_platform_error("serial", "COM3").contains("only available on Windows"));
         assert!(serial_capability("serial").contains("not verified"));
@@ -448,7 +483,10 @@ mod tests {
         assert!(!label.verified);
         assert!(label_profile("Epson TM-T88").is_none());
         assert_eq!(tcp_endpoint("192.168.1.20").unwrap(), "192.168.1.20:9100");
-        assert_eq!(tcp_endpoint("printer.local:9101").unwrap(), "printer.local:9101");
+        assert_eq!(
+            tcp_endpoint("printer.local:9101").unwrap(),
+            "printer.local:9101"
+        );
         assert!(TCP_OPEN_NOTICE.contains("does not prove"));
         assert!(USB_VIA_WINDOWS.contains("Windows queue"));
     }
@@ -468,8 +506,13 @@ mod tests {
     #[test]
     fn ble_without_a_documented_service_is_refused_and_payloads_are_segmented() {
         assert!(!ble_service_supported(""));
-        assert!(!ble_service_supported("0000ff00-0000-1000-8000-00805f9b34fb"));
-        assert_eq!(segment_ble(&[1, 2, 3, 4, 5], 2).unwrap(), vec![&[1, 2][..], &[3, 4][..], &[5][..]]);
+        assert!(!ble_service_supported(
+            "0000ff00-0000-1000-8000-00805f9b34fb"
+        ));
+        assert_eq!(
+            segment_ble(&[1, 2, 3, 4, 5], 2).unwrap(),
+            vec![&[1, 2][..], &[3, 4][..], &[5][..]]
+        );
         assert!(segment_ble(&[], 20).is_err());
         assert!(segment_ble(&[1], 0).is_err());
         assert!(BLE_UNSUPPORTED.contains("not a working receipt printer"));
@@ -484,7 +527,12 @@ mod tests {
         assert!(accept_job(Some("job-1"), "job-2").is_err());
         assert_eq!(advance_job(true), JobPhase::AcceptedUnverified);
         assert_eq!(advance_job(false), JobPhase::Failed);
-        let _ = (JobPhase::Rendering, JobPhase::Ready, JobPhase::Submitted, JobPhase::RetryAvailable);
+        let _ = (
+            JobPhase::Rendering,
+            JobPhase::Ready,
+            JobPhase::Submitted,
+            JobPhase::RetryAvailable,
+        );
         assert!(!retry_creates_sale());
         assert!(!retry_kicks_drawer());
         assert!(port_is_usb("USB001"));
