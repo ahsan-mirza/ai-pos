@@ -130,6 +130,7 @@ export function renewAccessToken<T>(): Promise<T> {
 async function parseError(response: Response): Promise<ApiRequestError> {
   try {
     const body = (await response.json()) as {
+      detail?: unknown;
       error?: {
         message?: string;
         code?: string;
@@ -147,6 +148,15 @@ async function parseError(response: Response): Promise<ApiRequestError> {
         body.error.api ?? null,
         body.error.field_errors ?? null,
       );
+    }
+    // Some proxies and older API builds still return FastAPI's { detail } shape.
+    // Surface that useful message instead of replacing it with a generic status.
+    if (typeof body.detail === "string" && body.detail.trim()) {
+      const detail = body.detail.trim();
+      const message = detail.toLowerCase() === "not found"
+        ? "The requested API endpoint was not found. Check the API URL and backend version."
+        : detail.endsWith(".") ? detail : `${detail}.`;
+      return new ApiRequestError(message, response.status, null);
     }
   } catch {
     // Non-JSON error body.

@@ -165,7 +165,14 @@ def ensure_system_roles(db: Session) -> None:
                 _claim_role(db, role)
             else:
                 role = Role(
-                    id=fixed_id if existing is None else uuid.uuid5(active, name),
+                    # Fixed ids belong to the default tenant's migration seeds. In a
+                    # tenant database, RLS may hide a row with that id even from the
+                    # cross-tenant lookup, so never reuse it for a new tenant role.
+                    id=(
+                        fixed_id
+                        if active == DEFAULT_TENANT_ID and existing is None
+                        else uuid.uuid5(active, name)
+                    ),
                     name=name,
                     description=str(spec["description"]),
                     is_system=True,

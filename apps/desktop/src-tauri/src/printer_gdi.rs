@@ -568,105 +568,105 @@ fn set_band_paper(bytes: &mut [u8], width: u32, height: u32) {
 // }
 
 
- /// One band, fitted to the device page and centered across the roll. Black stays black.
- #[cfg(windows)]
- fn paint_page(
-     hdc: windows_sys::Win32::Graphics::Gdi::HDC,
-     width: u32,
-     height: u32,
-     pixels: &[u8],
- ) -> Result<(), String> {
-     use windows_sys::Win32::Graphics::Gdi::{
-         GetDeviceCaps, SetDIBitsToDevice, SetStretchBltMode, StretchDIBits, BITMAPINFOHEADER, BLACKONWHITE,
-         DIB_RGB_COLORS, HORZRES, LOGPIXELSX, RGBQUAD, SRCCOPY, VERTRES,
-     };
+/// One band, fitted to the device page and centered across the roll. Black stays black.
+#[cfg(windows)]
+fn paint_page(
+    hdc: windows_sys::Win32::Graphics::Gdi::HDC,
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+) -> Result<(), String> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetDeviceCaps, SetDIBitsToDevice, SetStretchBltMode, StretchDIBits, BITMAPINFOHEADER, BLACKONWHITE,
+        DIB_RGB_COLORS, HORZRES, LOGPIXELSX, RGBQUAD, SRCCOPY, VERTRES,
+    };
 
-     #[repr(C)]
-     struct Info1 {
-         header: BITMAPINFOHEADER,
-         colors: [RGBQUAD; 2],
-     }
+    #[repr(C)]
+    struct Info1 {
+        header: BITMAPINFOHEADER,
+        colors: [RGBQUAD; 2],
+    }
 
-     let stride = (width as usize).div_ceil(32) * 4;
-     if height == 0 || pixels.len() != stride * height as usize {
-         return Err("The receipt image is malformed.".into());
-     }
-     let ppm = 203 * 10_000 / 254;
-     let info = Info1 {
-         header: BITMAPINFOHEADER {
-             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-             biWidth: width as i32,
-             biHeight: height as i32,
-             biPlanes: 1,
-             biBitCount: 1,
-             biCompression: 0,
-             biSizeImage: pixels.len() as u32,
-             biXPelsPerMeter: ppm,
-             biYPelsPerMeter: ppm,
-             biClrUsed: 2,
-             biClrImportant: 2,
-         },
-         colors: [
-             RGBQUAD { rgbBlue: 255, rgbGreen: 255, rgbRed: 255, rgbReserved: 0 },
-             RGBQUAD { rgbBlue: 0, rgbGreen: 0, rgbRed: 0, rgbReserved: 0 },
-         ],
-     };
-     let reported_w = unsafe { GetDeviceCaps(hdc, HORZRES as i32) };
-     let reported_h = unsafe { GetDeviceCaps(hdc, VERTRES as i32) };
-     let dpi = unsafe { GetDeviceCaps(hdc, LOGPIXELSX as i32) };
-     let page_w = if reported_w > 0 { reported_w } else { width as i32 };
-     let page_h = if reported_h > 0 { reported_h } else { height as i32 };
-     let (x, y, dest_w, dest_h) = placed_destination(page_w, page_h, width, height, dpi);
-     let copied = unsafe {
-         SetStretchBltMode(hdc, BLACKONWHITE as i32);
-         let drawn = StretchDIBits(
-             hdc,
-             x,
-             y,
-             dest_w,
-             dest_h,
-             0,
-             0,
-             width as i32,
-             height as i32,
-             pixels.as_ptr().cast(),
-             (&info as *const Info1).cast(),
-             DIB_RGB_COLORS,
-             SRCCOPY,
-         );
-         if drawn > 0 {
-             drawn
-         } else if x.saturating_add(width as i32) <= page_w {
-             SetDIBitsToDevice(
-                 hdc,
-                 x,
-                 y,
-                 width,
-                 height,
-                 0,
-                 0,
-                 0,
-                 height,
-                 pixels.as_ptr().cast(),
-                 (&info as *const Info1).cast(),
-                 DIB_RGB_COLORS,
-             )
-         } else {
-             0
-         }
-     };
-     if copied > 0 {
-         Ok(())
-     } else {
-         Err(format!(
-             "The printer copied {copied} of {height} rows. The receipt was not scaled or cropped."
-         ))
-     }
- }
+    let stride = (width as usize).div_ceil(32) * 4;
+    if height == 0 || pixels.len() != stride * height as usize {
+        return Err("The receipt image is malformed.".into());
+    }
+    let ppm = 203 * 10_000 / 254;
+    let info = Info1 {
+        header: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width as i32,
+            biHeight: height as i32,
+            biPlanes: 1,
+            biBitCount: 1,
+            biCompression: 0,
+            biSizeImage: pixels.len() as u32,
+            biXPelsPerMeter: ppm,
+            biYPelsPerMeter: ppm,
+            biClrUsed: 2,
+            biClrImportant: 2,
+        },
+        colors: [
+            RGBQUAD { rgbBlue: 255, rgbGreen: 255, rgbRed: 255, rgbReserved: 0 },
+            RGBQUAD { rgbBlue: 0, rgbGreen: 0, rgbRed: 0, rgbReserved: 0 },
+        ],
+    };
+    let reported_w = unsafe { GetDeviceCaps(hdc, HORZRES as i32) };
+    let reported_h = unsafe { GetDeviceCaps(hdc, VERTRES as i32) };
+    let dpi = unsafe { GetDeviceCaps(hdc, LOGPIXELSX as i32) };
+    let page_w = if reported_w > 0 { reported_w } else { width as i32 };
+    let page_h = if reported_h > 0 { reported_h } else { height as i32 };
+    let (x, y, dest_w, dest_h) = placed_destination(page_w, page_h, width, height, dpi);
+    let copied = unsafe {
+        SetStretchBltMode(hdc, BLACKONWHITE as i32);
+        let drawn = StretchDIBits(
+            hdc,
+            x,
+            y,
+            dest_w,
+            dest_h,
+            0,
+            0,
+            width as i32,
+            height as i32,
+            pixels.as_ptr().cast(),
+            (&info as *const Info1).cast(),
+            DIB_RGB_COLORS,
+            SRCCOPY,
+        );
+        if drawn > 0 {
+            drawn
+        } else if x.saturating_add(width as i32) <= page_w {
+            SetDIBitsToDevice(
+                hdc,
+                x,
+                y,
+                width,
+                height,
+                0,
+                0,
+                0,
+                height,
+                pixels.as_ptr().cast(),
+                (&info as *const Info1).cast(),
+                DIB_RGB_COLORS,
+            )
+        } else {
+            0
+        }
+    };
+    if copied > 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "The printer copied {copied} of {height} rows. The receipt was not scaled or cropped."
+        ))
+    }
+}
 
 /// 80 mm only. One blit of the whole slip at the top of the page. White-on-black keeps a
 /// black pixel when the driver page is a few dots off 576; black-on-white stretch erases it.
-//
+
 // #[cfg(windows)]
 // fn paint_wide_strips(
 //     hdc: windows_sys::Win32::Graphics::Gdi::HDC,
@@ -678,13 +678,13 @@ fn set_band_paper(bytes: &mut [u8], width: u32, height: u32) {
 //         GetDeviceCaps, SetDIBitsToDevice, SetStretchBltMode, StretchDIBits, BITMAPINFOHEADER, DIB_RGB_COLORS,
 //         HORZRES, LOGPIXELSX, RGBQUAD, SRCCOPY, VERTRES, WHITEONBLACK,
 //     };
-//
+
 //     #[repr(C)]
 //     struct Info1 {
 //         header: BITMAPINFOHEADER,
 //         colors: [RGBQUAD; 2],
 //     }
-//
+
 //     let stride = (width as usize).div_ceil(32) * 4;
 //     if height == 0 || pixels.len() != stride * height as usize {
 //         return Err("The receipt image is malformed.".into());
@@ -776,6 +776,9 @@ fn hardware_origin_offset(hdc: windows_sys::Win32::Graphics::Gdi::HDC) -> (i32, 
     (offset_x.max(0), offset_y.max(0))
 }
 
+
+
+
 #[cfg(windows)]
 pub fn print_gdi(
     name: &str,
@@ -787,6 +790,7 @@ pub fn print_gdi(
     use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::Graphics::Gdi::{
         CreateDCW, DeleteDC, ResetDCW, SetMapMode, SetViewportOrgEx, SetWindowOrgEx, MM_TEXT,
+        DEVMODEW,
     };
     use windows_sys::Win32::Graphics::Printing::{ClosePrinter, OpenPrinterW, PRINTER_HANDLE};
     use windows_sys::Win32::Storage::Xps::{EndDoc, EndPage, StartDocW, StartPage, DOCINFOW};
@@ -801,6 +805,7 @@ pub fn print_gdi(
 
     unsafe {
         let mut handle = PRINTER_HANDLE::default();
+
         if OpenPrinterW(printer.as_ptr(), &mut handle, std::ptr::null()) == 0 {
             return Err(format!(
                 "{} Windows error {}.",
@@ -809,24 +814,35 @@ pub fn print_gdi(
             ));
         }
 
-        // Keep 58 mm (width <= 384) on its existing custom band/roll DEVMODE path.
-        // For 80 mm (width > 384), do not force a dynamic custom paper length or ResetDCW
-        // loop override that clips top rows on roll drivers; use the driver's 80 mm roll DC.
         let wide_slip = width > 384;
-        let page_rows = height.saturating_add(LINE_GAP).saturating_add(LINE_GAP);
-        let form_rows = wide_paper_rows(page_rows, width);
-        let mut devmode = if wide_slip {
-            None
-        } else {
-            let mut dm = prepare_devmode(handle, printer.as_ptr(), width, page_rows, false);
-            if let Some(bytes) = dm.as_mut() {
-                set_band_paper(bytes, width, page_rows);
-            }
-            dm
-        };
+        let page_rows = height
+            .saturating_add(LINE_GAP)
+            .saturating_add(LINE_GAP);
+
+        // Create a custom roll-paper DEVMODE for BOTH paper sizes.
+        let mut devmode = prepare_devmode(
+            handle,
+            printer.as_ptr(),
+            width,
+            page_rows,
+            false,
+        );
+
+        if let Some(bytes) = devmode.as_mut() {
+            set_band_paper(bytes, width, page_rows);
+        }
+
+        // A wide receipt MUST NOT silently use the driver's default paper form.
+        if wide_slip && devmode.is_none() {
+            ClosePrinter(handle);
+            return Err(
+                "Unable to create the custom 80mm receipt paper configuration.".into(),
+            );
+        }
+
         let devmode_ptr = devmode
             .as_ref()
-            .map(|bytes| bytes.as_ptr() as *const windows_sys::Win32::Graphics::Gdi::DEVMODEW)
+            .map(|bytes| bytes.as_ptr() as *const DEVMODEW)
             .unwrap_or(std::ptr::null());
 
         let hdc = CreateDCW(
@@ -861,21 +877,24 @@ pub fn print_gdi(
                 ));
             }
 
-            let page = match band_with_margin(width, packed, 0, height, LINE_GAP, LINE_GAP) {
-                Ok(page) => page,
-                Err(message) => {
-                    let _ = EndDoc(hdc);
-                    return Err(message);
-                }
-            };
-            let (phys_x, phys_y) = if wide_slip { hardware_origin_offset(hdc) } else { (0, 0) };
+            let page = band_with_margin(
+                width,
+                packed,
+                0,
+                height,
+                LINE_GAP,
+                LINE_GAP,
+            )?;
+
             for _ in 0..copies.max(1) {
+                // Keep the existing 58mm ResetDC behavior.
                 if !wide_slip {
                     if let Some(bytes) = devmode.as_mut() {
                         set_band_paper(bytes, width, page_rows);
                         let _ = ResetDCW(hdc, bytes.as_ptr().cast());
                     }
                 }
+
                 if StartPage(hdc) <= 0 {
                     let _ = EndDoc(hdc);
                     return Err(format!(
@@ -883,23 +902,23 @@ pub fn print_gdi(
                         GetLastError()
                     ));
                 }
+
                 let _ = SetMapMode(hdc, MM_TEXT);
-                if wide_slip {
-                    let _ = SetViewportOrgEx(hdc, -phys_x, -phys_y, std::ptr::null_mut());
-                } else {
-                    let _ = SetViewportOrgEx(hdc, 0, 0, std::ptr::null_mut());
-                }
+                let _ = SetViewportOrgEx(hdc, 0, 0, std::ptr::null_mut());
                 let _ = SetWindowOrgEx(hdc, 0, 0, std::ptr::null_mut());
+
                 let painted = if wide_slip {
-                    paint_wide_strips(hdc, width, page_rows, &page)
+                    paint_wide_slip(hdc, width, page_rows, &page)
                 } else {
                     paint_page(hdc, width, page_rows, &page)
                 };
+
                 if let Err(message) = painted {
                     let _ = EndPage(hdc);
                     let _ = EndDoc(hdc);
                     return Err(message);
                 }
+
                 if EndPage(hdc) <= 0 {
                     let _ = EndDoc(hdc);
                     return Err(format!(
@@ -909,7 +928,6 @@ pub fn print_gdi(
                 }
             }
 
-            let _ = form_rows;
             if EndDoc(hdc) <= 0 {
                 return Err(format!(
                     "{TRANSMIT_FAILED} Windows error {}.",
@@ -925,18 +943,17 @@ pub fn print_gdi(
     }
 }
 
-/// 80 mm only. Blits the full slip starting at the top-left of the printable area,
-/// keeping dark ink pixels intact with BLACKONWHITE.
 #[cfg(windows)]
-fn paint_wide_strips(
+fn paint_wide_slip(
     hdc: windows_sys::Win32::Graphics::Gdi::HDC,
     width: u32,
     height: u32,
     pixels: &[u8],
 ) -> Result<(), String> {
     use windows_sys::Win32::Graphics::Gdi::{
-        GetDeviceCaps, SetDIBitsToDevice, SetStretchBltMode, StretchDIBits, BITMAPINFOHEADER,
-        BLACKONWHITE, DIB_RGB_COLORS, HORZRES, LOGPIXELSX, RGBQUAD, SRCCOPY, VERTRES,
+        GetDeviceCaps, SetStretchBltMode, StretchDIBits, BITMAPINFOHEADER,
+        COLORONCOLOR, DIB_RGB_COLORS, HORZRES, LOGPIXELSX, LOGPIXELSY,
+        RGBQUAD, SRCCOPY,
     };
 
     #[repr(C)]
@@ -946,85 +963,430 @@ fn paint_wide_strips(
     }
 
     let stride = (width as usize).div_ceil(32) * 4;
+
     if height == 0 || pixels.len() != stride * height as usize {
         return Err("The receipt image is malformed.".into());
     }
+
     if !pixels.iter().any(|byte| *byte != 0) {
         return Err("The 80 mm receipt had no ink to print.".into());
     }
-    let ppm = 203 * 10_000 / 254;
+
+    // Convert bottom-up raster into top-down raster.
+    let mut top_down = vec![0u8; pixels.len()];
+
+    for top_row in 0..height as usize {
+        let bottom_row = height as usize - 1 - top_row;
+
+        let src_start = bottom_row * stride;
+        let dst_start = top_row * stride;
+
+        top_down[dst_start..dst_start + stride]
+            .copy_from_slice(&pixels[src_start..src_start + stride]);
+    }
+
+    // FIX: windows-sys 0.61.2 expects capability indices as i32.
+    let horz_res = unsafe { GetDeviceCaps(hdc, HORZRES as i32) };
+    let dpi_x = unsafe { GetDeviceCaps(hdc, LOGPIXELSX as i32) };
+    let dpi_y = unsafe { GetDeviceCaps(hdc, LOGPIXELSY as i32) };
+
+    let dest_w = if horz_res > 0 {
+        horz_res
+    } else {
+        width as i32
+    };
+
+    let effective_dpi_x = if dpi_x > 0 { dpi_x } else { 203 };
+    let effective_dpi_y = if dpi_y > 0 { dpi_y } else { 203 };
+
+    let dest_h = ((height as i64 * effective_dpi_y as i64) / 203)
+        .max(1)
+        .min(i32::MAX as i64) as i32;
+
+    let ppm_x = effective_dpi_x * 10_000 / 254;
+    let ppm_y = effective_dpi_y * 10_000 / 254;
+
     let info = Info1 {
         header: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
             biWidth: width as i32,
-            biHeight: height as i32,
+            biHeight: -(height as i32),
             biPlanes: 1,
             biBitCount: 1,
             biCompression: 0,
-            biSizeImage: pixels.len() as u32,
-            biXPelsPerMeter: ppm,
-            biYPelsPerMeter: ppm,
+            biSizeImage: top_down.len() as u32,
+            biXPelsPerMeter: ppm_x,
+            biYPelsPerMeter: ppm_y,
             biClrUsed: 2,
             biClrImportant: 2,
         },
         colors: [
-            RGBQUAD { rgbBlue: 255, rgbGreen: 255, rgbRed: 255, rgbReserved: 0 },
-            RGBQUAD { rgbBlue: 0, rgbGreen: 0, rgbRed: 0, rgbReserved: 0 },
+            RGBQUAD {
+                rgbBlue: 255,
+                rgbGreen: 255,
+                rgbRed: 255,
+                rgbReserved: 0,
+            },
+            RGBQUAD {
+                rgbBlue: 0,
+                rgbGreen: 0,
+                rgbRed: 0,
+                rgbReserved: 0,
+            },
         ],
     };
-    let reported_w = unsafe { GetDeviceCaps(hdc, HORZRES as i32) };
-    let reported_h = unsafe { GetDeviceCaps(hdc, VERTRES as i32) };
-    let dpi = unsafe { GetDeviceCaps(hdc, LOGPIXELSX as i32) };
-    let page_w = if reported_w > 0 { reported_w } else { width as i32 };
-    let page_h = if reported_h > 0 { reported_h } else { height as i32 };
-    let (x, y, dest_w, dest_h) = wide_placed(page_w, page_h, width, height, dpi);
-    let copied = unsafe {
-        SetStretchBltMode(hdc, BLACKONWHITE as i32);
-        let drawn = StretchDIBits(
+
+    eprintln!(
+        "[gdi:80mm:metrics] source={}x{} destination={}x{} HORZRES={} dpiX={} dpiY={}",
+        width,
+        height,
+        dest_w,
+        dest_h,
+        horz_res,
+        dpi_x,
+        dpi_y
+    );
+
+    unsafe {
+        let _ = SetStretchBltMode(hdc, COLORONCOLOR);
+
+        let copied = StretchDIBits(
             hdc,
-            x,
-            y,
+            0,
+            0,
             dest_w,
             dest_h,
             0,
             0,
             width as i32,
             height as i32,
-            pixels.as_ptr().cast(),
+            top_down.as_ptr().cast(),
             (&info as *const Info1).cast(),
             DIB_RGB_COLORS,
             SRCCOPY,
         );
-        if drawn > 0 {
-            drawn
-        } else if x.saturating_add(width as i32) <= page_w {
-            SetDIBitsToDevice(
-                hdc,
-                x,
-                y,
-                width,
-                height,
-                0,
-                0,
-                0,
-                height,
-                pixels.as_ptr().cast(),
-                (&info as *const Info1).cast(),
-                DIB_RGB_COLORS,
-            )
+
+        eprintln!(
+            "[gdi:80mm:complete] copied={} source_height={} destination_height={}",
+            copied,
+            height,
+            dest_h
+        );
+
+        if copied > 0 {
+            Ok(())
         } else {
-            0
+            Err(format!(
+                "GDI failed to draw the 80mm receipt. StretchDIBits returned {}. Windows error {}.",
+                copied,
+                windows_sys::Win32::Foundation::GetLastError()
+            ))
         }
-    };
-    if copied > 0 {
-        Ok(())
-    } else {
-        Err(format!(
-            "The printer copied {copied} of {height} rows. The receipt was not scaled or cropped."
-        ))
     }
 }
+/// 80 mm only. Blits the receipt in horizontal strips from top to bottom so
+/// thermal GDI drivers do not clip or drop upper/middle rows on tall receipts.
 
+#[cfg(windows)]
+fn paint_wide_strips(
+    hdc: windows_sys::Win32::Graphics::Gdi::HDC,
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+) -> Result<(), String> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetDeviceCaps, StretchDIBits, BITMAPINFOHEADER, DIB_RGB_COLORS, HORZRES,
+        LOGPIXELSX, LOGPIXELSY, RGBQUAD, SRCCOPY, VERTRES,
+    };
+
+    #[repr(C)]
+    struct Info1 {
+        header: BITMAPINFOHEADER,
+        colors: [RGBQUAD; 2],
+    }
+
+    const STRIP_ROWS: u32 = 128;
+
+    let stride = (width as usize).div_ceil(32) * 4;
+
+    let expected_len = stride
+        .checked_mul(height as usize)
+        .ok_or_else(|| "Receipt bitmap size overflow.".to_string())?;
+
+    if width == 0 || height == 0 || pixels.len() != expected_len {
+        return Err(format!(
+            "The receipt image is malformed. width={} height={} stride={} actual={} expected={}",
+            width,
+            height,
+            stride,
+            pixels.len(),
+            expected_len
+        ));
+    }
+
+    if !pixels.iter().any(|byte| *byte != 0) {
+        return Err("The 80 mm receipt had no ink to print.".into());
+    }
+
+    // Convert bottom-up raster into top-down raster.
+    let mut top_down = vec![0u8; pixels.len()];
+
+    for top_row in 0..height as usize {
+        let bottom_row = height as usize - 1 - top_row;
+
+        let src_start = bottom_row * stride;
+        let dst_start = top_row * stride;
+
+        top_down[dst_start..dst_start + stride]
+            .copy_from_slice(&pixels[src_start..src_start + stride]);
+    }
+
+    // FIX: GetDeviceCaps indices must be i32 in windows-sys 0.61.2.
+    let horz_res = unsafe { GetDeviceCaps(hdc, HORZRES as i32) };
+    let vert_res = unsafe { GetDeviceCaps(hdc, VERTRES as i32) };
+    let dpi_x = unsafe { GetDeviceCaps(hdc, LOGPIXELSX as i32) };
+    let dpi_y = unsafe { GetDeviceCaps(hdc, LOGPIXELSY as i32) };
+
+    const PHYSICALOFFSETX: i32 = 112;
+    const PHYSICALOFFSETY: i32 = 113;
+
+    let offset_x = unsafe { GetDeviceCaps(hdc, PHYSICALOFFSETX) };
+    let offset_y = unsafe { GetDeviceCaps(hdc, PHYSICALOFFSETY) };
+
+    let dpi_x = if dpi_x > 0 { dpi_x } else { 203 };
+    let dpi_y = if dpi_y > 0 { dpi_y } else { 203 };
+
+    if horz_res <= 0 {
+        return Err(format!(
+            "Invalid GDI printable width HORZRES={}.",
+            horz_res
+        ));
+    }
+
+    // Source raster is 203 DPI. Scale the receipt width to printable width.
+    let dest_w = horz_res;
+
+    let ppm_x = (dpi_x as i64 * 10_000 / 254)
+        .clamp(1, i32::MAX as i64) as i32;
+
+    let ppm_y = (dpi_y as i64 * 10_000 / 254)
+        .clamp(1, i32::MAX as i64) as i32;
+
+    eprintln!(
+        "[gdi:80mm:metrics] \
+        source={}x{} stride={} \
+        HORZRES={} VERTRES={} \
+        PHYSICALOFFSETX={} PHYSICALOFFSETY={} \
+        LOGPIXELSX={} LOGPIXELSY={} \
+        destination_width={} \
+        note=VERTRES_not_used_to_clip_receipt",
+        width,
+        height,
+        stride,
+        horz_res,
+        vert_res,
+        offset_x,
+        offset_y,
+        dpi_x,
+        dpi_y,
+        dest_w,
+    );
+
+    let mut y_src = 0u32;
+    let mut strip_index = 0u32;
+    let mut total_copied: i64 = 0;
+
+    while y_src < height {
+        let rows = (height - y_src).min(STRIP_ROWS);
+
+        let src_offset = (y_src as usize)
+            .checked_mul(stride)
+            .ok_or_else(|| "Receipt strip offset overflow.".to_string())?;
+
+        let strip_len = (rows as usize)
+            .checked_mul(stride)
+            .ok_or_else(|| "Receipt strip size overflow.".to_string())?;
+
+        let src_end = src_offset
+            .checked_add(strip_len)
+            .ok_or_else(|| "Receipt strip range overflow.".to_string())?;
+
+        if src_end > top_down.len() {
+            return Err(format!(
+                "Invalid receipt strip range: start={} end={} buffer={}",
+                src_offset,
+                src_end,
+                top_down.len()
+            ));
+        }
+
+        let strip = &top_down[src_offset..src_end];
+
+        // Calculate strip positions from original source coordinates.
+        // This prevents cumulative rounding errors.
+        let dest_y_start = ((y_src as i64 * dpi_y as i64) / 203) as i32;
+
+        let dest_y_end =
+            (((y_src + rows) as i64 * dpi_y as i64) / 203) as i32;
+
+        let dest_h = (dest_y_end - dest_y_start).max(1);
+
+        let info = Info1 {
+            header: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width as i32,
+                biHeight: -(rows as i32),
+                biPlanes: 1,
+                biBitCount: 1,
+                biCompression: 0,
+                biSizeImage: strip.len() as u32,
+                biXPelsPerMeter: ppm_x,
+                biYPelsPerMeter: ppm_y,
+                biClrUsed: 2,
+                biClrImportant: 2,
+            },
+            colors: [
+                RGBQUAD {
+                    rgbBlue: 255,
+                    rgbGreen: 255,
+                    rgbRed: 255,
+                    rgbReserved: 0,
+                },
+                RGBQUAD {
+                    rgbBlue: 0,
+                    rgbGreen: 0,
+                    rgbRed: 0,
+                    rgbReserved: 0,
+                },
+            ],
+        };
+
+        let copied = unsafe {
+            StretchDIBits(
+                hdc,
+                0,
+                dest_y_start,
+                dest_w,
+                dest_h,
+                0,
+                0,
+                width as i32,
+                rows as i32,
+                strip.as_ptr().cast(),
+                (&info as *const Info1).cast(),
+                DIB_RGB_COLORS,
+                SRCCOPY,
+            )
+        };
+
+        eprintln!(
+            "[gdi:80mm:strip] \
+            index={} source_y={} source_rows={} \
+            destination_y={} destination_h={} \
+            destination_width={} copied={}",
+            strip_index,
+            y_src,
+            rows,
+            dest_y_start,
+            dest_h,
+            dest_w,
+            copied
+        );
+
+        if copied <= 0 {
+            return Err(format!(
+                "GDI failed rendering 80 mm strip {} (source Y={}, rows={}, destination Y={}, height={}).",
+                strip_index,
+                y_src,
+                rows,
+                dest_y_start,
+                dest_h
+            ));
+        }
+
+        total_copied += copied as i64;
+        strip_index += 1;
+        y_src += rows;
+    }
+
+    eprintln!(
+        "[gdi:80mm:complete] strips={} source_rows={} copied_total={}",
+        strip_index,
+        height,
+        total_copied
+    );
+
+    if total_copied <= 0 {
+        return Err("80 mm GDI rendering produced no output.".into());
+    }
+
+    Ok(())
+}
+
+
+// #[cfg(windows)]
+// fn prepare_devmode(
+//     handle: windows_sys::Win32::Graphics::Printing::PRINTER_HANDLE,
+//     name: *const u16,
+//     width: u32,
+//     height: u32,
+//     tail: bool,
+// ) -> Option<Vec<u8>> {
+//     use windows_sys::Win32::Graphics::Gdi::{
+//         DEVMODEW, DM_ORIENTATION, DM_PAPERLENGTH, DM_PAPERSIZE, DM_PAPERWIDTH, DM_SCALE,
+//         DMPAPER_USER,
+//     };
+//     use windows_sys::Win32::Graphics::Printing::DocumentPropertiesW;
+
+//     unsafe {
+//         let needed = DocumentPropertiesW(
+//             std::ptr::null_mut(), handle, name, std::ptr::null_mut(), std::ptr::null(), 0,
+//         );
+//         if needed <= 0 {
+//             return None;
+//         }
+
+//         let mut current = vec![0u8; needed as usize];
+//         if DocumentPropertiesW(
+//             std::ptr::null_mut(), handle, name, current.as_mut_ptr().cast(), std::ptr::null(), 2,
+//         ) < 0 {
+//             return None;
+//         }
+
+//         let apply_roll_size = |bytes: &mut [u8]| -> bool {
+//             if bytes.len() < std::mem::size_of::<DEVMODEW>() {
+//                 return false;
+//             }
+//             let mode = bytes.as_mut_ptr().cast::<DEVMODEW>();
+//             // tail = true only for the legacy full-page path (print_gdi_text).
+//             let (paper_width, paper_length) =
+//                 if tail { paper_size_tenths(width, height) } else { band_paper_tenths(width, height) };
+//             (*mode).dmFields |=
+//                 DM_ORIENTATION | DM_PAPERSIZE | DM_PAPERWIDTH | DM_PAPERLENGTH | DM_SCALE;
+//             (*mode).Anonymous1.Anonymous1.dmOrientation = 1;
+//             (*mode).Anonymous1.Anonymous1.dmPaperSize = DMPAPER_USER as i16;
+//             (*mode).Anonymous1.Anonymous1.dmPaperWidth = paper_width;
+//             (*mode).Anonymous1.Anonymous1.dmPaperLength = paper_length;
+//             (*mode).Anonymous1.Anonymous1.dmScale = 100;
+//             true
+//         };
+
+//         if !apply_roll_size(&mut current) {
+//             return None;
+//         }
+//         let mut updated = current.clone();
+//         // DM_IN_BUFFER | DM_OUT_BUFFER lets the installed driver normalize the custom form.
+//         if DocumentPropertiesW(
+//             std::ptr::null_mut(), handle, name, updated.as_mut_ptr().cast(), current.as_ptr().cast(), 10,
+//         ) < 0 {
+//             return Some(current);
+//         }
+//         if !apply_roll_size(&mut updated) {
+//             return None;
+//         }
+//         Some(updated)
+//     }
+// }
 
 
 
@@ -1043,54 +1405,134 @@ fn prepare_devmode(
     use windows_sys::Win32::Graphics::Printing::DocumentPropertiesW;
 
     unsafe {
+        // Query the required DEVMODE size.
         let needed = DocumentPropertiesW(
-            std::ptr::null_mut(), handle, name, std::ptr::null_mut(), std::ptr::null(), 0,
+            std::ptr::null_mut(),
+            handle,
+            name,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            0,
         );
+
+        eprintln!(
+            "[gdi:devmode] DocumentPropertiesW size query={} requested={}x{} tail={}",
+            needed,
+            width,
+            height,
+            tail
+        );
+
         if needed <= 0 {
+            eprintln!("[gdi:devmode] Unable to query DEVMODE size.");
             return None;
         }
 
+        // Read the current printer configuration.
         let mut current = vec![0u8; needed as usize];
-        if DocumentPropertiesW(
-            std::ptr::null_mut(), handle, name, current.as_mut_ptr().cast(), std::ptr::null(), 2,
-        ) < 0 {
+
+        let get_result = DocumentPropertiesW(
+            std::ptr::null_mut(),
+            handle,
+            name,
+            current.as_mut_ptr().cast(),
+            std::ptr::null(),
+            2, // DM_OUT_BUFFER
+        );
+
+        eprintln!(
+            "[gdi:devmode] DocumentPropertiesW current settings result={}",
+            get_result
+        );
+
+        if get_result < 0 {
             return None;
         }
 
+        // Apply our requested custom roll form.
         let apply_roll_size = |bytes: &mut [u8]| -> bool {
             if bytes.len() < std::mem::size_of::<DEVMODEW>() {
                 return false;
             }
+
             let mode = bytes.as_mut_ptr().cast::<DEVMODEW>();
-            // tail = true only for the legacy full-page path (print_gdi_text).
-            let (paper_width, paper_length) =
-                if tail { paper_size_tenths(width, height) } else { band_paper_tenths(width, height) };
+
+            let (paper_width, paper_length) = if tail {
+                paper_size_tenths(width, height)
+            } else {
+                band_paper_tenths(width, height)
+            };
+
             (*mode).dmFields |=
                 DM_ORIENTATION | DM_PAPERSIZE | DM_PAPERWIDTH | DM_PAPERLENGTH | DM_SCALE;
+
             (*mode).Anonymous1.Anonymous1.dmOrientation = 1;
             (*mode).Anonymous1.Anonymous1.dmPaperSize = DMPAPER_USER as i16;
             (*mode).Anonymous1.Anonymous1.dmPaperWidth = paper_width;
             (*mode).Anonymous1.Anonymous1.dmPaperLength = paper_length;
             (*mode).Anonymous1.Anonymous1.dmScale = 100;
+
+            eprintln!(
+                "[gdi:devmode:requested] width={} length={} orientation=portrait paper=DMPAPER_USER dmFields=0x{:08X}",
+                paper_width,
+                paper_length,
+                (*mode).dmFields
+            );
+
             true
         };
 
         if !apply_roll_size(&mut current) {
+            eprintln!("[gdi:devmode] DEVMODE buffer too small.");
             return None;
         }
+
+        // Ask the installed printer driver to normalize our requested form.
         let mut updated = current.clone();
-        // DM_IN_BUFFER | DM_OUT_BUFFER lets the installed driver normalize the custom form.
-        if DocumentPropertiesW(
-            std::ptr::null_mut(), handle, name, updated.as_mut_ptr().cast(), current.as_ptr().cast(), 10,
-        ) < 0 {
+
+        let normalize_result = DocumentPropertiesW(
+            std::ptr::null_mut(),
+            handle,
+            name,
+            updated.as_mut_ptr().cast(),
+            current.as_ptr().cast(),
+            10, // DM_IN_BUFFER | DM_OUT_BUFFER
+        );
+
+        eprintln!(
+            "[gdi:devmode] DocumentPropertiesW normalize result={}",
+            normalize_result
+        );
+
+        if normalize_result < 0 {
+            eprintln!(
+                "[gdi:devmode] Driver normalization failed; using requested DEVMODE."
+            );
             return Some(current);
         }
+
         if !apply_roll_size(&mut updated) {
             return None;
         }
+
+        if updated.len() >= std::mem::size_of::<DEVMODEW>() {
+            let mode = updated.as_ptr().cast::<DEVMODEW>();
+
+            eprintln!(
+                "[gdi:devmode:final] \
+                width={} length={} orientation={} paper={} fields=0x{:08X}",
+                (*mode).Anonymous1.Anonymous1.dmPaperWidth,
+                (*mode).Anonymous1.Anonymous1.dmPaperLength,
+                (*mode).Anonymous1.Anonymous1.dmOrientation,
+                (*mode).Anonymous1.Anonymous1.dmPaperSize,
+                (*mode).dmFields,
+            );
+        }
+
         Some(updated)
     }
 }
+
 
 #[cfg(windows)]
 fn wide(value: &str) -> Vec<u16> {

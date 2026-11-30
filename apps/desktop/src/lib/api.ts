@@ -38,8 +38,15 @@ function apiKey(): string {
 
 async function errorMessage(response: Response): Promise<string> {
   try {
-    const body = (await response.json()) as { error?: { message?: string } };
+    const body = (await response.json()) as { error?: { message?: string }; detail?: unknown };
     if (body.error?.message) return body.error.message;
+    if (typeof body.detail === "string" && body.detail.trim()) {
+      const detail = body.detail.trim();
+      if (detail.toLowerCase() === "not found") {
+        return "The requested API endpoint was not found. Check the API URL and backend version.";
+      }
+      return detail.endsWith(".") ? detail : `${detail}.`;
+    }
   } catch {
     // Fall through to the status text.
   }

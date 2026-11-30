@@ -3,7 +3,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
 
 from app.core.config import Settings, get_settings
 from app.core.rate_limit import check
@@ -59,6 +59,11 @@ def slug_check(
 def email_availability(request: Request, payload: EmailLookup, settings: Config) -> AvailabilityResult:
     _limit(request)
     return availability.check_email(settings, payload.email)
+
+
+@router.get("/availability/email", include_in_schema=False)
+def email_availability_method_hint() -> None:
+    raise HTTPException(405, "Use POST with an email in the JSON request body.")
 
 
 @router.post("/availability/phone", response_model=AvailabilityResult)
