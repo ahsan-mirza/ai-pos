@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 
-export type RegisterTheme = "light" | "dark";
+export type RegisterTheme = "light" | "dark" | "system";
 export type CatalogDensity = "compact" | "comfortable" | "large";
 
 /** Cart stays a full-height sheet below this width so 1024×768 terminals are not split into two narrow columns. */
@@ -42,9 +42,9 @@ function writeKey(key: string, value: string) {
   }
 }
 
-/** Light unless this device already saved light or dark. An unset key is not treated as a choice. */
+/** Light unless this device already saved light, dark, or system. An unset key is not treated as a choice. */
 export function resolveTheme(storedValue: string | null): RegisterTheme {
-  return storedValue === "light" || storedValue === "dark" ? storedValue : "light";
+  return storedValue === "light" || storedValue === "dark" || storedValue === "system" ? storedValue : "light";
 }
 
 export function resolveDensity(storedValue: string | null): CatalogDensity {

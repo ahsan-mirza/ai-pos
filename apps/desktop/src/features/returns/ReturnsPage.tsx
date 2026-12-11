@@ -518,7 +518,7 @@ export function ReturnsPage({ session, openingInvoice = null }: ReturnsPageProps
                         disabled={busy}
                         aria-pressed={waiveFee}
                         onClick={() => setWaiveFee((value) => !value)}
-                        className="mt-3 h-10 w-full rounded-xl border border-zinc-200 bg-white text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                        className="mt-3 box-border h-11 w-full rounded-xl border border-zinc-200 py-0 bg-white text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-800"
                       >
                         {waiveFee ? "Charge the restocking fee" : "Waive the restocking fee"}
                       </button>
@@ -544,7 +544,7 @@ export function ReturnsPage({ session, openingInvoice = null }: ReturnsPageProps
                             type="button"
                             disabled={busy}
                             onClick={() => setAskApproval(true)}
-                            className="mt-3 h-10 w-full rounded-xl bg-zinc-900 text-sm font-semibold text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+                            className="mt-3 box-border inline-flex h-11 w-full items-center justify-center rounded-xl bg-zinc-900 text-sm font-semibold text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
                           >
                             Manager PIN
                           </button>
@@ -686,7 +686,7 @@ export function ReturnsPage({ session, openingInvoice = null }: ReturnsPageProps
                           setNotice(error instanceof Error ? error.message : String(error)),
                         )
                       }
-                      className={`${ui.secondaryAction} h-10 px-4`}
+                      className={`${ui.secondaryAction} h-11 px-4`}
                     >
                       <FileText size={16} aria-hidden="true" /> A4 gift receipt
                     </button>
@@ -700,7 +700,7 @@ export function ReturnsPage({ session, openingInvoice = null }: ReturnsPageProps
                         manual: true,
                       }).then((outcome) => setNotice(outcome.message ?? `Gift receipt for ${receipt.invoice} printed.`))
                     }
-                    className={`${ui.secondaryAction} h-10 px-4`}
+                    className={`${ui.secondaryAction} h-11 px-4`}
                   >
                     <Gift size={16} aria-hidden="true" /> Gift receipt
                   </button>
@@ -943,14 +943,14 @@ export function ReturnsPage({ session, openingInvoice = null }: ReturnsPageProps
 }
 
 const outlineButton =
-  "inline-flex items-center gap-2 rounded-full border border-zinc-300 px-4 py-2 text-sm font-semibold text-zinc-800 transition-colors hover:border-primary-500 hover:text-primary-600 dark:border-zinc-700 dark:text-zinc-100 dark:hover:border-primary-500 dark:hover:text-primary-400";
+  "box-border inline-flex h-11 items-center gap-2 rounded-full border border-zinc-300 px-4 text-sm font-semibold text-zinc-800 transition-colors hover:border-primary-500 hover:text-primary-600 dark:border-zinc-700 dark:text-zinc-100 dark:hover:border-primary-500 dark:hover:text-primary-400";
 const sectionLabel = "mt-8 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400";
 
 function StepPill({ index, label, state }: { index: number; label: string; state: "current" | "complete" | "upcoming" }) {
   return (
     <span
       aria-current={state === "current" ? "step" : undefined}
-      className={`flex h-10 items-center gap-2 rounded-full px-4 text-sm font-semibold transition-colors ${
+      className={`flex h-11 items-center gap-2 rounded-full px-4 text-sm font-semibold transition-colors ${
         state === "current"
           ? "bg-primary-500 text-white shadow-md shadow-primary-500/25"
           : state === "complete"

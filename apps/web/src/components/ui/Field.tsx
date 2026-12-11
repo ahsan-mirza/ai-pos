@@ -4,7 +4,7 @@ import { useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, t
 import { Select, type SelectProps } from "./Select";
 
 const control =
-  "w-full rounded-xl border bg-surface py-3 text-sm font-normal text-charcoal transition placeholder:text-charcoal/40 focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:text-charcoal/50";
+  "box-border h-11 w-full rounded-xl border bg-surface py-0 text-sm font-normal text-charcoal transition placeholder:text-charcoal/40 focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:text-charcoal/50";
 
 /** Label above every filter-bar control (store, category, status, search). */
 export const filterLabel = "mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[#4B5563] dark:text-zinc-300";
@@ -112,7 +112,7 @@ export function TextField({
             aria-required={required || undefined}
             aria-invalid={error ? true : undefined}
             aria-describedby={describedBy}
-            className={`${control} min-h-24 resize-y border-transparent py-3 pl-10 pr-4 focus:border-orange-500 focus:ring-2 focus:ring-orange-500 ${
+            className={`${control} h-auto min-h-24 resize-y border-transparent py-3 pl-10 pr-4 focus:border-orange-500 focus:ring-2 focus:ring-orange-500 ${
               error ? "border-danger bg-danger/10 focus:border-danger focus:ring-danger" : ""
             } ${className}`}
           />
@@ -264,7 +264,7 @@ export function FilterSelect<T extends string>({
 }
 
 const primaryTone =
-  "rounded-full bg-accent px-8 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-accent";
+  "box-border inline-flex h-11 items-center justify-center rounded-full bg-accent px-8 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-accent";
 
 export function PrimaryButton({
   children,

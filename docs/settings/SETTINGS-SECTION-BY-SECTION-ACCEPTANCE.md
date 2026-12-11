@@ -22,14 +22,14 @@ A section is not passed because its page renders or because a unit test exists. 
 | 12 | Alerts | IN PROGRESS |
 | 13 | Audit trail | PASSED WITH LIMITATIONS |
 | 14 | Register | IN PROGRESS |
-| 15 | Printer & drawer | IN PROGRESS |
-| 16 | Connectivity | IN PROGRESS |
+| 15 | Printer & drawer | MERGED into Connectivity & Offline (PASSED WITH LIMITATIONS) |
+| 16 | Connectivity | PASSED WITH LIMITATIONS (unified page; see SETTINGS-COMPACT Screen 15/16/20/22) |
 | 17 | Security | IN PROGRESS |
 | 18 | Appearance | IN PROGRESS |
 | 19 | Shortcuts | NOT APPLICABLE as a shared setting |
-| 20 | Sync & data | IN PROGRESS |
-| 21 | Updates | IN PROGRESS |
-| 22 | Diagnostics | IN PROGRESS |
+| 20 | Sync & data | MERGED into Connectivity & Offline (PASSED WITH LIMITATIONS) |
+| 21 | Updates | PASSED WITH LIMITATIONS (see SETTINGS-COMPACT Screen 21) |
+| 22 | Diagnostics | MERGED into Connectivity & Offline (PASSED WITH LIMITATIONS) |
 
 ## 1. Settings audit and canonical registry
 

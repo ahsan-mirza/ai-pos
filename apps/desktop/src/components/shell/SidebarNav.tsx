@@ -52,7 +52,7 @@ const allPages: { id: RegisterView; label: string; icon: LucideIcon; capability?
   { id: "bills", label: "Sale History", icon: Receipt, audience: "fnb", permission: Permission.PortalReportsRead },
   { id: "customers", label: "Customers", icon: Users, audience: "fnb", permission: Permission.CustomersManage },
   { id: "expenses", label: "Expenses", icon: Wallet, permission: Permission.ExpensesManage },
-  { id: "orders", label: "Void & waste", icon: RotateCcw, audience: "fnb" },
+  { id: "void-waste", label: "Void & Waste", icon: RotateCcw, audience: "fnb" },
   { id: "repairs", label: "Repairs", icon: Wrench, capability: Capability.Repairs },
   { id: "laundry", label: "Laundry", icon: WashingMachine, capability: Capability.LaundryOperations },
   { id: "returns", label: "Returns & Exchanges", icon: RotateCcw, audience: "retail" },
@@ -90,11 +90,14 @@ function Tip({ show, children }: { show: boolean; children: ReactNode }) {
   );
 }
 
+/** Register rail: dark navy chrome + orange active (AxizPOS sidenav mock). */
+const railSurface = "bg-[#0D1B2A] text-white";
+const railBorder = "border-white/10";
 const itemBase =
-  "group relative flex w-full items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 disabled:cursor-not-allowed disabled:opacity-40";
-const itemIdle =
-  "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/5 dark:hover:text-zinc-100";
-const itemActive = "bg-primary-500 text-white shadow-md shadow-primary-500/25";
+  "group relative flex w-full items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 disabled:cursor-not-allowed";
+const itemIdle = "text-white/80 hover:bg-white/10 hover:text-white disabled:text-white/35 disabled:hover:bg-transparent";
+const itemActive = "bg-primary-500 text-white shadow-md shadow-primary-500/35 disabled:opacity-100";
+const sectionLabel = "mb-2 px-3 text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-white/40";
 
 /** The register's one navigation sidebar: pages, register tools, cashier and lock. Shared by every page. */
 export function SidebarNav({ busy, onNavigate, onLock }: SidebarNavProps) {
@@ -177,7 +180,7 @@ export function SidebarNav({ busy, onNavigate, onLock }: SidebarNavProps) {
   const pageButtons = pages.map(({ id, label, icon }) => {
     const shown = registerPageLabel(profile, id, label);
     const target = registerPageTarget(profile, id);
-    const active = laundryBusiness && id === "checkout" ? ordersRailActive(profile, view, hash) : view === target && shown !== "Void & waste";
+    const active = laundryBusiness && id === "checkout" ? ordersRailActive(profile, view, hash) : view === target;
     return navItem(`${id}-${shown}`, t(shown), icon, {
       active,
       disabled: busy && view !== target,
@@ -187,13 +190,13 @@ export function SidebarNav({ busy, onNavigate, onLock }: SidebarNavProps) {
   const openTool = (id: Tool) => {
     if (id === "display") void openDisplayWindow();
     else if (id === "settings") openSettings(profile, onNavigate);
-    else if (id === "kitchen") onNavigate("orders");
+    else if (id === "kitchen") onNavigate("kitchen");
     else setTool(id);
   };
   const gearActive = settingsGearActive(profile, view, hash);
   const toolButtons = tools.map((item) =>
     navItem(item.id, t(item.label), item.icon, {
-      active: item.id === "settings" && gearActive,
+      active: (item.id === "settings" && gearActive) || (item.id === "kitchen" && view === "kitchen"),
       disabled: !toolAvailable(item),
       onClick: () => openTool(item.id),
       badge: item.id === "sync" ? rejected : 0,
@@ -203,8 +206,8 @@ export function SidebarNav({ busy, onNavigate, onLock }: SidebarNavProps) {
 
   return (
     <>
-      <header className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-zinc-200 bg-white px-2 md:hidden dark:border-zinc-800 dark:bg-zinc-900">
-        <BrandLogo variant="mark" alt="" className="me-1 h-7 w-7 shrink-0" />
+      <header className={`flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b px-2 md:hidden ${railSurface} ${railBorder}`} data-register-rail="mobile">
+        <BrandLogo variant="mark" tone="dark" alt="" className="me-1 h-7 w-7 shrink-0" />
         {pages.map(({ id, label, icon: Icon }) => {
           const target = registerPageTarget(profile, id);
           const active = laundryBusiness && id === "checkout" ? ordersRailActive(profile, view, hash) : view === target;
@@ -231,7 +234,7 @@ export function SidebarNav({ busy, onNavigate, onLock }: SidebarNavProps) {
             disabled={!toolAvailable(item)}
             onClick={() => openTool(item.id)}
             className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg disabled:opacity-40 ${
-              item.id === "settings" && gearActive ? itemActive : itemIdle
+              (item.id === "settings" && gearActive) || (item.id === "kitchen" && view === "kitchen") ? itemActive : itemIdle
             }`}
           >
             <item.icon aria-hidden="true" className="h-[1.125rem] w-[1.125rem]" />
@@ -250,12 +253,18 @@ export function SidebarNav({ busy, onNavigate, onLock }: SidebarNavProps) {
 
       <aside
         aria-label="Register navigation"
-        className={`hidden h-full min-h-0 shrink-0 flex-col overflow-hidden border-e border-zinc-200 bg-white text-zinc-900 transition-[width] duration-200 ease-out motion-reduce:transition-none md:flex dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 ${
+        data-register-rail="sidebar"
+        className={`hidden h-full min-h-0 shrink-0 flex-col overflow-hidden border-e transition-[width] duration-200 ease-out motion-reduce:transition-none md:flex ${railSurface} ${railBorder} ${
           collapsed ? "w-20" : "w-64"
         }`}
       >
-        <div className={`flex h-10 shrink-0 items-center border-b border-zinc-200 dark:border-zinc-800 ${collapsed ? "justify-center gap-1 px-1" : "justify-between gap-2 px-3"}`}>
-          <BrandLogo variant={collapsed ? "mark" : "wordmark"} alt="" className={collapsed ? "h-7 w-7 shrink-0" : "h-7 min-w-0 max-w-[8.5rem] shrink"} />
+        <div className={`flex h-12 shrink-0 items-center border-b ${railBorder} ${collapsed ? "justify-center gap-1 px-1" : "justify-between gap-2 px-3"}`}>
+          <BrandLogo
+            variant={collapsed ? "mark" : "wordmark"}
+            tone="dark"
+            alt=""
+            className={collapsed ? "h-7 w-7 shrink-0" : "h-7 min-w-0 max-w-[9.5rem] shrink"}
+          />
           <button
             type="button"
             onClick={toggleRail}
@@ -275,27 +284,27 @@ export function SidebarNav({ busy, onNavigate, onLock }: SidebarNavProps) {
         </div>
 
         <nav aria-label={t("Register")} className={`custom-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 ${collapsed ? "py-2" : "py-3"}`}>
-          {collapsed ? null : <p className="mb-2 px-3 text-[0.6875rem] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">{t(foodAndBeverage ? "Service" : "Sell")}</p>}
-          <div className="flex flex-col gap-0.5">{pageButtons}</div>
+          {collapsed ? null : <p className={sectionLabel}>{t(foodAndBeverage ? "Service" : "Sell")}</p>}
+          <div className="flex flex-col gap-1">{pageButtons}</div>
           {collapsed ? (
-            <div className="mx-auto my-2 h-px w-8 bg-zinc-200 dark:bg-zinc-800" />
+            <div className="mx-auto my-2 h-px w-8 bg-white/15" />
           ) : (
-            <p className="mb-2 mt-4 px-3 text-[0.6875rem] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">{t("Register")}</p>
+            <p className={`${sectionLabel} mt-4`}>{t("Register")}</p>
           )}
-          <div className="flex flex-col gap-0.5">{toolButtons}</div>
+          <div className="flex flex-col gap-1">{toolButtons}</div>
         </nav>
 
-        <div className={`shrink-0 space-y-1 border-t border-zinc-200 dark:border-zinc-800 ${collapsed ? "p-2" : "p-3"}`}>
+        <div className={`shrink-0 space-y-1 border-t ${railBorder} ${collapsed ? "p-2" : "p-3"}`}>
           <div
             tabIndex={collapsed ? 0 : undefined}
             role={collapsed ? "img" : undefined}
             aria-label={collapsed ? `Signed in: ${who}` : undefined}
             className={`group relative flex items-center gap-3 rounded-xl py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 ${
-              collapsed ? "justify-center px-0" : "bg-zinc-50 px-2.5 ring-1 ring-zinc-200 dark:bg-zinc-800/40 dark:ring-zinc-800"
+              collapsed ? "justify-center px-0" : "bg-white/5 px-2.5 ring-1 ring-white/10"
             }`}
             title={collapsed ? undefined : who}
           >
-            <span className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary-500/15 text-xs font-bold text-primary-600 ring-1 ring-primary-500/20 dark:text-primary-400">
+            <span className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary-500/20 text-xs font-bold text-primary-400 ring-1 ring-primary-500/30">
               {avatarUrl && !photoFailed ? (
                 <img
                   src={avatarUrl}
@@ -307,13 +316,13 @@ export function SidebarNav({ busy, onNavigate, onLock }: SidebarNavProps) {
                 initialsOf(session.user.full_name)
               )}
               {session.mode === "offline" ? (
-                <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-white bg-amber-500 dark:border-zinc-900" />
+                <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-[#0D1B2A] bg-amber-500" />
               ) : null}
             </span>
             {collapsed ? null : (
               <span className="min-w-0">
-                <span className="block truncate text-sm font-semibold" dir="auto">{session.user.full_name}</span>
-                <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">{session.user.role_name}</span>
+                <span className="block truncate text-sm font-semibold text-white" dir="auto">{session.user.full_name}</span>
+                <span className="block truncate text-xs text-white/55">{session.user.role_name}</span>
               </span>
             )}
             <Tip show={collapsed}>

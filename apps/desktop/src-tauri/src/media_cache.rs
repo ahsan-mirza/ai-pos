@@ -137,6 +137,46 @@ fn save(client: &reqwest::blocking::Client, url: &str, path: &Path) -> bool {
     fs::rename(&partial, path).is_ok()
 }
 
+/// Total bytes of disposable WebP files in the media cache directory.
+pub fn cache_bytes(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if cache_name(&name).is_none() {
+            continue;
+        }
+        if let Ok(meta) = path.metadata() {
+            if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+/// Deletes disposable product image cache files only. Returns how many files were removed.
+pub fn clear_disposable(dir: &Path) -> Result<usize, String> {
+    if !dir.exists() {
+        return Ok(0);
+    }
+    let entries = fs::read_dir(dir).map_err(|err| err.to_string())?;
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if cache_name(&name).is_none() {
+            continue;
+        }
+        if fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
 /// Drop photos whose product no longer points at them.
 fn prune(dir: &Path, wanted: &[String]) -> bool {
     let Ok(entries) = fs::read_dir(dir) else {

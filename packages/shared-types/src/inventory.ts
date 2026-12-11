@@ -491,7 +491,8 @@ export interface StockTransfer {
 // --- Catalog writes ------------------------------------------------------------------------------
 
 export interface ProductCreate extends FashionAttributes {
-  sku: string;
+  /** Required outside Restaurant and Cafe. Blank or omitted menu SKUs are stored as null. */
+  sku?: string | null;
   barcode: string;
   name: string;
   model_number?: string | null;

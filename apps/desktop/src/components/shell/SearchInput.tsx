@@ -24,6 +24,8 @@ interface SearchInputProps {
   virtualKeyboard?: "text" | "numeric" | "disabled";
   uppercase?: boolean;
   inputRef?: Ref<HTMLInputElement>;
+  /** Touch checkout uses a taller control; other pages keep the default height. */
+  size?: "default" | "touch";
 }
 
 /** Barcode / text search used by every register page: prefix icon, shortcut hints, flush action button. */
@@ -46,7 +48,9 @@ export function SearchInput({
   virtualKeyboard,
   uppercase = false,
   inputRef,
+  size = "default",
 }: SearchInputProps) {
+  const touch = size === "touch";
   const ownRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -79,11 +83,18 @@ export function SearchInput({
         {label}
       </label>
       <div className="rounded-lg shadow-sm transition-colors focus-within:ring-2 focus-within:ring-primary-500/15">
-      <div className="flex h-8 overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900/60 focus-within:border-primary-500">
+      <div
+        className={`flex overflow-hidden border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900/60 focus-within:border-primary-500 ${
+          touch ? "h-12 rounded-full" : "h-11 rounded-xl"
+        }`}
+        data-search-size={size}
+      >
         <div className="relative min-w-0 flex-1">
           <Icon
             aria-hidden="true"
-            className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
+            className={`pointer-events-none absolute top-1/2 -translate-y-1/2 text-zinc-400 dark:text-zinc-500 ${
+              touch ? "left-3 h-5 w-5" : "left-2.5 h-4 w-4"
+            }`}
           />
           <input
             ref={setRef}
@@ -105,9 +116,9 @@ export function SearchInput({
                 onChange("");
               }
             }}
-            className={`h-full w-full bg-transparent pl-8 pr-28 text-sm tabular-nums text-zinc-900 placeholder:normal-case placeholder:text-zinc-400 focus:outline-none [&::-webkit-search-cancel-button]:hidden dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
-              uppercase ? "uppercase" : ""
-            }`}
+            className={`h-full w-full bg-transparent pr-28 text-sm tabular-nums text-zinc-900 placeholder:normal-case placeholder:text-zinc-400 focus:outline-none [&::-webkit-search-cancel-button]:hidden dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
+              touch ? "pl-10" : "pl-8"
+            } ${uppercase ? "uppercase" : ""}`}
           />
           <span className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 items-center gap-1.5 text-[0.6875rem] text-zinc-500 sm:flex dark:text-zinc-400">
             {shortcut ? (

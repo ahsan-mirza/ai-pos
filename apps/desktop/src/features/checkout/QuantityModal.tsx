@@ -5,9 +5,15 @@ import {
   type MenuPriceOption,
   type ProductUpsert,
 } from "@ai-pos/shared-types";
-import { Check, Package, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { QuantityField, claimSubmit, parseSellQuantity, releaseSubmit, sellLineTotalCents } from "./QuantityField";
+import {
+  ModalActionBar,
+  PortionSelector,
+  PriceSummary,
+  ProductModalHeader,
+  QuantityStepper,
+} from "./productSelection";
+import { claimSubmit, parseSellQuantity, releaseSubmit, sellLineTotalCents } from "./sellQuantity";
 
 interface QuantityModalProps {
   product: ProductUpsert;
@@ -47,6 +53,7 @@ export function QuantityModal({
   const count = parseSellQuantity(quantity);
   const total = unitCents === null ? null : sellLineTotalCents(unitCents, quantity);
   const blocked = saving || (needsPortion && selected === null) || count === null;
+  const missingPortion = needsPortion && selected === null;
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -56,40 +63,52 @@ export function QuantityModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const confirmLabel = (() => {
+    if (needsPortion && selected && count !== null && total !== null) {
+      return `${editing ? "Update" : "Add"} ${count} × ${selected.name} — ${formatMoney(total, money)}`;
+    }
+    if (count !== null && total !== null) {
+      return `${editing ? "Update" : "Add"} ${count} — ${formatMoney(total, money)}`;
+    }
+    if (editing) return "Update item";
+    return "Add to Sale";
+  })();
+
   return (
-    <div className="modal-backdrop" role="presentation">
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-charcoal/40 p-0 backdrop-blur-[0.5rem] sm:items-center sm:p-[var(--pos-space-4)]"
+      role="presentation"
+    >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={summaryId}
-        className="modal-card flex max-h-[92dvh] w-full min-w-0 max-w-md flex-col overflow-hidden"
+        className="flex max-h-[100dvh] w-full min-w-0 max-w-md flex-col overflow-hidden rounded-t-[1.25rem] bg-white text-charcoal shadow-2xl sm:max-h-[92dvh] sm:rounded-[1.25rem] dark:bg-zinc-900 dark:text-zinc-100"
       >
-        <div className="flex items-start gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-charcoal text-white dark:bg-zinc-100 dark:text-zinc-900">
-            <Package size={20} aria-hidden="true" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="text-xl font-semibold">
-              {product.name}
-            </h2>
-            <p className="text-sm text-charcoal/60 dark:text-zinc-400">
-              {needsPortion ? "Choose portion and quantity." : "How many are you selling?"}
-            </p>
-          </div>
-          <button type="button" aria-label="Close" onClick={onClose} className="modal-close">
-            <X size={18} aria-hidden="true" />
-          </button>
+        <div className="border-b border-zinc-100 px-[var(--pos-space-5)] pb-[var(--pos-space-4)] pt-[var(--pos-space-5)] dark:border-zinc-800">
+          <ProductModalHeader
+            titleId={titleId}
+            name={product.name}
+            category={product.category}
+            imageSrc={product.thumb_url ?? product.image_url}
+            description={
+              needsPortion
+                ? "Choose a portion and quantity to add to the sale."
+                : "Choose a quantity to add to the sale."
+            }
+            onClose={onClose}
+          />
         </div>
         <form
-          className="mt-4 flex min-h-0 flex-1 flex-col"
+          className="flex min-h-0 flex-1 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
             if (savingRef.current || saving) return;
             if (needsPortion) {
               const problem = priceOptionError(active, selectedId);
               if (problem || !selected) {
-                setError(problem ?? "Choose a portion.");
+                setError(problem === "Choose an option." ? "Choose a portion." : (problem ?? "Choose a portion."));
                 return;
               }
             }
@@ -108,81 +127,47 @@ export function QuantityModal({
             }
           }}
         >
-          <div className="custom-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto">
+          <div className="custom-scrollbar min-h-0 flex-1 space-y-[var(--pos-space-5)] overflow-x-hidden overflow-y-auto px-[var(--pos-space-5)] py-[var(--pos-space-5)]">
             {needsPortion ? (
-              <fieldset>
-                <legend className="mb-2 text-sm font-semibold">Portion size</legend>
-                <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Portion size">
-                  {active.map((option) => {
-                    const checked = option.id === selectedId;
-                    return (
-                      <button
-                        key={option.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={checked}
-                        onClick={() => {
-                          setSelectedId(option.id);
-                          setError(null);
-                        }}
-                        className={`choice-control inline-flex items-center gap-2 rounded-2xl px-4 py-2 text-left text-sm font-semibold ${
-                          checked ? "border-primary bg-primary/10" : "border-zinc-200 dark:border-zinc-700"
-                        }`}
-                      >
-                        <span>{option.name}</span>
-                        <span className="tabular-nums">{formatMoney(option.price_cents, money)}</span>
-                        {checked ? <Check size={16} aria-hidden="true" /> : null}
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="mt-2 text-sm">
-                  {selected ? `${selected.name} · ${formatMoney(selected.price_cents, money)} each` : "No portion selected"}
-                </p>
-              </fieldset>
+              <PortionSelector
+                options={active}
+                selectedId={selectedId}
+                currency={money}
+                onSelect={(optionId) => {
+                  setSelectedId(optionId);
+                  setError(null);
+                }}
+              />
             ) : null}
-            <QuantityField
+            {missingPortion ? (
+              <p role="status" className="rounded-[var(--pos-radius-lg)] bg-amber-50 px-[var(--pos-space-3)] py-[0.625rem] text-[length:var(--pos-text-base)] font-medium text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+                No portion selected
+              </p>
+            ) : null}
+            <QuantityStepper
               id="sell-quantity"
-              autoFocus
+              autoFocus={!needsPortion}
               value={quantity}
               onChange={(value) => {
                 setQuantity(value);
                 setError(null);
               }}
             />
-            <dl id={summaryId} aria-live="polite" className="space-y-1 text-sm">
-              <div className="flex justify-between gap-3">
-                <dt>Unit price</dt>
-                <dd className="tabular-nums">{unitCents === null ? "—" : formatMoney(unitCents, money)}</dd>
-              </div>
-              <div className="flex justify-between gap-3">
-                <dt>Quantity</dt>
-                <dd className="tabular-nums">{count ?? "—"}</dd>
-              </div>
-              <div className="flex justify-between gap-3 text-base font-semibold">
-                <dt>Total</dt>
-                <dd className="tabular-nums">{total === null ? "—" : formatMoney(total, money)}</dd>
-              </div>
-            </dl>
+            <PriceSummary
+              id={summaryId}
+              unitCents={unitCents}
+              quantity={count}
+              totalCents={total}
+              currency={money}
+            />
             {error ? (
-              <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">
+              <p role="alert" className="text-[length:var(--pos-text-base)] font-medium text-red-600 dark:text-red-400">
                 {error}
               </p>
             ) : null}
           </div>
-          <div className="mt-4 flex shrink-0 justify-end gap-3">
-            <button type="button" onClick={onClose} className="modal-cancel">
-              Cancel
-            </button>
-            <button type="submit" disabled={blocked} className="modal-save disabled:opacity-60">
-              {needsPortion && selected && count !== null && total !== null
-                ? `${editing ? "Update" : "Add"} ${count} × ${selected.name} — ${formatMoney(total, money)}`
-                : count !== null && total !== null
-                  ? `${editing ? "Update" : "Add"} ${count} — ${formatMoney(total, money)}`
-                  : editing
-                    ? "Update item"
-                    : "Add to sale"}
-            </button>
+          <div className="shrink-0 border-t border-zinc-100 px-[var(--pos-space-5)] py-[var(--pos-space-4)] dark:border-zinc-800">
+            <ModalActionBar cancelLabel="Cancel" confirmLabel={confirmLabel} confirmDisabled={blocked} onCancel={onClose} />
           </div>
         </form>
       </div>

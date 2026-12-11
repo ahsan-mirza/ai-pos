@@ -2,7 +2,7 @@ import { daysUntil, formatMoney, formatWeight, fromPriceCents, type ProductUpser
 import { CurrencyAmount } from "../../components/CurrencyAmount";
 import { useLocale } from "@ai-pos/ui";
 import { motion, useReducedMotion } from "framer-motion";
-import { Building2, Info, Package, Scale, ScanLine, SlidersHorizontal, UtensilsCrossed } from "lucide-react";
+import { Building2, Info, Package, Plus, Scale, ScanLine, SlidersHorizontal, UtensilsCrossed } from "lucide-react";
 import type { ReactNode } from "react";
 import { useRegisterLayout } from "../../components/RegisterLayout";
 import { stockPill } from "../../components/shell/tokens";
@@ -11,7 +11,7 @@ import { catalogueTracked } from "./cataloguePresentation";
 import { cardKind, catalogCardClass, stockTone, stockUnit } from "./catalogCard";
 import { useCapabilities } from "../../lib/capabilities";
 import { PosIconButton } from "../../components/shell/posControls";
-import { ProductPhotoFrame, productImageWellClass } from "./ProductPhoto";
+import { ProductPhoto, ProductPhotoFrame, productImageWellClass } from "./ProductPhoto";
 import type { Hit } from "./useProductSearch";
 
 export interface TierPreview {
@@ -58,6 +58,7 @@ export function CatalogTile({
   imageIcon,
   imageDimmed = false,
   category,
+  subtitle,
   marker,
   title,
   price,
@@ -68,6 +69,7 @@ export function CatalogTile({
   disabled,
   selected = false,
   titleMuted = false,
+  variant = "stock",
   onSelect,
   onInfo,
 }: {
@@ -75,6 +77,8 @@ export function CatalogTile({
   imageIcon: ReactNode;
   imageDimmed?: boolean;
   category: string;
+  /** Menu cards: item type or sub-category under the dish name. */
+  subtitle?: string | null;
   marker?: ReactNode;
   title: string;
   price: ReactNode;
@@ -86,8 +90,10 @@ export function CatalogTile({
   disabled: boolean;
   selected?: boolean;
   titleMuted?: boolean;
+  /** Restaurant and cafe use the compact horizontal food card from the design reference. */
+  variant?: "menu" | "stock";
   onSelect: () => void;
-  /** Opens details. It is not inside the card button, so it cannot add the product. */
+  /** Opens details. It is not inside the add control, so it cannot add the product. */
   onInfo?: () => void;
 }) {
   const { density, showImages } = useRegisterLayout();
@@ -99,6 +105,102 @@ export function CatalogTile({
   const selectClass =
     "text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/70 disabled:opacity-50";
   const titleClass = titleMuted ? "text-zinc-600 dark:text-white/60" : "text-zinc-900 dark:text-white";
+  const menuKind = subtitle?.trim() || category.trim() || null;
+
+  if (variant === "menu") {
+    return (
+      <li
+        className={`group flex h-auto min-h-0 w-full max-w-[18.5rem] min-w-0 items-stretch gap-3 overflow-hidden rounded-[1.25rem] border p-3 shadow-sm transition-colors ${frame} ${disabled ? "opacity-50" : ""}`}
+        data-catalog-tile="menu"
+        data-menu-card-width="fixed"
+      >
+        <div
+          data-menu-photo="thumb"
+          className={`relative h-[6.75rem] w-[6.75rem] shrink-0 overflow-hidden rounded-[1rem] bg-zinc-100 dark:bg-zinc-900 ${imageDimmed ? "opacity-60" : ""}`}
+        >
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={onSelect}
+            aria-label={title}
+            className={`${selectClass} absolute inset-0`}
+          >
+            <span className="absolute inset-0 flex items-center justify-center text-zinc-400 dark:text-zinc-500">{imageIcon}</span>
+            {showImages ? <ProductPhoto src={imageSrc} className="absolute inset-0 h-full w-full object-cover object-center" /> : null}
+          </button>
+          <button
+            type="button"
+            disabled={disabled || !onInfo}
+            aria-label={`Details for ${title}`}
+            title={t("Product details")}
+            onClick={(event) => {
+              event.stopPropagation();
+              onInfo?.();
+            }}
+            className="absolute end-1.5 top-1.5 z-[2] box-border inline-flex h-9 w-9 items-center justify-center rounded-full border border-zinc-200/90 bg-white/95 text-zinc-500 shadow-sm transition-colors hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-300"
+          >
+            <Info className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={onSelect}
+          className={`${selectClass} flex min-h-0 min-w-0 flex-1 flex-col items-start justify-center gap-1 py-0.5`}
+        >
+          <span title={title} className={`min-w-0 truncate text-[1.0625rem] font-bold leading-6 tracking-tight ${titleClass}`}>
+            {title}
+          </span>
+          {menuKind ? (
+            <span className="flex min-w-0 max-w-full items-center gap-1.5">
+              <UtensilsCrossed className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
+              <span className="min-w-0 truncate text-[0.8125rem] font-medium text-zinc-500 dark:text-zinc-400">{menuKind}</span>
+              {marker ? <span className="flex h-5 shrink-0 items-center">{marker}</span> : null}
+            </span>
+          ) : null}
+          {(badge || footnote) && (
+            <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+              {badge ? (
+                <motion.span
+                  className="inline-flex max-w-full"
+                  initial={reduced ? false : { opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: reduced ? 0 : 0.16 }}
+                >
+                  {badge}
+                </motion.span>
+              ) : null}
+              {footnote ? <span className="min-w-0 truncate text-[0.6875rem] leading-4 text-zinc-500 dark:text-white/50">{footnote}</span> : null}
+            </span>
+          )}
+          <span className="mt-auto inline-flex max-w-full min-w-0 items-baseline gap-1.5 rounded-2xl bg-primary/10 px-2.5 py-1.5">
+            {priceNote ? (
+              <span className="whitespace-nowrap text-[0.75rem] tabular-nums leading-4 text-zinc-500 line-through dark:text-white/40">{priceNote}</span>
+            ) : null}
+            <span className="inline-flex min-w-0 max-w-full items-baseline overflow-hidden">{price}</span>
+          </span>
+        </button>
+
+        <div className="flex shrink-0 flex-col items-center justify-end self-stretch pb-0.5" data-menu-actions="add">
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label={`Add ${title}`}
+            title={t("Add")}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSelect();
+            }}
+            className="box-border inline-flex h-12 w-12 items-center justify-center rounded-full bg-primary text-white shadow-md shadow-primary/30 transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:ring-offset-2 disabled:opacity-40"
+          >
+            <Plus className="h-6 w-6" strokeWidth={2.75} aria-hidden="true" />
+          </button>
+        </div>
+      </li>
+    );
+  }
+
   const details = (
     <PosIconButton
       shape="circle"
@@ -155,6 +257,21 @@ export function CatalogTile({
         {footnote ? (
           <span className="block min-w-0 truncate text-[0.6875rem] leading-4 text-zinc-500 dark:text-white/50">{footnote}</span>
         ) : null}
+        <span className="mt-1 flex items-center justify-end">
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label={`Add ${title}`}
+            title={t("Add")}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSelect();
+            }}
+            className="box-border inline-flex h-12 w-12 items-center justify-center rounded-full bg-primary text-white shadow-md shadow-primary/30 transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:ring-offset-2 disabled:opacity-40"
+          >
+            <Plus className="h-6 w-6" strokeWidth={2.75} aria-hidden="true" />
+          </button>
+        </span>
       </span>
       {action}
     </li>
@@ -213,23 +330,42 @@ export function ProductCard({ hit, preview, currency, disabled, hasModifiers = f
     </span>
   );
 
+  const menuPrice = (
+    <span className={`inline-flex max-w-full min-w-0 items-baseline gap-1 ${priceClass}`}>
+      <CurrencyAmount cents={amount} currency={currency} size="line" />
+      {product.sold_by_weight ? <span className="text-xs font-semibold text-zinc-500 dark:text-white/50">/kg</span> : null}
+    </span>
+  );
+  const menuSubtitle =
+    product.category?.trim() ||
+    product.sub_category?.trim() ||
+    (product.item_type ? (MENU_ITEM_LABEL[product.item_type] ?? null) : null) ||
+    product.season?.trim() ||
+    "Uncategorized";
+
   return (
     <CatalogTile
+      variant={menu ? "menu" : "stock"}
       imageSrc={product.thumb_url ?? product.image_url}
       imageIcon={menu ? <UtensilsCrossed className="h-8 w-8" aria-hidden="true" /> : <Package className="h-8 w-8" aria-hidden="true" />}
       imageDimmed={out}
-      category={product.season ? `${product.category ?? "Uncategorized"} · ${product.season}` : (product.category ?? "Uncategorized")}
-      marker={marker}
+      category={product.category?.trim() || "Uncategorized"}
+      subtitle={menu ? menuSubtitle : null}
+      marker={menu ? null : marker}
       title={product.name}
       titleMuted={out}
-      priceNote={strike}
+      priceNote={menu ? null : strike}
       footnote={preview ? `${preview.label}${preview.best ? ` · bulk ${preview.best}` : ""}` : null}
       price={
-        <span className={`inline-flex items-end gap-1 ${priceClass}`}>
-          {from != null ? <span className="mb-0.5 text-xs font-semibold">From</span> : null}
-          <CurrencyAmount cents={amount} currency={currency} size="card" />
-          {product.sold_by_weight ? <span className="mb-0.5 text-xs font-semibold text-zinc-500 dark:text-white/50">/kg</span> : null}
-        </span>
+        menu ? (
+          menuPrice
+        ) : (
+          <span className={`inline-flex items-end gap-1 ${priceClass}`}>
+            {from != null ? <span className="mb-0.5 text-xs font-semibold">From</span> : null}
+            <CurrencyAmount cents={amount} currency={currency} size="card" />
+            {product.sold_by_weight ? <span className="mb-0.5 text-xs font-semibold text-zinc-500 dark:text-white/50">/kg</span> : null}
+          </span>
+        )
       }
       badge={badge}
       disabled={disabled}
@@ -253,3 +389,10 @@ export function ProductCard({ hit, preview, currency, disabled, hasModifiers = f
     />
   );
 }
+
+/** Shared with product details — keep labels identical on the card and in the modal. */
+const MENU_ITEM_LABEL: Record<string, string> = {
+  MADE_TO_ORDER: "Made to order",
+  RAW_INGREDIENT: "Ingredient",
+  PRE_PACKAGED: "Pre-packaged",
+};

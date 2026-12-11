@@ -85,6 +85,12 @@ describe("bill history snapshots", () => {
     expect(canReverse(billFromServer(sale({ status: "refunded" }), "cashier-1", "Amina"))).toBe(false);
   });
 
+  it("labels retail and wholesale channels without inventing dine-in", () => {
+    expect(billFromServer(sale({ sale_type: "RETAIL" }), "cashier-1", "Amina").channel).toBe("Retail");
+    expect(billFromServer(sale({ sale_type: "WHOLESALE" }), "cashier-1", "Amina").channel).toBe("Wholesale");
+    expect(billFromServer(sale({ sale_type: "DINE_IN" }), "cashier-1", "Amina").channel).toBe("Dine-In");
+  });
+
   it("filters by the saved invoice, item, date, and payment", () => {
     const bill = billFromServer(sale(), "cashier-1", "Amina");
     expect(billMatches(bill, { ...filters, query: "wrap" })).toBe(true);

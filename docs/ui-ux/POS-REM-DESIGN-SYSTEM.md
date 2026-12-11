@@ -14,7 +14,7 @@ Tokens live in `packages/design-tokens/src/tokens.css` and are imported by the d
 | `--pos-radius-sm` … `--pos-radius-xl` | `0.375rem`, `0.5rem`, `0.75rem`, `1rem` |
 | `--pos-radius-pill` | `999rem` |
 | `--pos-text-xs` … `--pos-text-2xl` | `0.6875rem` through `1.5rem` |
-| `--pos-control-sm` / `md` / `lg` | `2rem` / `2.5rem` / `3rem` |
+| `--pos-control-sm` / `md` / `lg` | `2rem` / `2.75rem` / `3rem` |
 | `--pos-control-touch` | `3.5rem` |
 | `--pos-control-line` | `1.25` |
 | `--pos-focus-width` | `0.125rem` |
@@ -35,12 +35,9 @@ Shared controls:
 
 `CatalogTile` in `apps/desktop/src/features/checkout/ProductCard.tsx` is the sale-grid card for grocery, electronics, fashion, and restaurant menu items.
 
-1. Image well, `7rem` tall. The details icon sits at the top end of the image (`0.5rem` inset) and does not add a row.
-2. Category, then a two-line name.
-3. One row: quantity badge, then currency and price. The row may wrap only when the column is narrower than the pair.
-4. Branch-stock footer, `2.375rem`, on stock cards. Menu cards omit it.
-
-Photos use `object-fit: contain`. A missing photo stays inside the `7rem` well. The catalogue grid is `repeat(auto-fill, minmax(min(100%, 13.125rem), 1fr))` with a `0.875rem` gap. Rows size to their content (`content-start`) so a card does not stretch to the pane.
+1. Stock cards: image well `7rem` tall (`object-contain`). Details icon at the top end of the image. Category, two-line name, stock badge and price, then a `2.375rem` branch-stock footer.
+2. Menu cards (restaurant/cafe): vertical food card with a `10.5rem` cover image, details icon overlaid top-right, category pill, dish name, optional item-type line, peach price chip and independent orange Add control. No branch-stock footer.
+3. The catalogue grid is `repeat(auto-fill, minmax(min(100%, 13.125rem), 1fr))` for stock and `14rem` for menu, with a `0.875rem` gap. Rows size to their content (`content-start`) so a card does not stretch to the pane.
 
 ## Profiles
 

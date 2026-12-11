@@ -28,6 +28,7 @@ import {
   LaundryTimeline,
   PrimaryButton,
   SecondaryButton,
+  fieldClass,
   money,
 } from "./ui";
 
@@ -590,7 +591,7 @@ export function LaundryWorkspace({ session, onUnlocked }: { session: CashierSess
       <p className="text-sm font-medium">{nextActionCopy(garment.stage, scan?.allowed_targets ?? [], scan?.message ?? "")}</p>
       <label className="block text-xs font-semibold uppercase tracking-wide text-charcoal/55">
         Reason
-        <input className="mt-1 min-h-12 w-full rounded-xl border border-zinc-200 px-3" value={reason} onChange={(event) => setReason(event.target.value)} />
+        <input className={`mt-1 ${fieldClass}`} value={reason} onChange={(event) => setReason(event.target.value)} />
       </label>
       <div className="flex flex-wrap gap-2">
         {(panel === "sorting" ? scan?.allowed_targets.filter((item) => item === "SORTING") : scan?.allowed_targets)?.map((target) => (
@@ -657,7 +658,7 @@ export function LaundryWorkspace({ session, onUnlocked }: { session: CashierSess
         <div className="space-y-2">
           <p className="text-lg font-semibold">Expected: {progress.expected} | Scanned: {progress.scanned} | Remaining: {progress.remaining}</p>
           <label className="text-xs font-semibold uppercase tracking-wide text-charcoal/55">Bag code
-            <input className="mt-1 min-h-12 w-full rounded-xl border px-3" value={bagCode} onChange={(event) => setBagCode(event.target.value)} />
+            <input className={`mt-1 ${fieldClass}`} value={bagCode} onChange={(event) => setBagCode(event.target.value)} />
           </label>
           <div className="flex flex-wrap gap-2">
             <PrimaryButton disabled={busy} onClick={() => void packScan()}>Scan into order</PrimaryButton>
@@ -685,10 +686,10 @@ export function LaundryWorkspace({ session, onUnlocked }: { session: CashierSess
             </SelectControl>
           </label>
           <label className="text-xs font-semibold uppercase tracking-wide text-charcoal/55">Measured load
-            <input aria-label="Measured load grams" className="mt-1 min-h-12 w-full rounded-xl border px-3" value={loadWeight} onChange={(event) => setLoadWeight(event.target.value)} />
+            <input aria-label="Measured load grams" className={`mt-1 ${fieldClass}`} value={loadWeight} onChange={(event) => setLoadWeight(event.target.value)} />
           </label>
           <label className="text-xs font-semibold uppercase tracking-wide text-charcoal/55">Cycle code
-            <input className="mt-1 min-h-12 w-full rounded-xl border px-3" value={cycleCode} onChange={(event) => setCycleCode(event.target.value)} />
+            <input className={`mt-1 ${fieldClass}`} value={cycleCode} onChange={(event) => setCycleCode(event.target.value)} />
           </label>
           <PrimaryButton disabled={busy} onClick={() => void startCycle()}>Start cycle</PrimaryButton>
         </div>
@@ -909,7 +910,7 @@ export function LaundryWorkspace({ session, onUnlocked }: { session: CashierSess
           <p className="mt-2 text-sm text-zinc-600">Services, workflows, stations, machines, quality, and tags open from the Settings gear. They stay read-only on this register.</p>
           <button
             type="button"
-            className="mt-4 box-border inline-flex h-12 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-white transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="mt-4 box-border inline-flex h-11 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-white transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             onClick={() => {
               const base = `${window.location.pathname}${window.location.search}`;
               window.history.pushState({ posView: "settings", section: "laundry-workflows" }, "", `${base}#/settings/laundry-workflows`);

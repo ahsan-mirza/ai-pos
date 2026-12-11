@@ -91,8 +91,8 @@ export function TableSeatGraphic({
   );
 }
 
-/** Fixed floor-card height. Status changes color, not this box. */
-const CARD_HEIGHT = "h-[7.5rem]";
+/** Fixed floor-card height. Status changes color, not this box. Extra room for the order-number chip. */
+const CARD_HEIGHT = "h-[8.25rem]";
 export function TableGridNode({
   label,
   seats,
@@ -194,11 +194,18 @@ export function TableGridNode({
       <span className="flex h-9 shrink-0 items-center justify-center">
         <TableSeatGraphic seats={seats} tone={tone} shape={shape} size={36} guests={occupied ? Math.max(covers, 1) : 0} />
       </span>
-      <span className="flex min-w-0 shrink-0 flex-col">
+      <span className="flex min-w-0 shrink-0 flex-col gap-0.5">
         <span className="flex h-4 min-w-0 items-center gap-1">
           <span className="min-w-0 truncate text-sm font-bold leading-4">{title}</span>
-          {orderRef ? <span className="shrink-0 whitespace-nowrap text-[0.625rem] font-semibold leading-4">{orderRef}</span> : null}
         </span>
+        {orderRef ? (
+          <span
+            className="inline-flex max-w-full shrink-0 self-start items-center rounded-md bg-[var(--table-tone-ink)]/12 px-1.5 py-0.5 text-[0.75rem] font-bold tabular-nums leading-none text-[var(--table-tone-ink)]"
+            title={`Order ${orderRef} — shown on kitchen and waiting displays`}
+          >
+            {orderRef}
+          </span>
+        ) : null}
         <span
           className="block h-4 min-w-0 truncate text-[0.6875rem] font-medium leading-4"
           style={{ color: "var(--table-card-muted)" }}

@@ -47,15 +47,15 @@ export function storeSettingsRail(collapsed: boolean): void {
 export const SETTINGS_ROUTES: readonly SettingsRoute[] = [
   { id: "overview", label: "Settings overview", short: "Overview", description: "Business operations and this register.", group: "business", scope: "business", managed: false, keywords: ["home"] },
   { id: "business-profile", label: "Business profile", short: "Business", description: "Legal name, country, and location. Business type stays with the platform.", group: "business", scope: "business", managed: false, keywords: ["legal", "address", "logo", "hours", "contact"] },
-  { id: "currency", label: "Finance and currency", short: "Finance", description: "Business currency, exchange rates, and conversion estimates.", group: "business", scope: "business", managed: false, keywords: ["exchange", "rate", "money", "decimal"] },
-  { id: "tax", label: "Tax and invoicing", short: "Tax & invoices", description: "VAT registration, tax-inclusive prices, and invoice identity.", group: "business", scope: "branch", managed: true, keywords: ["vat", "trn", "invoice", "branch tax"] },
-  { id: "sales", label: "Sales and POS rules", short: "Sales rules", description: "Till rules, returns, and discounts.", group: "business", scope: "business", managed: true, keywords: ["till", "refund", "discount", "checkout"] },
-  { id: "catalogue", label: "Products and inventory", short: "Products", description: "Catalogue, units, stock rules, and profile-specific items.", group: "business", scope: "business", managed: true, keywords: ["sku", "barcode", "expiry", "fefo", "weighed", "garment"] },
-  { id: "customers", label: "Customers and loyalty", short: "Customers", description: "Customer rules and loyalty, when this business uses them.", group: "business", scope: "business", managed: true, keywords: ["loyalty", "points", "credit"] },
-  { id: "export", label: "Export data", short: "Export", description: "Download the latest sales and customer lists this sign-in may see.", group: "business", scope: "branch", managed: false, reports: true, profiles: ["restaurant", "cafe", "quick_service"], keywords: ["download", "json", "bills", "backup"] },
-  { id: "staff", label: "Staff and permissions", short: "Staff & access", description: "Staff on this register and the roles they can be granted.", group: "business", scope: "branch", managed: false, staff: true, keywords: ["pin", "role", "cashier"] },
-  { id: "modules", label: "Modules and add-ons", short: "Modules", description: "Modules this business has turned on.", group: "business", scope: "business", managed: true, keywords: ["addon", "subscription", "entitlement"] },
-  { id: "workflows", label: "Workflows and operations", short: "Workflows", description: "Operating rules. Laundry production lives in its own pages.", group: "business", scope: "business", managed: true, keywords: ["approval", "workflow"] },
+  { id: "currency", label: "Finance & currency", short: "Finance", description: "Business currency, exchange rates, and conversion settings.", group: "business", scope: "business", managed: false, keywords: ["exchange", "rate", "money", "decimal"] },
+  { id: "tax", label: "Tax & invoicing", short: "Tax & invoices", description: "Tax registration, tax-inclusive pricing and invoice settings.", group: "business", scope: "business", managed: false, keywords: ["vat", "trn", "invoice", "branch tax", "gst"] },
+  { id: "sales", label: "Sales & POS rules", short: "Sales rules", description: "Discounts, returns, tips and checkout rules from Business Pro.", group: "business", scope: "business", managed: true, keywords: ["till", "refund", "discount", "checkout", "tips", "void"] },
+  { id: "catalogue", label: "Products & inventory", short: "Products", description: "Catalogue, units, stock rules and profile-specific settings.", group: "business", scope: "business", managed: true, keywords: ["sku", "barcode", "expiry", "fefo", "weighed", "garment", "recipes"] },
+  { id: "customers", label: "Customers & loyalty", short: "Customers", description: "Customer records, loyalty, credit and groups from Business Pro.", group: "business", scope: "business", managed: true, keywords: ["loyalty", "points", "credit", "tiers", "groups"] },
+  { id: "export", label: "Export data", short: "Export", description: "Download authorized sales and customer lists as JSON.", group: "business", scope: "branch", managed: false, reports: true, profiles: ["restaurant", "cafe", "quick_service"], keywords: ["download", "json", "bills", "backup"] },
+  { id: "staff", label: "Staff & permissions", short: "Staff & access", description: "Register staff, grantable roles and PIN provisioning.", group: "business", scope: "branch", managed: false, staff: true, keywords: ["pin", "role", "cashier", "permissions"] },
+  { id: "modules", label: "Modules & add-ons", short: "Modules", description: "Enable and manage business modules, add-ons and plan features.", group: "business", scope: "business", managed: true, keywords: ["addon", "subscription", "entitlement"] },
+  { id: "workflows", label: "Workflows & operations", short: "Workflows", description: "Operating rules. Laundry production lives in its own pages.", group: "business", scope: "business", managed: true, keywords: ["approval", "workflow"] },
   { id: "laundry-services", label: "Laundry services", short: "Services", description: "Service catalogue, piece and kilogram pricing.", group: "business", scope: "business", managed: true, profiles: ["laundry"], keywords: ["garment", "kg", "service"] },
   { id: "laundry-workflows", label: "Laundry workflows", short: "Laundry flow", description: "Workflow templates and tracking mode.", group: "business", scope: "business", managed: true, profiles: ["laundry"], keywords: ["stages", "tracking", "express"] },
   { id: "laundry-stations", label: "Production stations", short: "Production", description: "Stations this role can open.", group: "business", scope: "branch", managed: true, profiles: ["laundry"], keywords: ["intake", "packing", "ready"] },
@@ -63,21 +63,50 @@ export const SETTINGS_ROUTES: readonly SettingsRoute[] = [
   { id: "laundry-quality", label: "Quality rules", short: "Quality", description: "Inspection checks recorded on the floor.", group: "business", scope: "business", managed: true, profiles: ["laundry"], keywords: ["stain", "rework", "inspector"] },
   { id: "laundry-tags", label: "Tags and labels", short: "Tags", description: "Tags issued when the server accepts an order.", group: "business", scope: "business", managed: true, profiles: ["laundry"], keywords: ["tag", "reprint"] },
   { id: "integrations", label: "Integrations", short: "Integrations", description: "Payment and accounting connections. Secrets stay off this register.", group: "business", scope: "business", managed: true, keywords: ["api", "erp", "payment"] },
-  { id: "notifications", label: "Notifications", short: "Alerts", description: "Business alerts. This register does not edit the policy.", group: "business", scope: "business", managed: true, keywords: ["alert", "stock alert"] },
+  { id: "notifications", label: "Alerts & notifications", short: "Alerts", description: "Channels, customer message events and FEFO thresholds from Business Pro.", group: "business", scope: "business", managed: true, keywords: ["alert", "stock alert", "notifications", "whatsapp", "sms", "email"] },
   { id: "audit", label: "Audit trail", short: "Audit trail", description: "Who last changed business settings. The trail is read-only.", group: "business", scope: "business", managed: true, keywords: ["history", "actor"] },
-  { id: "terminal", label: "Register and terminal", short: "Register", description: "This terminal, its branch, and activation.", group: "system", scope: "register", managed: false, keywords: ["activation", "device", "terminal"] },
-  { id: "hardware", label: "Receipt Printer & Cash Drawer", short: "Printer & drawer", description: "Receipt printer and the cash drawer connected through it, plus the scale on this register.", group: "system", scope: "register", managed: false, keywords: ["printer", "drawer", "scale", "scanner"] },
-  { id: "connectivity", label: "Connectivity and offline", short: "Connectivity", description: "Whether this register can reach the API.", group: "system", scope: "register", managed: false, keywords: ["offline", "online", "api"] },
-  { id: "security", label: "Security and session", short: "Security", description: "Lock and the local session. Policies stay central.", group: "system", scope: "register", managed: true, keywords: ["lock", "pin", "session"] },
-  { id: "appearance", label: "Appearance and language", short: "Appearance", description: "Accent, theme, and checkout density on this register.", group: "system", scope: "register", managed: false, keywords: ["theme", "dark", "language", "density"] },
-  { id: "keyboard", label: "Keyboard and shortcuts", short: "Shortcuts", description: "The touch keyboard on this register.", group: "system", scope: "register", managed: false, keywords: ["shortcut", "touch"] },
-  { id: "sync", label: "Sync and local data", short: "Sync & data", description: "Queue health published by the open page.", group: "system", scope: "register", managed: false, keywords: ["queue", "pending", "conflict"] },
-  { id: "updates", label: "Updates and downloads", short: "Updates", description: "The POS version on this register.", group: "system", scope: "register", managed: false, keywords: ["version", "installer"] },
-  { id: "diagnostics", label: "Diagnostics and logs", short: "Diagnostics", description: "Reachability of business settings. No secrets are shown.", group: "system", scope: "register", managed: false, keywords: ["health", "error"] },
+  { id: "terminal", label: "Register & terminal", short: "Register", description: "This terminal, its branch, and activation.", group: "system", scope: "register", managed: false, keywords: ["activation", "device", "terminal"] },
+  {
+    id: "connectivity",
+    label: "Connectivity & offline",
+    short: "Connectivity",
+    description: "Network, printer and drawer, offline operation, synchronization, and local diagnostics on this register.",
+    group: "system",
+    scope: "register",
+    managed: false,
+    keywords: ["offline", "online", "api", "printer", "drawer", "scale", "scanner", "sync", "queue", "pending", "conflict", "diagnostics", "network", "storage"],
+  },
+  { id: "security", label: "Security & session", short: "Security", description: "Active session, register unlock rules, and read-only policy posture. Lock stays in the outer sidebar.", group: "system", scope: "register", managed: true, keywords: ["lock", "pin", "session", "2fa", "auth"] },
+  { id: "appearance", label: "Appearance & language", short: "Appearance", description: "Accent, theme, and checkout density on this register.", group: "system", scope: "register", managed: false, keywords: ["theme", "dark", "language", "density"] },
+  { id: "keyboard", label: "Keyboard & shortcuts", short: "Shortcuts", description: "Touch keyboard status and built-in shortcut reference. Shortcut editing is not available.", group: "system", scope: "register", managed: false, keywords: ["shortcut", "touch", "barcode", "scanner", "keypad"] },
+  { id: "updates", label: "Updates", short: "Updates", description: "Check for updates, review release metadata, and see platform update policy for this register.", group: "system", scope: "register", managed: false, keywords: ["version", "installer", "downloads", "release", "checksum"] },
 ];
 
-const ALIASES: Record<string, string> = {
-  receipts: "hardware",
+/** Overview cards skip the Overview entry itself. */
+export function settingsNavigationEntries(routes: readonly SettingsRoute[]): SettingsRoute[] {
+  return routes.filter((item) => item.id !== "overview");
+}
+
+/** In-page tabs on Connectivity & Offline. */
+export type ConnectivityTab = "overview" | "network" | "printer" | "offline" | "sync" | "data";
+
+export const CONNECTIVITY_TABS: readonly { id: ConnectivityTab; label: string }[] = [
+  { id: "overview", label: "Overview" },
+  { id: "network", label: "Network" },
+  { id: "printer", label: "Printer & Drawer" },
+  { id: "offline", label: "Offline Mode" },
+  { id: "sync", label: "Synchronization" },
+  { id: "data", label: "Data & Diagnostics" },
+];
+
+const CONNECTIVITY_TAB_IDS = new Set<string>(CONNECTIVITY_TABS.map((tab) => tab.id));
+
+/** Old sidebar sections now open Connectivity on a specific tab. */
+const SECTION_ALIASES: Record<string, string> = {
+  receipts: "connectivity",
+  hardware: "connectivity",
+  sync: "connectivity",
+  diagnostics: "connectivity",
   "till-rules": "sales",
   "branch-tax": "tax",
   vat: "tax",
@@ -94,20 +123,50 @@ const ALIASES: Record<string, string> = {
   exports: "export",
 };
 
+const TAB_ALIASES: Record<string, ConnectivityTab> = {
+  receipts: "printer",
+  hardware: "printer",
+  sync: "sync",
+  diagnostics: "data",
+};
+
 const KNOWN = new Set(SETTINGS_ROUTES.map((item) => item.id));
 
+function hashParts(hash: string): { path: string; query: string } {
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+  const [path = "", query = ""] = raw.split("?");
+  return { path, query };
+}
+
 export function settingsSection(hash: string): string {
-  const path = (hash.startsWith("#") ? hash.slice(1) : hash).split("?")[0] ?? "";
+  const { path } = hashParts(hash);
   if (path === "/settings" || path === "/settings/") return "overview";
   if (!path.startsWith("/settings/")) return "overview";
   const raw = path.slice("/settings/".length);
-  const id = ALIASES[raw] ?? raw;
+  const id = SECTION_ALIASES[raw] ?? raw;
   return KNOWN.has(id) ? id : "overview";
 }
 
-export function settingsLocation(id: string): string {
-  if (id === "overview") return "#/settings";
-  return `#/settings/${KNOWN.has(id) ? id : "overview"}`;
+/** Active Connectivity tab from `#/settings/connectivity?tab=printer` or legacy `#/settings/hardware`. */
+export function connectivityTab(hash: string): ConnectivityTab {
+  const { path, query } = hashParts(hash);
+  const section = path.startsWith("/settings/") ? path.slice("/settings/".length) : "";
+  if (TAB_ALIASES[section]) return TAB_ALIASES[section];
+  const params = new URLSearchParams(query);
+  const tab = params.get("tab") ?? "";
+  if (CONNECTIVITY_TAB_IDS.has(tab)) return tab as ConnectivityTab;
+  return "overview";
+}
+
+export function settingsLocation(id: string, tab?: ConnectivityTab): string {
+  const mapped = SECTION_ALIASES[id] ?? id;
+  if (mapped === "overview") return "#/settings";
+  if (!KNOWN.has(mapped)) return "#/settings";
+  if (mapped === "connectivity") {
+    const next = tab ?? TAB_ALIASES[id] ?? "overview";
+    return next === "overview" ? "#/settings/connectivity" : `#/settings/connectivity?tab=${next}`;
+  }
+  return `#/settings/${mapped}`;
 }
 
 export function visibleSettings(profile: string, staff: boolean, reports = false): SettingsRoute[] {

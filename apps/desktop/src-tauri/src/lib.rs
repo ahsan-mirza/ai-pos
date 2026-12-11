@@ -1558,6 +1558,15 @@ async fn check_app_update(
 }
 
 #[tauri::command]
+async fn check_app_update_status(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<updates::UpdateCheckReport, String> {
+    let config = state.config.clone();
+    Ok(updates::check_status(&config, &app.package_info().version.to_string()).await)
+}
+
+#[tauri::command]
 async fn install_app_update(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
@@ -2053,6 +2062,30 @@ async fn connectivity_status(
         connectivity::EndpointKind::Invalid => "invalid",
         connectivity::EndpointKind::Unactivated => "unactivated",
     };
+    // Production builds pointed at loopback are misconfigured — never report Online.
+    let loopback_release = matches!(kind, connectivity::EndpointKind::Insecure)
+        && !cfg!(debug_assertions)
+        && {
+            let host = state
+                .config
+                .api_base_url
+                .split("://")
+                .nth(1)
+                .unwrap_or("")
+                .split(['/', ':', '?'])
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            host == "localhost" || host == "127.0.0.1" || host == "::1"
+        };
+    if loopback_release {
+        return Ok(ConnectivityStatus {
+            state: "offline".into(),
+            kind: kind_name.into(),
+            server: state.config.api_base_url.clone(),
+            message: "This production build is pointed at a loopback API address. Re-activate the register. Local POS operations remain available.".into(),
+        });
+    }
     Ok(ConnectivityStatus {
         state: state_name.into(),
         kind: kind_name.into(),
@@ -2061,6 +2094,150 @@ async fn connectivity_status(
             RegisterProbe::Revoked(detail) => detail.clone(),
             _ => connectivity::link_message(link, kind).into(),
         },
+    })
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StorageStats {
+    database_bytes: u64,
+    database_budget_bytes: u64,
+    available_bytes: u64,
+    cache_bytes: u64,
+}
+
+fn register_data_dir(state: &AppState) -> PathBuf {
+    state
+        .terminal_path
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .to_path_buf()
+}
+
+fn register_database_path(state: &AppState) -> PathBuf {
+    register_data_dir(state).join("ai-pos.db")
+}
+
+#[tauri::command]
+fn storage_stats(state: tauri::State<AppState>) -> Result<StorageStats, String> {
+    let database = register_database_path(&state);
+    let database_bytes = std::fs::metadata(&database)
+        .map(|meta| meta.len())
+        .unwrap_or(0);
+    let cache_bytes = media_cache::cache_bytes(&state.media_dir);
+    let available_bytes = {
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            let dir = register_data_dir(&state);
+            let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+            let mut free_bytes: u64 = 0;
+            let mut total_bytes: u64 = 0;
+            let ok = unsafe {
+                windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+                    wide.as_ptr(),
+                    &mut free_bytes,
+                    &mut total_bytes,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok != 0 {
+                free_bytes
+            } else {
+                0
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            0u64
+        }
+    };
+    Ok(StorageStats {
+        database_bytes,
+        database_budget_bytes: 10 * 1024 * 1024 * 1024,
+        available_bytes,
+        cache_bytes,
+    })
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CacheClearResult {
+    removed: usize,
+    message: String,
+}
+
+#[tauri::command]
+fn clear_disposable_cache(state: tauri::State<AppState>) -> Result<CacheClearResult, String> {
+    let removed = media_cache::clear_disposable(&state.media_dir)?;
+    Ok(CacheClearResult {
+        message: if removed == 0 {
+            "No disposable media cache files to clear. Sync queues and operational data were not touched.".into()
+        } else {
+            format!("Cleared {removed} disposable media cache file(s). Sync queues and operational data were not touched.")
+        },
+        removed,
+    })
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiagnosticsExport {
+    path: String,
+}
+
+#[tauri::command]
+fn export_register_diagnostics(state: tauri::State<AppState>) -> Result<DiagnosticsExport, String> {
+    let directory = register_data_dir(&state);
+    let pending = state.db.pending_count().unwrap_or(0);
+    let rejected = crate::sync_center::rejected_count(&state.db).unwrap_or(0);
+    let conflicts = crate::sync_center::conflict_count(&state.db).unwrap_or(0);
+    let kind = connectivity::endpoint_kind(&state.config.api_base_url, !cfg!(debug_assertions));
+    let kind_name = match kind {
+        connectivity::EndpointKind::Https => "https",
+        connectivity::EndpointKind::Development => "development",
+        connectivity::EndpointKind::Insecure => "insecure",
+        connectivity::EndpointKind::Invalid => "invalid",
+        connectivity::EndpointKind::Unactivated => "unactivated",
+    };
+    let host = state
+        .config
+        .api_base_url
+        .split("://")
+        .nth(1)
+        .unwrap_or("")
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let generated_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let report = serde_json::json!({
+        "generated_at_unix": generated_at,
+        "app_version": env!("CARGO_PKG_VERSION"),
+        "activated": state.terminal.activated,
+        "activation_source": state.terminal.source,
+        "register_code": state.terminal.register_code,
+        "store_id": state.terminal.store_id,
+        "api_endpoint_kind": kind_name,
+        "api_host": host,
+        "pending_batches": pending,
+        "rejected_batches": rejected,
+        "conflict_batches": conflicts,
+        "database_bytes": std::fs::metadata(register_database_path(&state)).map(|meta| meta.len()).unwrap_or(0),
+        "cache_bytes": media_cache::cache_bytes(&state.media_dir),
+        "secrets_included": false,
+    });
+    let path = directory.join("register-diagnostics.json");
+    std::fs::write(
+        &path,
+        serde_json::to_vec_pretty(&report).map_err(|err| err.to_string())?,
+    )
+    .map_err(|err| format!("Unable to write diagnostics: {err}"))?;
+    Ok(DiagnosticsExport {
+        path: path.display().to_string(),
     })
 }
 
@@ -2388,6 +2565,9 @@ pub fn run() {
             erp::list_bluetooth_printers,
             erp::list_serial_ports,
             connectivity_status,
+            storage_stats,
+            clear_disposable_cache,
+            export_register_diagnostics,
             save_local_expense,
             list_local_expenses,
             remember_petty_balance,
@@ -2441,9 +2621,11 @@ pub fn run() {
             zoom::acceptance_zoom_report,
             restaurant::restaurant_request,
             retail::retail_request,
+            retail::retail_audit_export,
             retail::retail_upload,
             retail::retail_workbook,
             check_app_update,
+            check_app_update_status,
             install_app_update
         ])
         .run(tauri::generate_context!())

@@ -54,7 +54,15 @@ export function CustomerDisplay() {
   return (
     <main className="grid min-h-screen grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] gap-6 bg-charcoal p-8 font-sans text-white">
       <section className="flex min-h-0 flex-col rounded-[1.75rem] bg-white/5 p-8">
-        <p className="text-sm font-semibold uppercase tracking-[0.18em] text-white/50">{state.storeName}</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm font-semibold uppercase tracking-[0.18em] text-white/50">{state.storeName}</p>
+          {state.orderNumber != null ? (
+            <span className="inline-flex items-center gap-2 rounded-full bg-orange-500 px-4 py-2 text-2xl font-bold tabular-nums text-white" title="Your order number">
+              #{state.orderNumber}
+              {state.kitchenStatus ? <span className="text-sm font-semibold opacity-90">{state.kitchenStatus}</span> : null}
+            </span>
+          ) : null}
+        </div>
         <ul className="mt-6 flex-1 space-y-4 overflow-y-auto">
           {state.lines.map((line, index) => (
             <li key={`${line.name}-${index}`} className="flex items-baseline justify-between gap-6 text-2xl">

@@ -359,7 +359,7 @@ export function InventoryPage() {
               <button
                 type="button"
                 onClick={() => setImporting(true)}
-                className={`inline-flex items-center justify-center gap-2 rounded-full border border-charcoal/15 bg-white px-6 py-2.5 text-sm font-medium text-charcoal ${actionHoverClass("neutral")}`}
+                className={`box-border inline-flex h-11 items-center justify-center gap-2 rounded-full border border-charcoal/15 bg-white px-6 text-sm font-medium text-charcoal ${actionHoverClass("neutral")}`}
               >
                 <Upload size={16} aria-hidden="true" /> Import purchases
               </button>

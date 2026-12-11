@@ -5,7 +5,8 @@ import type { CartLine } from "../cart";
 import { OrderRequestError, call, ordersApi, queueOfflineOrder } from "../../orders/ordersClient";
 
 export type OrderMode = "dine_in" | "takeaway" | "delivery";
-export type KitchenStatus = "PENDING" | "SENT_TO_KDS" | "SERVED" | "VOIDED";
+/** Local ticket badges. PREPARING/READY mirror live KDS `ORDER_STATUS_CHANGED` without a second order model. */
+export type KitchenStatus = "PENDING" | "SENT_TO_KDS" | "PREPARING" | "READY" | "SERVED" | "VOIDED";
 export type SessionStatus = "OPEN" | "BILL_PRINTED" | "CLOSED";
 
 export interface SessionItem {
@@ -335,7 +336,7 @@ export function occupyAreas(areas: DiningArea[], sessions: TableSession[]): Dini
       const cents = session.items
         .filter((item) => item.kitchen_status !== "VOIDED")
         .reduce((sum, item) => sum + item.unit_price_cents * item.quantity, 0);
-      const sent = session.items.some((item) => item.kitchen_status === "SENT_TO_KDS" || item.kitchen_status === "SERVED");
+      const sent = session.items.some((item) => item.kitchen_status !== "PENDING" && item.kitchen_status !== "VOIDED");
       const status: TableStatus = session.status === "BILL_PRINTED" ? "bill" : sent ? "ordered" : "seated";
       return {
         ...table,

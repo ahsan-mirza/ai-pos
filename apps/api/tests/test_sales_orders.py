@@ -316,6 +316,26 @@ def test_a_customer_reason_is_kept_apart_from_a_partial_cancel(client) -> None:
     assert by_code["entry_mistake"]["cancelled_value_cents"] == 6 * 1500
 
 
+def test_register_pin_can_read_cancellations_report(client) -> None:
+    """Void & waste on the till uses a pos-scoped unlock token, not a portal session."""
+    seed(client)
+    pin = client.post(
+        "/api/v1/auth/login-pin",
+        json={"username": "admin", "pin": "2468"},
+        headers={"X-Api-Key": "test-api-key-value"},
+    )
+    assert pin.status_code == 200, pin.text
+    assert pin.json()["scope"] == "pos"
+    today = date.today()
+    report = client.get(
+        "/api/v1/reports/cancellations",
+        headers={"Authorization": f"Bearer {pin.json()['access_token']}"},
+        params={"from": (today - timedelta(days=1)).isoformat(), "to": (today + timedelta(days=1)).isoformat()},
+    )
+    assert report.status_code == 200, report.text
+    assert "rows" in report.json()
+
+
 def test_register_saves_an_order_for_its_cashier(client) -> None:
     seed(client)
     headers, admin_id = admin(client)

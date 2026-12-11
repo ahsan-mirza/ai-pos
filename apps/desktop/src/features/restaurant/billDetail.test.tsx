@@ -52,8 +52,10 @@ describe("bill detail", () => {
     expect(html).toContain("Regular Portion - Oat milk");
     expect(html).toContain(formatMoney(3000, "AED"));
     expect(html).toContain("VAT (5%)");
-    expect(html).toContain("Print Invoice");
-    expect(html).toContain("Customer credit");
+    expect(html).toContain("Print Bill");
+    expect(html).toContain("Refund");
+    expect(html).toContain("More Actions");
+    expect(html).toContain("Completed");
     expect(html).not.toContain("1500");
   });
 });

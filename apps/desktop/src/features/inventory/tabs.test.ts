@@ -38,6 +38,7 @@ describe("inventory workspace tabs", () => {
       "expiry",
       "replenishment",
       "counts",
+      "adjustments",
       "purchase-orders",
       "transfers",
     ]);
@@ -65,6 +66,23 @@ describe("inventory workspace tabs", () => {
     }
   });
 
+  it("shows modifiers only when menu_modifiers is enabled on food profiles", () => {
+    for (const profile of [BusinessProfile.Restaurant, BusinessProfile.Cafe, BusinessProfile.QuickService]) {
+      expect(ids(profile, [Capability.MenuModifiers])).toContain("modifiers");
+      expect(ids(profile)).not.toContain("modifiers");
+    }
+    expect(ids(BusinessProfile.Grocery, [Capability.MenuModifiers])).not.toContain("modifiers");
+    expect(ids(BusinessProfile.ElectronicsWholesale, [Capability.MenuModifiers])).not.toContain("modifiers");
+  });
+
+  it("shows recipes only when recipes is enabled on food profiles", () => {
+    for (const profile of [BusinessProfile.Restaurant, BusinessProfile.Cafe, BusinessProfile.QuickService]) {
+      expect(ids(profile, [Capability.Recipes])).toContain("recipes");
+      expect(ids(profile)).not.toContain("recipes");
+    }
+    expect(ids(BusinessProfile.Grocery, [Capability.Recipes])).not.toContain("recipes");
+  });
+
   it("keeps pharmacy on the lot lifecycle and off generic batch tools", () => {
     const tabs = ids(BusinessProfile.Pharmacy, [Capability.Fefo, Capability.PharmacyCatalog, Capability.SerialTracking]);
     expect(tabs).toEqual([
@@ -88,6 +106,6 @@ describe("inventory workspace tabs", () => {
       new Set([Capability.Fefo]),
       [Permission.InventoryAdjustStock],
     ).map((tab) => tab.id);
-    expect(stockOnly).toEqual(["counts"]);
+    expect(stockOnly).toEqual(["counts", "adjustments"]);
   });
 });

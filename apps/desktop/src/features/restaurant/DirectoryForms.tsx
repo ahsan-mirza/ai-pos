@@ -265,7 +265,7 @@ export function CustomerFormModal({
               type="button"
               aria-pressed={customerType === option.value}
               onClick={() => setCustomerType(option.value)}
-              className={`h-10 rounded-full px-4 text-sm font-semibold ${customerType === option.value ? "bg-accent text-white" : "text-zinc-600 dark:text-zinc-300"}`}
+              className={`box-border inline-flex h-11 items-center rounded-full px-4 text-sm font-semibold ${customerType === option.value ? "bg-accent text-white" : "text-zinc-600 dark:text-zinc-300"}`}
             >
               {option.label}
             </button>

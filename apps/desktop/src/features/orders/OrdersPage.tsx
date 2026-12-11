@@ -19,11 +19,10 @@ import {
   type ServiceType,
 } from "@ai-pos/shared-types";
 import { FloorTableCard, serviceOf } from "../../components/FloorTableCard";
-import { FloorBoard, aggregateService, formatSeatedDuration, KITCHEN_LABEL as floorKitchenLabel, tableDisplayNumber } from "@ai-pos/ui";
-import { ChefHat, CreditCard, Merge, Minus, MoveRight, Plus, Receipt, Search, Send, Split, Trash2, Users, UtensilsCrossed, X } from "lucide-react";
+import { FloorBoard, formatSeatedDuration, tableDisplayNumber } from "@ai-pos/ui";
+import { CreditCard, Minus, Plus, Send, Trash2, Users, UtensilsCrossed, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { ManagerApprovalModal } from "../../components/ManagerApprovalModal";
-import { DrawerHeader } from "../../components/shell/Drawer";
 import { PageFrame } from "../../components/shell/RegisterShell";
 import { useDrawerHold, useShell } from "../../components/shell/ShellContext";
 import { ui } from "../../components/shell/tokens";
@@ -47,24 +46,19 @@ import { clearTableSessions } from "../checkout/fnb/tableSessions";
 import { presentOrderLines, type PresentedLine } from "./tableQuantity";
 import { listenForTableEvents } from "./tableSync";
 import { startSettlement } from "./settlement";
+import { OrderItemSearch } from "./OrderItemSearch";
+import { OrderTotalsPanel } from "./OrderTotalsPanel";
+import { OrdersTablesHeader } from "./OrdersTablesHeader";
+import { minutesSince, orderKitchenLabel, serviceTypeLabel, tabKitchen } from "./orderMetrics";
+import { TableActionToolbar } from "./TableActionToolbar";
+import { TableClearConfirmation } from "./TableClearConfirmation";
+import { TableDetailsHeader } from "./TableDetailsHeader";
+import { TableSeatSelector } from "./TableSeatSelector";
+import { TableStatusLegend } from "./TableStatusLegend";
+import { UnassignedOrderCard } from "./UnassignedOrderCard";
+import { UnassignedOrdersSection } from "./UnassignedOrdersSection";
 
 const POLL_MS = 3000;
-
-/** A tab is ready only when every sent line is ready. One finished plate while another is cooking stays partial. */
-function tabKitchen(order: Order): string | null {
-  const live = order.items.filter((item) => item.voided_at === null);
-  const sent = live.filter((item) => item.sent_at !== null || item.kitchen_status);
-  if (sent.length === 0) return null;
-  const kitchen = aggregateService({
-    sent: sent.length,
-    marks: sent.map((item) => item.kitchen_status ?? ""),
-    paid: 0,
-    unpaid: 0,
-    billRequested: false,
-    hasItems: true,
-  }).kitchen;
-  return floorKitchenLabel[kitchen] || null;
-}
 
 function itemStatus(item: OrderItem): string {
   if (item.voided_at) return "Cancelled";
@@ -73,21 +67,6 @@ function itemStatus(item: OrderItem): string {
   if (item.kitchen_status === "preparing") return "Preparing";
   if (item.kitchen_status === "ready") return "Ready";
   if (item.kitchen_status === "bumped") return "Served";
-  return "Sent to kitchen";
-}
-
-function orderKitchenLabel(order: Order): string {
-  const live = order.items.filter((item) => item.voided_at === null);
-  if (live.length === 0) return "New";
-  const sent = live.filter((item) => item.sent_at !== null);
-  if (sent.length === 0) return "New";
-  const served = sent.filter((item) => item.kitchen_status === "bumped").length;
-  const ready = sent.filter((item) => item.kitchen_status === "ready" || item.kitchen_status === "bumped").length;
-  const preparing = sent.filter((item) => item.kitchen_status === "preparing").length;
-  if (served === sent.length) return "Served";
-  if (ready === sent.length) return "Ready";
-  if (ready > 0 || (preparing > 0 && sent.length > preparing)) return "Partially ready";
-  if (preparing > 0) return "Preparing";
   return "Sent to kitchen";
 }
 
@@ -116,10 +95,6 @@ function handoffLabel(service: ServiceType): string {
   if (service === "TAKEAWAY") return "Picked up";
   if (service === "DELIVERY") return "Dispatched";
   return "Served";
-}
-
-function minutesSince(iso: string | null): number {
-  return iso ? Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60_000)) : 0;
 }
 
 function GuestCountModal({
@@ -715,20 +690,20 @@ export function OrdersPage({ session }: { session: CashierSession }) {
             </div>
           ) : (
             <>
-              <DrawerHeader title={selected.table_label ? `Table ${tableDisplayNumber(selected.table_label)}` : selected.name || `Tab #${selected.number}`} count={`#${selected.number}`}>
-                <button type="button" aria-label="Close order" onClick={() => { setSelectedId(null); setAdding(false); }} className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-zinc-100 dark:hover:bg-white/10">
-                  <X size={18} aria-hidden="true" />
-                </button>
-              </DrawerHeader>
+              <TableDetailsHeader
+                title={selected.table_label ? `Table ${tableDisplayNumber(selected.table_label)}` : selected.name || `Tab #${selected.number}`}
+                orderNumber={selected.number}
+                displayTag={selected.display_tag}
+                occupied={Boolean(selected.table_id)}
+                covers={selected.covers}
+                seats={floor?.areas.flatMap((area) => area.tables).find((table) => table.id === selected.table_id)?.seats}
+                durationLabel={formatSeatedDuration(minutesSince(selected.opened_at))}
+                kitchenLabel={orderKitchenLabel(selected)}
+                onClose={() => { setSelectedId(null); setAdding(false); }}
+              />
               <div className="custom-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  {selected.table_id ? <span className="rounded-full bg-violet-100 px-2 py-0.5 font-semibold text-violet-800 dark:bg-violet-500/20 dark:text-violet-200">Occupied</span> : null}
                   {sectionName ? <span className="text-zinc-500 dark:text-white/50">{sectionName}</span> : null}
-                  <span className="inline-flex items-center gap-1 text-zinc-500 dark:text-white/50"><Users size={13} aria-hidden="true" /> {selected.covers} {selected.covers === 1 ? "guest" : "guests"}</span>
-                  <span className="text-zinc-500 dark:text-white/50">· {formatSeatedDuration(minutesSince(selected.opened_at))}</span>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 font-semibold text-primary">
-                    <ChefHat size={12} aria-hidden="true" /> Kitchen: {orderKitchenLabel(selected)}
-                  </span>
                   {selected.service_type === "DELIVERY" ? (
                     <>
                       <span className="rounded-full bg-sky-100 px-2 py-0.5 font-semibold text-sky-800 dark:bg-sky-500/20 dark:text-sky-100">
@@ -882,30 +857,13 @@ export function OrdersPage({ session }: { session: CashierSession }) {
 
                 {adding ? (
                 <>
-                <div className="flex items-center gap-1.5 text-[0.6875rem] font-semibold">
-                  <span className="text-zinc-500 dark:text-white/50">Seat</span>
-                  {[null, 1, 2, 3, 4, 5, 6].map((value) => (
-                    <button key={value ?? "all"} type="button" aria-pressed={seat === value} onClick={() => setSeat(value)}
-                      className={`h-7 min-w-7 rounded-full px-2 ${seat === value ? "bg-primary text-white" : "bg-zinc-200/70 dark:bg-white/10"}`}>
-                      {value ?? "—"}
-                    </button>
-                  ))}
-                </div>
-                <label className="relative block">
-                  <span className="sr-only">Find a menu item</span>
-                  <Search size={15} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
-                  <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a menu item"
-                    className="h-10 w-full rounded-2xl border border-zinc-200 bg-white pl-9 pr-3 text-sm focus:border-primary focus:outline-none dark:border-white/10 dark:bg-zinc-900/60" />
-                </label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {hits.map((product) => (
-                    <button key={product.id} type="button" disabled={busy} onClick={() => pick(product)}
-                      className="rounded-2xl border border-zinc-200 px-2.5 py-2 text-left text-xs hover:border-primary dark:border-white/10">
-                      <span className="block truncate font-semibold">{product.name}</span>
-                      <span className="block tabular-nums text-zinc-500 dark:text-white/50">{formatMoney(product.price_cents, currency)}</span>
-                    </button>
-                  ))}
-                </div>
+                <TableSeatSelector
+                  seats={floor?.areas.flatMap((area) => area.tables).find((table) => table.id === selected.table_id)?.seats ?? 6}
+                  value={seat}
+                  onChange={setSeat}
+                  allowNone
+                />
+                <OrderItemSearch query={query} onQueryChange={setQuery} hits={hits} currency={currency} busy={busy} onPick={pick} />
                 </>
                 ) : (
                   <p className="text-xs text-zinc-500 dark:text-white/50">
@@ -916,10 +874,7 @@ export function OrdersPage({ session }: { session: CashierSession }) {
                 )}
               </div>
               <div className="shrink-0 space-y-2 border-t border-zinc-200 px-4 py-3 dark:border-white/10">
-                <p className="flex items-baseline justify-between text-sm">
-                  <span className="font-semibold">Open to pay</span>
-                  <span className="text-2xl font-bold tabular-nums text-primary">{formatMoney(selected.open_cents, currency)}</span>
-                </p>
+                <OrderTotalsPanel openCents={selected.open_cents} currency={currency} />
                 <div className="grid grid-cols-2 gap-2">
                   <button type="button" disabled={busy} onClick={() => setAdding(true)} className={`${ui.secondaryAction} h-14 rounded-2xl text-sm`}>
                     <Plus size={16} aria-hidden="true" /> Add More Items
@@ -1054,31 +1009,19 @@ export function OrdersPage({ session }: { session: CashierSession }) {
                     ))}
                   </div>
                 ) : null}
-                <div className="flex gap-2">
-                  {tablesOn ? (
-                    <button type="button" disabled={busy} onClick={() => setMoving(selected)} className={`${ui.secondaryAction} h-12 w-14 shrink-0 flex-col rounded-2xl text-[0.625rem]`}>
-                      <MoveRight size={16} aria-hidden="true" /> Move
-                    </button>
-                  ) : null}
-                  {orders.length > 1 ? (
-                    <button type="button" disabled={busy} onClick={() => setMergeFrom(selected)} className={`${ui.secondaryAction} h-12 w-14 shrink-0 flex-col rounded-2xl text-[0.625rem]`}>
-                      <Merge size={16} aria-hidden="true" /> Merge
-                    </button>
-                  ) : null}
-                  {splitOn ? (
-                    <button type="button" disabled={busy || unpaid.length === 0} onClick={() => setSplitting(true)} className={`${ui.secondaryAction} h-12 w-14 shrink-0 flex-col rounded-2xl text-[0.625rem]`}>
-                      <Split size={16} aria-hidden="true" /> Split
-                    </button>
-                  ) : null}
-                  <button type="button" disabled={busy || unpaid.length === 0} onClick={() => void write(() => ordersApi.bill(selected, userId), "Bill requested.")} className={`${ui.secondaryAction} h-12 flex-1 rounded-2xl text-xs`}>
-                    <Receipt size={15} aria-hidden="true" /> Bill
-                  </button>
-                </div>
-                {selected.table_id ? (
-                  <button type="button" disabled={busy} onClick={() => setClearing("confirm")} className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-2xl border border-red-200 bg-red-50 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-40 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
-                    <Trash2 size={15} aria-hidden="true" /> Force clear table
-                  </button>
-                ) : null}
+                <TableActionToolbar
+                  tablesOn={tablesOn}
+                  canMerge={orders.length > 1}
+                  splitOn={splitOn}
+                  busy={busy}
+                  canBill={unpaid.length > 0}
+                  showClear={Boolean(selected.table_id)}
+                  onMove={() => setMoving(selected)}
+                  onMerge={() => setMergeFrom(selected)}
+                  onSplit={() => setSplitting(true)}
+                  onBill={() => void write(() => ordersApi.bill(selected, userId), "Bill requested.")}
+                  onClear={() => setClearing("confirm")}
+                />
               </div>
             </>
           )}
@@ -1086,6 +1029,9 @@ export function OrdersPage({ session }: { session: CashierSession }) {
       }
     >
       <div className="space-y-4 p-5">
+        <OrdersTablesHeader
+          actions={!tablesOn ? undefined : <TableStatusLegend />}
+        />
         {notice ? (
           <p role="status" className="rounded-2xl bg-zinc-100 px-4 py-2.5 text-sm dark:bg-white/[0.06]">
             {notice}
@@ -1180,13 +1126,17 @@ export function OrdersPage({ session }: { session: CashierSession }) {
           </section>
         ) : null}
 
-        <section aria-label="Open tabs">
-          <h2 className="mb-2 text-sm font-semibold">{tablesOn ? "Tabs without a table" : "Open tabs"}</h2>
-          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-            {(tablesOn ? tabs : orders.filter((order) => order.channel_status !== "PENDING")).map((order) => {
-              const phase = tabKitchen(order);
-              return (
-              <button key={order.id} type="button" onClick={() => {
+        <UnassignedOrdersSection title={tablesOn ? "Tabs without a table" : "Open tabs"} empty={(tablesOn ? tabs : orders.filter((order) => order.channel_status !== "PENDING")).length === 0}>
+          {(tablesOn ? tabs : orders.filter((order) => order.channel_status !== "PENDING")).map((order) => (
+            <UnassignedOrderCard
+              key={order.id}
+              order={order}
+              currency={currency}
+              selected={order.id === selectedId}
+              kitchenPhase={tabKitchen(order)}
+              serviceLabel={serviceTypeLabel(order)}
+              elapsedMinutes={minutesSince(order.opened_at)}
+              onClick={() => {
                 if (mergeFrom) {
                   if (order.id !== mergeFrom.id) {
                     const from = mergeFrom;
@@ -1198,22 +1148,9 @@ export function OrdersPage({ session }: { session: CashierSession }) {
                 setAdding(false);
                 setSelectedId(order.id);
               }}
-                className={`rounded-2xl border p-3 text-left ${order.id === selectedId ? "border-primary" : "border-zinc-200 dark:border-white/10"}`}>
-                <span className="flex items-baseline justify-between gap-2">
-                  <span className="font-semibold">{order.table_label ? `Table ${order.table_label}` : order.name || `#${order.number}`}</span>
-                  <span className="text-sm font-bold tabular-nums">{formatMoney(order.open_cents, currency)}</span>
-                </span>
-                <span className="mt-1 block text-xs text-zinc-500 dark:text-white/50">
-                  {order.service_type === "DELIVERY" ? `${order.channel_name ?? "Delivery"} ${order.external_ref ?? ""}` : order.service_type === "TAKEAWAY" ? "Takeaway" : "Dine-in"} · {order.items.filter((item) => !item.voided_at).length} lines · {formatSeatedDuration(minutesSince(order.opened_at))}
-                  {phase ? ` · Kitchen ${phase}` : ""}
-                  {order.service_type === "DELIVERY" ? ` · ${DELIVERY_LABEL[order.delivery_status ?? ""] ?? "Pending"} · ${PAYMENT_LABEL[order.payment_state ?? ""] ?? "Unpaid"}` : ""}
-                </span>
-              </button>
-              );
-            })}
-            {(tablesOn ? tabs : orders.filter((order) => order.channel_status !== "PENDING")).length === 0 ? <p className="text-sm text-zinc-500 dark:text-white/50">No open tabs.</p> : null}
-          </div>
-        </section>
+            />
+          ))}
+        </UnassignedOrdersSection>
       </div>
 
       {quantityFor ? (
@@ -1300,22 +1237,13 @@ export function OrdersPage({ session }: { session: CashierSession }) {
       ) : null}
 
       {clearing === "confirm" && selected?.table_id ? (
-        <div className="modal-backdrop" role="presentation">
-          <div className="modal-card max-w-sm space-y-3" role="dialog" aria-modal="true" aria-labelledby="force-clear-title">
-            <h2 id="force-clear-title" className="text-lg font-semibold">
-              Clear {selected.table_label ? `Table ${tableDisplayNumber(selected.table_label)}` : "this table"}?
-            </h2>
-            <p className="text-sm text-zinc-600 dark:text-zinc-300">
-              Order #{selected.number} is cancelled and the table becomes free. Items on this order are removed.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button type="button" className="modal-cancel" onClick={() => setClearing(null)}>Cancel</button>
-              <button type="button" className="inline-flex items-center justify-center rounded-full bg-red-600 px-8 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-40" disabled={busy} onClick={() => void forceClearTable(null)}>
-                Clear table
-              </button>
-            </div>
-          </div>
-        </div>
+        <TableClearConfirmation
+          tableLabel={selected.table_label}
+          orderNumber={selected.number}
+          busy={busy}
+          onCancel={() => setClearing(null)}
+          onConfirm={() => void forceClearTable(null)}
+        />
       ) : null}
       {clearing === "approve" && selected ? (
         <ManagerApprovalModal

@@ -215,6 +215,8 @@ export interface TaxSettingsUpdate {
   country?: string | null;
   /** City or area. */
   location?: string | null;
+  /** Optional optimistic lock. When set, must match the revision the caller read. */
+  expected_revision?: number | null;
 }
 
 export function isSupportedCurrency(value: string): value is CurrencyCode {

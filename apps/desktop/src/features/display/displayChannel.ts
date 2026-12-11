@@ -11,6 +11,13 @@ export interface DisplayState {
   /** True when the tax shown is already inside the subtotal and the total. */
   vatIncluded?: boolean;
   totalCents: number;
+  /**
+   * Canonical open-order number (`Order.number` ≡ kitchen ticket number).
+   * Shown so guests can match the waiting display / KDS board.
+   */
+  orderNumber?: number | null;
+  /** Kitchen readiness label when the order was sent from a table or tab. */
+  kitchenStatus?: string | null;
   /** Set while the customer should scan to pay. */
   qr: { payload: string; status: "PENDING" | "PAID" | "EXPIRED" | "CANCELLED"; amountCents: number } | null;
   /** Shown for a few seconds after a sale completes. */

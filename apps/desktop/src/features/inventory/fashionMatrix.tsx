@@ -11,7 +11,7 @@ import {
 import { Select } from "@ai-pos/ui";
 import { useMemo, useState } from "react";
 
-const cell = "h-9 w-full min-w-[5.5rem] rounded-lg border border-zinc-200 bg-white px-2 text-xs";
+const cell = "box-border h-11 w-full min-w-[5.5rem] rounded-lg border border-zinc-200 bg-white px-2 py-0 text-xs";
 
 /** Size and colour combinations. One included row becomes one product through the existing matrix API. */
 export function FashionMatrix({
@@ -56,10 +56,10 @@ export function FashionMatrix({
           </p>
         </div>
         <div className="flex gap-2">
-          <button type="button" disabled={combinations.length === 0 || rows.length === 0} className="h-9 rounded-full px-3 text-xs font-semibold ring-1 ring-zinc-300 disabled:opacity-40" onClick={() => onChange(mergeVariantDrafts(rows, combinations, defaults, { includeAll: true }))}>
+          <button type="button" disabled={combinations.length === 0 || rows.length === 0} className="h-11 rounded-full px-3 text-xs font-semibold ring-1 ring-zinc-300 disabled:opacity-40" onClick={() => onChange(mergeVariantDrafts(rows, combinations, defaults, { includeAll: true }))}>
             Include all
           </button>
-          <button type="button" disabled={combinations.length === 0} className="h-9 rounded-full bg-orange-500 px-3 text-xs font-semibold text-white disabled:opacity-40" onClick={() => onChange(mergeVariantDrafts(rows, combinations, defaults, { includeAll: false }))}>
+          <button type="button" disabled={combinations.length === 0} className="h-11 rounded-full bg-orange-500 px-3 text-xs font-semibold text-white disabled:opacity-40" onClick={() => onChange(mergeVariantDrafts(rows, combinations, defaults, { includeAll: false }))}>
             {rows.length === 0 ? "Generate variants" : "Add new combinations"}
           </button>
         </div>
@@ -75,7 +75,7 @@ export function FashionMatrix({
             ))}
             <button
               type="button"
-              className="h-9 self-end rounded-full px-3 text-xs font-semibold ring-1 ring-zinc-300"
+              className="h-11 self-end rounded-full px-3 text-xs font-semibold ring-1 ring-zinc-300"
               onClick={() => {
                 let next = rows;
                 if (bulk.price.trim() !== "") next = applyBulkToDrafts(next, "price", bulk.price.trim());
@@ -124,7 +124,7 @@ export function FashionMatrix({
             ))}
             <button
               type="button"
-              className="h-9 rounded-full px-3 text-xs font-semibold ring-1 ring-zinc-300 disabled:opacity-40"
+              className="h-11 rounded-full px-3 text-xs font-semibold ring-1 ring-zinc-300 disabled:opacity-40"
               disabled={usable.some((axis) => (manual[axis.key] ?? "") === "")}
               onClick={() => {
                 const attributes = Object.fromEntries(usable.map((axis) => [axis.key, manual[axis.key]!]));

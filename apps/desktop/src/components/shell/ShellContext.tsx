@@ -2,7 +2,20 @@ import { createContext, useContext, useEffect } from "react";
 import type { CashierSession } from "../../features/auth/session";
 import type { SyncState } from "./syncState";
 
-export type RegisterView = "checkout" | "returns" | "settings" | "orders" | "repairs" | "reorders" | "inventory" | "laundry" | "bills" | "customers" | "expenses";
+export type RegisterView =
+  | "checkout"
+  | "returns"
+  | "settings"
+  | "orders"
+  | "kitchen"
+  | "void-waste"
+  | "repairs"
+  | "reorders"
+  | "inventory"
+  | "laundry"
+  | "bills"
+  | "customers"
+  | "expenses";
 
 export interface ShellValue {
   session: CashierSession;

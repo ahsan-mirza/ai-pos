@@ -7,8 +7,10 @@ import type { FloorGarment, StageColumn } from "./floorModel";
 import type { LaundryTab } from "./laundryNav";
 import type { Station } from "./productionAccess";
 
-export const fieldClass = "min-h-12 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm text-charcoal outline-none focus:border-primary";
-const selectClass = "min-h-12 appearance-none rounded-xl border border-zinc-200 bg-white ps-3 pe-10 text-sm text-charcoal outline-none focus:border-primary";
+export const fieldClass =
+  "box-border h-11 min-h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 py-0 text-sm text-charcoal outline-none focus:border-primary";
+const selectClass =
+  "box-border h-11 min-h-11 appearance-none rounded-xl border border-zinc-200 bg-white py-0 ps-3 pe-10 text-sm text-charcoal outline-none focus:border-primary";
 const labelClass = "mb-1 block text-xs font-semibold uppercase tracking-wide text-charcoal/55";
 const fieldLabelClass = "block text-xs font-semibold uppercase tracking-wide text-charcoal/55";
 

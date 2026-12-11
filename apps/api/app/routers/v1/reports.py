@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.capabilities import Capability, require_capability
 from app.core.database import get_db
-from app.core.deps import Principal, authorize
+from app.core.deps import REGISTER_SCOPES, Principal, authorize
 from app.core.errors import ApiError
 from app.core.permissions import Permission
 from app.schemas.cancellations import CancellationReport
@@ -101,17 +101,27 @@ def size_curve(
     )
 
 
+CanReadCancellations = Annotated[
+    Principal,
+    Depends(authorize(Permission.PORTAL_REPORTS_READ, scopes=REGISTER_SCOPES)),
+]
+
+
 @router.get("/cancellations", response_model=CancellationReport)
 def cancellations(
     db: Annotated[Session, Depends(get_db)],
-    principal: CanReadReports,
+    principal: CanReadCancellations,
     start: Annotated[date, Query(alias="from")],
     end: Annotated[date, Query(alias="to")],
     store_id: uuid.UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> CancellationReport:
-    """Orders cancelled in the window. The figures are not added to completed sales."""
+    """Orders cancelled in the window. The figures are not added to completed sales.
+
+    Portal and POS register tokens are accepted (same as sale history) so Void & waste
+    on the register can load cancellations with a pos-scoped unlock token.
+    """
     if end < start:
         raise ApiError(422, "invalid_range", "The end date is before the start date.")
     payload = cancellation_report.build(

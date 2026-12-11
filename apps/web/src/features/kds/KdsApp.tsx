@@ -445,9 +445,13 @@ function Board({
                   index === selected ? "ring-2 ring-sky-400" : ""
                 }`}
               >
-                <div className={`flex items-baseline justify-between px-4 py-2 ${AGE_HEADER[age]}`}>
-                  <span className="text-lg font-bold">
-                    {index < 9 ? <span className="mr-2 text-xs opacity-70">{index + 1}</span> : null}#{ticket.number} {ticket.label}
+                <div className={`flex items-center justify-between gap-2 px-4 py-2 ${AGE_HEADER[age]}`}>
+                  <span className="flex min-w-0 items-center gap-2">
+                    {index < 9 ? <span className="text-xs opacity-70">{index + 1}</span> : null}
+                    <span className="inline-flex shrink-0 items-center rounded-full bg-black/25 px-3 py-1 text-xl font-bold tabular-nums" title="Order number">
+                      #{ticket.number}
+                    </span>
+                    <span className="truncate text-lg font-bold">{ticket.label}</span>
                   </span>
                   <span className="font-mono text-lg tabular-nums">{elapsed(ticket.fired_at, now)}</span>
                 </div>

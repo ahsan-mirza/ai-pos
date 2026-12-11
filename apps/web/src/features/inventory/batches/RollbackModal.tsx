@@ -62,7 +62,7 @@ export function RollbackModal({
             type="button"
             disabled={!ready || busy}
             onClick={() => void confirm()}
-            className="inline-flex items-center justify-center gap-2 rounded-full bg-accent px-8 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover disabled:opacity-40 disabled:hover:bg-accent"
+            className="box-border inline-flex h-11 items-center justify-center gap-2 rounded-full bg-accent px-8 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover disabled:opacity-40 disabled:hover:bg-accent"
           >
             {busy ? (
               <Loader2 size={16} className="animate-spin" aria-hidden="true" />

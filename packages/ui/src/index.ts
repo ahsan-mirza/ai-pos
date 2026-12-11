@@ -133,3 +133,18 @@ export {
   type AxizTabsProps,
 } from "./AxizTabs";
 export { applyDocumentLocale, localize, readLocale, setLocale, type Locale } from "./locale";
+export {
+  ProductFormSection,
+  ProductLiveSummary,
+  ProductModalFooter,
+  ProductModalHeader,
+  ProductModalShell,
+  ProductSectionNavigation,
+  ProductValidationSummary,
+  buildProductSectionNav,
+  sectionIdForField,
+  type ProductLiveSummaryModel,
+  type ProductSectionNavItem,
+  type ProductSectionStatus,
+  type ProductValidationIssue,
+} from "./productModal";

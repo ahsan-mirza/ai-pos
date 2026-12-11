@@ -1,22 +1,33 @@
 import {
   CURRENCY_NAMES,
   CURRENCY_REGIONS,
+  SUPPORTED_CURRENCIES,
   formatMoney,
   isSupportedCurrency,
   type BusinessSettings,
   type CurrencyCode,
 } from "@ai-pos/shared-types";
 import { formatDateTime } from "@ai-pos/ui";
-import { ArrowLeftRight, Check, Coins } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ArrowLeftRight, BarChart3, Check, Coins, Globe2, Info, RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { DataTable, RowActionsMenu, type DataTableColumn, type RowActionItem } from "../../components/DataTable";
 import { RetailRequestError, retailCall } from "../../lib/retailClient";
 import { syncBusinessCurrency } from "../checkout/currency";
 import { currencySaveEnabled } from "./settingsRoutes";
-import { SettingsConfirmationDialog, SettingsSectionCard } from "./settingsUi";
+import {
+  SettingsConfirmationDialog,
+  SettingsField,
+  SettingsFormGrid,
+  SettingsSaveBar,
+  SettingsSection,
+  SettingsSelect,
+  SettingsStatus,
+  SettingsTextInput,
+} from "./settingsUi";
 
 const PREVIEW_CENTS = 129_950;
 
-interface RateQuote {
+export interface RateQuote {
   currency: string;
   rate: string | null;
   inverse_rate: string | null;
@@ -24,7 +35,7 @@ interface RateQuote {
   status: "same" | "live" | "cached" | "unavailable";
 }
 
-interface RateBoard {
+export interface RateBoard {
   source_currency: string;
   amount_cents: number;
   provider: string;
@@ -46,6 +57,14 @@ interface ConvertResult {
   status: "live" | "cached";
 }
 
+type RateRow = {
+  code: CurrencyCode;
+  name: string;
+  region: string;
+  quote: RateQuote | null;
+  isPrimary: boolean;
+};
+
 function stamp(value: string | null): string {
   if (value === null) return "Unknown time";
   const parsed = new Date(value);
@@ -53,7 +72,7 @@ function stamp(value: string | null): string {
   return formatDateTime(parsed);
 }
 
-function showRate(rate: string): string {
+export function showRate(rate: string): string {
   const [whole = "0", fraction = ""] = rate.split(".");
   const trimmed = fraction.replace(/0+$/, "");
   return trimmed === "" ? whole : `${whole}.${trimmed}`;
@@ -66,7 +85,7 @@ function centsOf(raw: string): number | null {
   return Number(whole) * 100 + Number((fraction + "00").slice(0, 2));
 }
 
-function statusLabel(status: string): string {
+export function statusLabel(status: string): string {
   if (status === "live" || status === "same") return "Live";
   if (status === "cached") return "Cached";
   return "Unavailable";
@@ -77,6 +96,24 @@ function messageOf(caught: unknown, fallback: string): string {
   return fallback;
 }
 
+export function currencySymbol(code: string): string {
+  try {
+    const parts = new Intl.NumberFormat("en", {
+      style: "currency",
+      currency: code,
+      currencyDisplay: "narrowSymbol",
+    }).formatToParts(0);
+    return parts.find((part) => part.type === "currency")?.value ?? code;
+  } catch {
+    return code;
+  }
+}
+
+export function currencyOptionLabel(code: CurrencyCode): string {
+  return `${code} – ${CURRENCY_NAMES[code]} (${currencySymbol(code)})`;
+}
+
+/** Legacy card used by older markup tests; keep the selection contract. */
 export function CurrencyCard({
   code,
   selected,
@@ -146,32 +183,47 @@ export function ExchangeRateStatus({ board, error, onRefresh }: { board: RateBoa
 export function CurrencyPanel({
   settings,
   canManage,
+  offline = false,
   onSaved,
 }: {
   settings: BusinessSettings | null;
   canManage: boolean;
+  offline?: boolean;
   onSaved: (next: BusinessSettings) => void;
 }) {
   const currency = settings?.currency ?? "AED";
   const [choice, setChoice] = useState<CurrencyCode>(isSupportedCurrency(currency) ? currency : "AED");
   const [confirming, setConfirming] = useState(false);
-  const [converting, setConverting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [board, setBoard] = useState<RateBoard | null>(null);
   const [boardError, setBoardError] = useState<string | null>(null);
+  const [boardLoading, setBoardLoading] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [convertAmount, setConvertAmount] = useState("1299.50");
+  const [convertSource, setConvertSource] = useState<CurrencyCode>(isSupportedCurrency(currency) ? currency : "AED");
+  const [convertTarget, setConvertTarget] = useState<CurrencyCode>(currency === "PKR" ? "AED" : "PKR");
+  const [convertResult, setConvertResult] = useState<ConvertResult | null>(null);
+  const [convertError, setConvertError] = useState<string | null>(null);
+  const [convertLoading, setConvertLoading] = useState(false);
+
   const options = (settings?.supported_currencies ?? []).filter(isSupportedCurrency);
-  const codes = options.length > 0 ? options : [];
-  const canSave = currencySaveEnabled(currency, choice, canManage && settings !== null, busy);
+  const codes = options.length > 0 ? options : [...SUPPORTED_CURRENCIES];
+  const canSave = currencySaveEnabled(currency, choice, canManage && settings !== null && !offline, busy);
+  const dirty = choice !== currency;
 
   useEffect(() => {
-    if (isSupportedCurrency(currency)) setChoice(currency);
+    if (isSupportedCurrency(currency)) {
+      setChoice(currency);
+      setConvertSource(currency);
+      setConvertTarget(currency === "PKR" ? "AED" : "PKR");
+    }
   }, [currency]);
 
   useEffect(() => {
     let cancelled = false;
+    setBoardLoading(true);
     const refresh = refreshTick > 0 ? "&refresh=true" : "";
     void retailCall<RateBoard>(
       "GET",
@@ -186,15 +238,71 @@ export function CurrencyPanel({
         if (cancelled) return;
         setBoard(null);
         setBoardError(messageOf(caught, "Exchange rates are unavailable."));
+      })
+      .finally(() => {
+        if (!cancelled) setBoardLoading(false);
       });
     return () => {
       cancelled = true;
     };
   }, [currency, refreshTick]);
 
-  const quotes = new Map((board?.quotes ?? []).map((quote) => [quote.currency, quote]));
+  const convertCents = centsOf(convertAmount);
+  useEffect(() => {
+    if (convertCents === null) {
+      setConvertResult(null);
+      setConvertError("Enter an amount with up to 2 decimal places.");
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setConvertLoading(true);
+      void retailCall<ConvertResult>(
+        "GET",
+        `/api/v1/settings/exchange-rates/convert?source=${convertSource}&target=${convertTarget}&amount_cents=${convertCents}`,
+      )
+        .then((next) => {
+          if (cancelled) return;
+          setConvertResult(next);
+          setConvertError(null);
+        })
+        .catch((caught: unknown) => {
+          if (cancelled) return;
+          setConvertResult(null);
+          setConvertError(messageOf(caught, "Exchange rates are unavailable."));
+        })
+        .finally(() => {
+          if (!cancelled) setConvertLoading(false);
+        });
+    }, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [convertCents, convertSource, convertTarget]);
+
+  const quotes = useMemo(() => new Map((board?.quotes ?? []).map((quote) => [quote.currency, quote])), [board]);
+  const rows: RateRow[] = useMemo(
+    () =>
+      codes.map((code) => ({
+        code,
+        name: CURRENCY_NAMES[code],
+        region: CURRENCY_REGIONS[code],
+        quote: quotes.get(code) ?? null,
+        isPrimary: code === currency,
+      })),
+    [codes, currency, quotes],
+  );
+
+  const discard = () => {
+    if (isSupportedCurrency(currency)) setChoice(currency);
+    setError(null);
+    setNotice(null);
+    setConfirming(false);
+  };
 
   const save = async () => {
+    if (busy || !canSave) return;
     setBusy(true);
     setError(null);
     try {
@@ -210,88 +318,276 @@ export function CurrencyPanel({
     }
   };
 
+  const rateTone =
+    boardLoading ? "busy" : boardError || board?.status === "unavailable" ? "danger" : board?.status === "cached" ? "warn" : "ok";
+  const rateStatus = boardLoading
+    ? "Loading"
+    : boardError
+      ? "Provider error"
+      : board
+        ? statusLabel(board.status)
+        : "Unavailable";
+
+  const columns: DataTableColumn<RateRow>[] = [
+    {
+      id: "currency",
+      header: "Currency",
+      cell: (row) => (
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate font-semibold text-zinc-900">{row.name}</span>
+          <span className="truncate text-xs text-zinc-500">{row.region}</span>
+        </span>
+      ),
+    },
+    {
+      id: "code",
+      header: "Code",
+      cell: (row) => <span className="font-semibold tabular-nums">{row.code}</span>,
+    },
+    {
+      id: "rate",
+      header: `Exchange rate (1 ${currency} =)`,
+      align: "right",
+      cell: (row) => {
+        if (row.isPrimary) return <span className="text-zinc-500">1.00</span>;
+        if (boardError || !row.quote || row.quote.status === "unavailable" || !row.quote.rate) {
+          return <span className="text-zinc-400">—</span>;
+        }
+        return <span className="tabular-nums">{showRate(row.quote.rate)}</span>;
+      },
+    },
+    {
+      id: "reference",
+      header: "Reference amount",
+      align: "right",
+      cell: (row) => {
+        if (row.isPrimary || row.quote?.status === "same") {
+          return <span className="tabular-nums">{formatMoney(PREVIEW_CENTS, row.code)}</span>;
+        }
+        if (boardError || row.quote?.converted_cents == null || row.quote.status === "unavailable") {
+          return <span className="text-zinc-400">Rate unavailable</span>;
+        }
+        return <span className="tabular-nums">{formatMoney(row.quote.converted_cents, row.code)}</span>;
+      },
+    },
+    {
+      id: "status",
+      header: "Status",
+      cell: (row) => {
+        if (row.isPrimary) return <SettingsStatus tone="ok">Primary</SettingsStatus>;
+        const status = row.quote?.status ?? (boardLoading ? "live" : "unavailable");
+        const tone = status === "unavailable" ? "danger" : status === "cached" ? "warn" : "ok";
+        return <SettingsStatus tone={tone}>{boardLoading && !row.quote ? "Loading" : statusLabel(status)}</SettingsStatus>;
+      },
+    },
+    {
+      id: "actions",
+      header: <span className="sr-only">Actions</span>,
+      align: "right",
+      width: "3rem",
+      cell: (row) => {
+        const actions: RowActionItem[] = [
+          {
+            id: "set-primary",
+            label: `Set ${row.code} as business currency`,
+            hidden: !canManage || row.isPrimary,
+            onSelect: () => {
+              setChoice(row.code);
+              setNotice(null);
+              setError(null);
+            },
+          },
+          {
+            id: "estimate",
+            label: `Estimate convert to ${row.code}`,
+            onSelect: () => {
+              setConvertTarget(row.code);
+              setConvertSource(isSupportedCurrency(currency) ? currency : "AED");
+            },
+          },
+        ];
+        return <RowActionsMenu label={`Actions for ${row.code}`} actions={actions} />;
+      },
+    },
+  ];
+
   return (
-    <SettingsSectionCard>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary text-white">
-            <Coins size={20} aria-hidden="true" />
-          </span>
-          <div>
-            <h2 className="text-2xl font-semibold text-zinc-900">Business currency</h2>
-            <p className="text-sm text-zinc-500">Used for every price, register, receipt and report across all stores.</p>
+    <div className="flex min-w-0 flex-col gap-4" data-settings-finance-currency>
+      <SettingsSection
+        icon={<Coins className="h-4 w-4" aria-hidden="true" />}
+        title="Business currency"
+        description="Used for prices, sales, receipts and reports."
+        action={<span className="text-xs font-semibold text-primary">Primary currency</span>}
+      >
+        <SettingsFormGrid>
+          <SettingsField label="Currency" required hint={canManage ? null : "Only a business-wide administrator can change the currency."}>
+            <SettingsSelect
+              value={choice}
+              disabled={!canManage || busy || offline || settings === null}
+              onChange={(value) => {
+                if (!isSupportedCurrency(value)) {
+                  setError("Choose a supported currency code.");
+                  return;
+                }
+                setChoice(value);
+                setNotice(null);
+                setError(null);
+              }}
+              options={codes.map((code) => ({ value: code, label: currencyOptionLabel(code) }))}
+            />
+          </SettingsField>
+          <div className="rounded-xl border border-zinc-100 bg-zinc-50 px-3 py-3 text-sm text-zinc-600">
+            <p className="font-semibold text-zinc-900">
+              {choice} · {currencySymbol(choice)}
+            </p>
+            <p className="mt-1 text-xs">
+              {CURRENCY_NAMES[choice]} · {CURRENCY_REGIONS[choice]}
+            </p>
+            <p className="mt-2 text-xs text-zinc-500">
+              Changing currency does not multiply product prices. Completed sales keep the currency they were recorded in.
+            </p>
           </div>
-        </div>
-        <div className="flex flex-wrap gap-2">
+        </SettingsFormGrid>
+      </SettingsSection>
+
+      <SettingsSection
+        icon={<RefreshCw className="h-4 w-4" aria-hidden="true" />}
+        title="Exchange rates"
+        description="Reference rates used for conversion estimates. Not posted financial amounts."
+        action={<SettingsStatus tone={rateTone}>{rateStatus}</SettingsStatus>}
+      >
+        <SettingsFormGrid>
+          <SettingsField label="Rate source" hint="Provided by the exchange-rate service. Not editable on this register.">
+            <SettingsTextInput value={board?.provider?.trim() || (boardLoading ? "Loading…" : "Unavailable")} readOnly />
+          </SettingsField>
+          <SettingsField label="Last successful update">
+            <SettingsTextInput
+              value={boardLoading ? "Loading…" : board?.as_of ? stamp(board.as_of) : boardError ? "No successful update" : "Unknown time"}
+              readOnly
+            />
+          </SettingsField>
+        </SettingsFormGrid>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-zinc-500">
+            {board?.status === "cached" ? "Showing the last cached rates until a live refresh succeeds." : null}
+            {board?.message ? board.message : null}
+            {boardError ? boardError : null}
+          </p>
           <button
             type="button"
-            disabled={!canSave}
-            onClick={() => {
-              setError(null);
-              setNotice(null);
-              setConfirming(true);
-            }}
-            className="box-border inline-flex h-12 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-white transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-40"
+            onClick={() => setRefreshTick((value) => value + 1)}
+            disabled={boardLoading || offline}
+            className="box-border inline-flex h-10 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
           >
-            Save currency
-          </button>
-          <button type="button" onClick={() => setConverting(true)} className="box-border inline-flex h-12 items-center justify-center rounded-xl bg-white px-4 text-sm font-semibold text-zinc-800 ring-1 ring-zinc-300 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
-            Convert currency
+            <RefreshCw className={`h-4 w-4 ${boardLoading ? "animate-spin" : ""}`} aria-hidden="true" />
+            Refresh rates
           </button>
         </div>
-      </div>
-      <p className="mt-4 text-sm text-zinc-600">
-        Current currency: <span className="font-semibold text-zinc-900">{currency}</span>
-        {isSupportedCurrency(currency) ? ` · ${CURRENCY_NAMES[currency]}` : ""}
-      </p>
-      <p className="mt-1 text-xs text-zinc-500">
-        {canManage
-          ? canSave
-            ? `${CURRENCY_NAMES[choice]} is selected and not saved yet.`
-            : "Select a different currency to save a change."
-          : "Only a business-wide administrator can change the currency. This register can review it."}
-      </p>
-      {codes.length === 0 ? (
-        <p className="mt-4 text-sm text-zinc-500">Supported currencies load with the business settings.</p>
-      ) : (
-        <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(9.25rem,1fr))] gap-3">
-          {codes.map((code) => {
-            const quote = quotes.get(code);
-            const current = code === currency;
-            const example =
-              current || quote?.status === "same"
-                ? formatMoney(PREVIEW_CENTS, code)
-                : quote?.converted_cents != null
-                  ? formatMoney(quote.converted_cents, code)
-                  : null;
-            const rateLine = !current && quote?.rate ? `1 ${currency} = ${showRate(quote.rate)} ${code}` : null;
-            return (
-              <CurrencyCard
-                key={code}
-                code={code}
-                selected={choice === code}
-                current={current}
-                example={boardError && !current ? null : example}
-                rateLine={rateLine}
-                disabled={!canManage}
-                onSelect={() => setChoice(code)}
-              />
-            );
-          })}
+      </SettingsSection>
+
+      <SettingsSection
+        icon={<Globe2 className="h-4 w-4" aria-hidden="true" />}
+        title="Supported currencies"
+        description="Currencies available for this business. Status reflects the exchange-rate feed, not a separate activation record."
+      >
+        {codes.length === 0 ? (
+          <p className="text-sm text-zinc-500">Supported currencies load with the business settings.</p>
+        ) : (
+          <div className="min-w-0 overflow-x-auto">
+            <DataTable
+              aria-label="Supported currencies"
+              minWidth="48rem"
+              columns={columns}
+              data={rows}
+              getRowId={(row) => row.code}
+              emptyState={{ title: "No supported currencies were returned." }}
+            />
+          </div>
+        )}
+      </SettingsSection>
+
+      <SettingsSection
+        icon={<BarChart3 className="h-4 w-4" aria-hidden="true" />}
+        title="Currency conversion (estimates)"
+        description="Estimates only. Reports default to the business currency; historical sales keep their original currency."
+      >
+        <SettingsFormGrid>
+          <SettingsField label="Report currency" hint="Reports default to the business currency unless a report requests another code.">
+            <SettingsTextInput value={currencyOptionLabel(isSupportedCurrency(currency) ? currency : "AED")} readOnly />
+          </SettingsField>
+          <SettingsField label="Conversion method" hint="Uses the latest successful rate from the exchange-rate service.">
+            <SettingsTextInput value="Use latest available exchange rate" readOnly />
+          </SettingsField>
+        </SettingsFormGrid>
+        <div className="mt-4 grid gap-3 rounded-xl border border-zinc-100 bg-zinc-50 p-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_minmax(0,1.2fr)] sm:items-end">
+          <SettingsField label="Amount">
+            <SettingsTextInput value={convertAmount} onChange={setConvertAmount} />
+          </SettingsField>
+          <button
+            type="button"
+            aria-label="Swap currencies"
+            className="mb-0.5 inline-flex h-11 w-11 items-center justify-center self-end rounded-xl border border-zinc-200 bg-white"
+            onClick={() => {
+              setConvertSource(convertTarget);
+              setConvertTarget(convertSource);
+            }}
+          >
+            <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <SettingsField label="From">
+            <SettingsSelect
+              value={convertSource}
+              onChange={(value) => {
+                if (isSupportedCurrency(value)) setConvertSource(value);
+              }}
+              options={SUPPORTED_CURRENCIES.map((code) => ({ value: code, label: `${code} · ${CURRENCY_NAMES[code]}` }))}
+            />
+          </SettingsField>
+          <SettingsField label="To">
+            <SettingsSelect
+              value={convertTarget}
+              onChange={(value) => {
+                if (isSupportedCurrency(value)) setConvertTarget(value);
+              }}
+              options={SUPPORTED_CURRENCIES.map((code) => ({ value: code, label: `${code} · ${CURRENCY_NAMES[code]}` }))}
+            />
+          </SettingsField>
         </div>
-      )}
-      <ExchangeRateStatus board={board} error={boardError} onRefresh={() => setRefreshTick((value) => value + 1)} />
-      {board?.message ? <p className="mt-2 text-sm text-zinc-600">{board.message}</p> : null}
-      {notice ? <p role="status" className="mt-4 rounded-2xl bg-zinc-50 px-4 py-3 text-sm text-zinc-700">{notice}</p> : null}
-      {error && !confirming ? <p role="alert" className="mt-3 text-sm text-red-700">{error}</p> : null}
-      <div className="mt-5 text-sm text-zinc-600">
-        <h3 className="font-semibold text-zinc-900">What a currency change does</h3>
-        <ul className="mt-2 list-disc space-y-1.5 pl-4">
-          <li>Product prices keep their numbers. They are not multiplied by an exchange rate.</li>
-          <li>Completed sales and historical financial records retain the currency in which they were recorded.</li>
-          <li>Registers pick up the new currency on their next successful sync. Pending transactions using an outdated currency are handled according to existing server validation.</li>
-        </ul>
+        <p className="mt-3 text-sm text-zinc-600">
+          {convertLoading
+            ? "Checking the rate…"
+            : convertResult
+              ? `Estimate ${formatMoney(convertResult.converted_cents, convertResult.target_currency)} · 1 ${convertResult.source_currency} = ${showRate(convertResult.rate)} ${convertResult.target_currency} · ${statusLabel(convertResult.status)} · ${convertResult.provider}`
+              : convertError ?? "No rate"}
+        </p>
+        <p className="mt-2 inline-flex items-start gap-2 text-xs text-zinc-500">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          Estimates never recalculate completed sales, invoices or historical financial records.
+        </p>
+      </SettingsSection>
+
+      {notice ? <p role="status" className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p> : null}
+      {error && !confirming ? (
+        <p role="alert" className="text-sm text-red-700">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="rounded-xl border border-zinc-200 bg-white px-4 py-3">
+        <SettingsSaveBar
+          message="Prices keep their numbers. Completed sales retain the currency in which they were recorded."
+          dirty={dirty}
+          busy={busy}
+          canSave={canSave}
+          onDiscard={discard}
+          onSave={() => {
+            setError(null);
+            setNotice(null);
+            setConfirming(true);
+          }}
+        />
       </div>
+
       {confirming && isSupportedCurrency(currency) ? (
         <SettingsConfirmationDialog
           title={`Switch the business currency to ${choice}?`}
@@ -303,92 +599,14 @@ export function CurrencyPanel({
           onConfirm={() => void save()}
         >
           <p>
-            This does not convert prices. A product at {formatMoney(PREVIEW_CENTS, currency)} stays {formatMoney(PREVIEW_CENTS, choice)} and is only relabelled.
+            This does not convert prices. A product at {formatMoney(PREVIEW_CENTS, currency)} stays {formatMoney(PREVIEW_CENTS, choice)} and is only
+            relabelled.
           </p>
           <p>Completed sales, invoices, receipts, returns and repairs keep the currency they were taken in.</p>
           <p>Sales still queued in {currency} stay in that currency. The server rejects a queued sale whose currency no longer matches.</p>
         </SettingsConfirmationDialog>
       ) : null}
-      {converting && isSupportedCurrency(currency) ? <Converter businessCurrency={currency} onClose={() => setConverting(false)} /> : null}
-    </SettingsSectionCard>
-  );
-}
-
-function Converter({ businessCurrency, onClose }: { businessCurrency: CurrencyCode; onClose: () => void }) {
-  const [amount, setAmount] = useState("1299.50");
-  const [source, setSource] = useState<CurrencyCode>(businessCurrency);
-  const [target, setTarget] = useState<CurrencyCode>(businessCurrency === "PKR" ? "AED" : "PKR");
-  const [result, setResult] = useState<ConvertResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const cents = centsOf(amount);
-
-  useEffect(() => {
-    if (cents === null) {
-      setResult(null);
-      setError("Enter an amount with up to 2 decimal places.");
-      return;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      setLoading(true);
-      void retailCall<ConvertResult>(
-        "GET",
-        `/api/v1/settings/exchange-rates/convert?source=${source}&target=${target}&amount_cents=${cents}`,
-      )
-        .then((next) => {
-          if (cancelled) return;
-          setResult(next);
-          setError(null);
-        })
-        .catch((caught: unknown) => {
-          if (cancelled) return;
-          setResult(null);
-          setError(messageOf(caught, "Exchange rates are unavailable."));
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
-        });
-    }, 400);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [cents, source, target]);
-
-  return (
-    <SettingsConfirmationDialog
-      title="Convert currency"
-      subtitle="An estimate only. This does not change the business currency or any price."
-      busy={false}
-      error={error}
-      confirmLabel="Close"
-      onCancel={onClose}
-      onConfirm={onClose}
-    >
-      <label className="block text-sm">
-        Amount
-        <input value={amount} inputMode="decimal" onChange={(event) => setAmount(event.target.value)} className="mt-1 h-12 w-full rounded-xl border border-zinc-200 px-3 text-base tabular-nums" />
-      </label>
-      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-2">
-        <CurrencySelector label="From" value={source} onChange={setSource} />
-        <button
-          type="button"
-          aria-label="Swap currencies"
-          className="inline-flex h-12 w-12 items-center justify-center rounded-xl border border-zinc-200"
-          onClick={() => {
-            setSource(target);
-            setTarget(source);
-          }}
-        >
-          <ArrowLeftRight size={16} aria-hidden="true" />
-        </button>
-        <CurrencySelector label="To" value={target} onChange={setTarget} />
-      </div>
-      <p className="text-sm text-zinc-600">
-        {loading ? "Checking the rate…" : result ? `${formatMoney(result.converted_cents, result.target_currency)} · 1 ${result.source_currency} = ${showRate(result.rate)} ${result.target_currency} · ${statusLabel(result.status)} · ${result.provider}` : "No rate"}
-      </p>
-    </SettingsConfirmationDialog>
+    </div>
   );
 }
 
@@ -396,9 +614,18 @@ export function CurrencySelector({ label, value, onChange }: { label: string; va
   return (
     <label className="block text-sm">
       {label}
-      <select aria-label={label} value={value} onChange={(event) => { if (isSupportedCurrency(event.target.value)) onChange(event.target.value); }} className="mt-1 h-12 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm">
+      <select
+        aria-label={label}
+        value={value}
+        onChange={(event) => {
+          if (isSupportedCurrency(event.target.value)) onChange(event.target.value);
+        }}
+        className="mt-1 h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm"
+      >
         {Object.keys(CURRENCY_NAMES).map((code) => (
-          <option key={code} value={code}>{code} · {CURRENCY_NAMES[code as CurrencyCode]}</option>
+          <option key={code} value={code}>
+            {code} · {CURRENCY_NAMES[code as CurrencyCode]}
+          </option>
         ))}
       </select>
     </label>

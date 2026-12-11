@@ -17,8 +17,8 @@ describe("POS search toolbar", () => {
     expect(posSearchToolbarStatusClass).toContain("w-auto");
     expect(posSearchToolbarStatusClass).toContain("pr-8");
     expect(posSearchToolbarStatusClass).toContain("appearance-none");
-    expect(posSearchToolbarRefreshClass).toContain("h-8");
-    expect(posSearchToolbarRefreshClass).toContain("w-8");
+    expect(posSearchToolbarRefreshClass).toContain("h-11");
+    expect(posSearchToolbarStatusClass).toContain("h-11");
     expect(posSearchToolbarRefreshClass).toContain("shrink-0");
   });
 });

@@ -29,9 +29,11 @@ describe("catalogue view controls", () => {
   it("highlights only the selected view", () => {
     const toggle = renderToStaticMarkup(<CatalogueViewToggle value="list" onChange={() => undefined} />);
     expect(toggle).toContain('aria-label="Product catalogue view"');
+    expect(toggle).toContain("h-12");
+    expect(toggle).toContain("rounded-xl");
     expect(toggle).toContain('aria-label="Grid view"');
     expect(toggle).toContain('aria-label="List view"');
-    expect(toggle).toContain('aria-label="Compact view"');
+    expect(toggle).not.toContain('aria-label="Compact view"');
     expect(toggle.match(/aria-checked="true"/g)).toHaveLength(1);
     expect(toggle).toContain('aria-label="List view"');
     expect(toggle).not.toContain("<input");

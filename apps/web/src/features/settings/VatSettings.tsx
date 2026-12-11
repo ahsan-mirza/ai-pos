@@ -40,6 +40,7 @@ export function VatSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [conflict, setConflict] = useState(false);
   const dirty = form !== null && saved !== null && JSON.stringify(form) !== JSON.stringify(saved);
 
   useEffect(() => {
@@ -47,6 +48,7 @@ export function VatSettings() {
     const next = taxForm(settings);
     setForm(next);
     setSaved(next);
+    setConflict(false);
   }, [settings, dirty]);
 
   if (form === null) {
@@ -80,14 +82,18 @@ export function VatSettings() {
         legal_name: form.legal_name?.trim() || null,
         legal_name_ar: form.legal_name_ar?.trim() || null,
         location: form.location?.trim() || null,
+        expected_revision: settings?.entitlement_revision ?? undefined,
       });
       const next = taxForm(row);
       setSaved(next);
       setForm(next);
+      setConflict(false);
       applySettings(row);
       setNotice("VAT settings saved. Registers apply them on their next sync.");
     } catch (caught) {
-      setError(errorMessage(caught, "Could not save VAT settings."));
+      const message = errorMessage(caught, "Could not save VAT settings.");
+      if (/someone else|reload|stale/i.test(message)) setConflict(true);
+      setError(message);
     } finally {
       setBusy(false);
     }
@@ -107,10 +113,15 @@ export function VatSettings() {
             </p>
           </div>
         </div>
-        <PrimaryButton disabled={!changed || busy || trnInvalid} onClick={() => void save()}>
+        <PrimaryButton disabled={!changed || busy || trnInvalid || conflict} onClick={() => void save()}>
           {busy ? "Saving…" : "Save VAT settings"}
         </PrimaryButton>
       </div>
+      {conflict ? (
+        <p role="alert" className="mt-4 rounded-2xl bg-warning/10 px-4 py-3 text-sm text-charcoal">
+          A newer save arrived on the shared tax record. Reload current values before saving again.
+        </p>
+      ) : null}
 
       <div className="mt-6 grid gap-4 xl:grid-cols-[minmax(0,1fr)_280px]">
         <div className="space-y-4">

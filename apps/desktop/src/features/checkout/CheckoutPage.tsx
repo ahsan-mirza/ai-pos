@@ -20,14 +20,17 @@ import {
 import { useLocale } from "@ai-pos/ui";
 import {
   AlertTriangle,
+  ChevronRight,
   ChevronUp,
   FileText,
   Gift,
   PauseCircle,
   Percent,
   ReceiptText,
+  ScanLine,
   Send,
   ShoppingCart,
+  Trash2,
   Truck,
   X,
 } from "lucide-react";
@@ -111,6 +114,7 @@ import { refreshPricing } from "./customerPricing";
 import { CreditCustomerModal, CustomerBar, GuestLookup } from "./CustomerBar";
 import { ServedByPicker } from "./ServedByPicker";
 import { listenForTableEvents } from "../orders/tableSync";
+import { sessionKitchenFromLive } from "./fnb/kitchenLiveStatus";
 import { linesBelowFloor, loadFloors, type Floor } from "./floors";
 import { holdCart } from "./held";
 import { HeldCartsModal } from "./HeldCartsModal";
@@ -130,7 +134,7 @@ import { TipRow } from "../orders/TipRow";
 import { PriceOverrideModal } from "./PriceOverrideModal";
 import { CatalogSkeleton } from "./CatalogSkeleton";
 import { CatalogueViewToggle } from "./CatalogueViewToggle";
-import { CompactProductCard, ModelCompactCard, ModelListRow, ProductListRow } from "./CatalogueRows";
+import { ModelListRow, ProductListRow } from "./CatalogueRows";
 import { catalogueLayoutClass } from "./cataloguePresentation";
 import { ProductCard, type TierPreview } from "./ProductCard";
 import { useCatalogueView } from "./useCatalogueView";
@@ -456,11 +460,13 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
       taxCents: totals.tax,
       vatIncluded,
       totalCents: totals.total,
+      orderNumber: settlement?.order.number ?? null,
+      kitchenStatus: null,
       qr: intent && intent.status !== "CANCELLED" ? { payload: intent.payload, status: intent.status, amountCents: intent.amountCents } : null,
       thanks: rows.length === 0 ? thanks : null,
       notice: rows.length === 0 ? displayNotice : null,
     });
-  }, [cart.customer, currency, displayNotice, payment.choice, payment.qrIntent, payment.bnplIntent, rows, thanks, totals]);
+  }, [cart.customer, currency, displayNotice, payment.choice, payment.qrIntent, payment.bnplIntent, rows, settlement, thanks, totals]);
 
   useEffect(() => onDisplayReady(republishDisplay), []);
   useShellPage(charging, setNotice);
@@ -690,7 +696,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                 product_id: item.product_id,
                 quantity: item.quantity,
                 unit_price_cents: item.unit_price_cents,
-                sent: item.kitchen_status === "SENT_TO_KDS" || item.kitchen_status === "SERVED",
+                sent: item.kitchen_status !== "PENDING" && item.kitchen_status !== "VOIDED",
               })),
           })
             .then(finish)
@@ -726,7 +732,28 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
     };
     loadFloor();
     const stopLive = listenForTableEvents(store.id, (event) => {
-      if (event.type === "RESERVATION_CHANGED" || event.type === "TABLE_SESSION_CLOSED") loadFloor();
+      if (
+        event.type === "RESERVATION_CHANGED" ||
+        event.type === "TABLE_SESSION_CLOSED" ||
+        event.type === "ORDER_STATUS_CHANGED" ||
+        event.type === "KDS_ITEM_READY"
+      ) {
+        loadFloor();
+      }
+      if (event.type === "ORDER_STATUS_CHANGED" && event.order_id && event.kitchen_status) {
+        const mapped = sessionKitchenFromLive(event.kitchen_status);
+        const ids = new Set(event.item_ids ?? []);
+        const current = sessionRef.current;
+        if (!mapped || !current || current.server_order_id !== event.order_id || ids.size === 0) return;
+        const next = {
+          ...current,
+          items: current.items.map((item) => (ids.has(item.id) ? { ...item, kitchen_status: mapped } : item)),
+          updated_at: event.updated_at ?? current.updated_at,
+        };
+        sessionRef.current = next;
+        setTableSession(next);
+        void persistTicket(next).catch(() => undefined);
+      }
     });
     const timer = window.setInterval(loadFloor, 5000);
     return () => {
@@ -959,7 +986,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
   const splitGuests = useRef(settlement?.guests ?? 0);
 
   const sentToKitchen = (current: TableSession | null) =>
-    current?.items.some((item) => item.kitchen_status === "SENT_TO_KDS" || item.kitchen_status === "SERVED") ?? false;
+    current?.items.some((item) => item.kitchen_status !== "PENDING" && item.kitchen_status !== "VOIDED") ?? false;
 
   const commitService = async (next: TableSession, tableId: string | null) => {
     const saved = await persistTicket(next);
@@ -1472,9 +1499,9 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
             header={
               <DrawerHeader
                 compact
-                title="Current sale"
+                title="Current Sale"
                 count={itemLabel}
-                className="h-12 px-2.5"
+                className="h-14 px-3"
                 toolbar={
                   !capabilities.foodAndBeverage ? (
                     <ServedByPicker
@@ -1488,6 +1515,21 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                   ) : null
                 }
               >
+                <button
+                  type="button"
+                  aria-label={t("Clear sale")}
+                  title={t("Clear sale")}
+                  disabled={charging || cart.lines.length === 0}
+                  onClick={() => {
+                    if (cart.lines.length === 0) return;
+                    dispatch({ type: "clear" });
+                    setNotice(t("Sale cleared."));
+                  }}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-red-600 transition-colors hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40 disabled:opacity-40 dark:text-red-400 dark:hover:bg-red-500/10"
+                  data-clear-sale="true"
+                >
+                  <Trash2 size={18} aria-hidden="true" />
+                </button>
                 <button
                   ref={closeCartRef}
                   type="button"
@@ -1818,11 +1860,12 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                 {charging ? (
                   <span className="truncate">Recording sale…</span>
                 ) : (
-                  <span className="inline-flex max-w-full items-end justify-center gap-2">
-                    <span className="shrink-0 pb-1.5 text-sm font-semibold leading-none">
+                  <span className="inline-flex max-w-full items-center justify-center gap-2">
+                    <span className="shrink-0 text-sm font-semibold leading-none">
                       {payment.choice === "credit" ? "Credit" : t("Pay {amount}", { amount: "" }).trim()}
                     </span>
                     <CurrencyAmount cents={dueCents} currency={currency} size="pay" />
+                    <ChevronRight size={22} aria-hidden="true" className="shrink-0 opacity-90 rtl:rotate-180" />
                   </span>
                 )}
               </button>
@@ -2037,8 +2080,24 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                   onSubmit={(value) => void submitSearch(value)}
                   onShortcut={closeCart}
                   shortcut={food ? null : "F2"}
+                  size="touch"
                 />
               </div>
+              <button
+                type="button"
+                aria-label={t("Scan barcode")}
+                title={t("Scan barcode")}
+                disabled={charging}
+                onClick={() => {
+                  closeCart();
+                  searchRef.current?.focus();
+                  searchRef.current?.select();
+                }}
+                className="box-border inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 transition-colors hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/70 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                data-barcode-scan="button"
+              >
+                <ScanLine size={20} aria-hidden="true" />
+              </button>
               <CatalogueViewToggle value={catalogueView} onChange={chooseCatalogueView} />
             </div>
             {notice ? (
@@ -2067,7 +2126,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
             );
           })()}
 
-          {!catalogLoaded && catalog.products.length === 0 ? <CatalogSkeleton density={density} view={catalogueView} /> : null}
+          {!catalogLoaded && catalog.products.length === 0 ? <CatalogSkeleton density={density} view={catalogueView} menu={food} /> : null}
           {catalogLoaded && visibleHits.length === 0 && !searching ? (
             <div className="rounded-2xl border border-dashed border-zinc-300 px-4 py-5 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
               <p>
@@ -2090,7 +2149,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
               ) : null}
             </div>
           ) : null}
-          <ul className={catalogueLayoutClass(catalogueView)} data-catalogue-view={catalogueView}>
+          <ul className={catalogueLayoutClass(catalogueView, { menu: food })} data-catalogue-view={catalogueView}>
             {gridEntries.slice(0, GRID_LIMIT).map((entry) => {
               if (entry.kind === "model") {
                 const openModel = () =>
@@ -2105,18 +2164,6 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                 if (catalogueView === "list") {
                   return (
                     <ModelListRow
-                      key={`model-${entry.group.modelId}`}
-                      group={entry.group}
-                      currency={currency}
-                      disabled={charging}
-                      onOpen={openModel}
-                      onInfo={infoModel}
-                    />
-                  );
-                }
-                if (catalogueView === "compact") {
-                  return (
-                    <ModelCompactCard
                       key={`model-${entry.group.modelId}`}
                       group={entry.group}
                       currency={currency}
@@ -2152,7 +2199,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                   : [];
                 setDetails({ product, variants });
               };
-              if (catalogueView === "list") {
+              if (catalogueView === "list" && !food) {
                 return (
                   <ProductListRow
                     key={product.id}
@@ -2160,27 +2207,11 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                     currency={currency}
                     amount={amount}
                     pricedFrom={from != null}
-                    menu={food}
+                    menu={false}
                     disabled={charging}
                     onSelect={() => select(product, true)}
                     onInfo={openInfo}
-                    onCheckBranches={food ? undefined : () => setBranchCheck({ product })}
-                  />
-                );
-              }
-              if (catalogueView === "compact") {
-                return (
-                  <CompactProductCard
-                    key={product.id}
-                    hit={hit}
-                    currency={currency}
-                    amount={amount}
-                    pricedFrom={from != null}
-                    menu={food}
-                    disabled={charging}
-                    onSelect={() => select(product, true)}
-                    onInfo={openInfo}
-                    onCheckBranches={food ? undefined : () => setBranchCheck({ product })}
+                    onCheckBranches={() => setBranchCheck({ product })}
                   />
                 );
               }

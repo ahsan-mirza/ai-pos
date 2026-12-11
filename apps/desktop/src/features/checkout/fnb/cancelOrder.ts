@@ -30,9 +30,10 @@ export function sessionCancelStage(session: {
   items: { kitchen_status: KitchenStatus }[];
 }): CancelStage {
   const live = session.items.filter((item) => item.kitchen_status !== "VOIDED");
-  const sent = live.some((item) => item.kitchen_status === "SENT_TO_KDS" || item.kitchen_status === "SERVED");
+  const sent = live.some((item) => item.kitchen_status !== "PENDING" && item.kitchen_status !== "VOIDED");
   if (session.order_mode === "delivery" && sent) return "dispatched";
-  if (live.some((item) => item.kitchen_status === "SERVED")) return "preparing";
+  if (live.some((item) => item.kitchen_status === "SERVED" || item.kitchen_status === "READY" || item.kitchen_status === "PREPARING"))
+    return "preparing";
   if (sent) return "kitchen";
   return "draft";
 }

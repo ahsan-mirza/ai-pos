@@ -5,6 +5,9 @@ import {
   type BusinessProfile as Profile,
 } from "@ai-pos/shared-types";
 
+/** Settings → Products & inventory uses this to open a specific Inventory tab. */
+export const INVENTORY_TAB_HANDOFF = "ai-pos.inventory-tab";
+
 /** A tab is shown only when the profile lists it, any required capability is on, and the user holds a permission. */
 export interface InventoryTab {
   id: string;
@@ -41,6 +44,7 @@ const selling: InventoryTab[] = [
   tab("units", "Units", manage),
   tab("replenishment", "Replenishment", replenish),
   tab("counts", "Stock counts", counts),
+  tab("adjustments", "Stock Adjustments", counts),
   tab("purchase-orders", "Purchase orders", manage),
   tab("transfers", "Transfers", manage),
 ];
@@ -50,6 +54,7 @@ const models = tab("models", "Models", manage);
 const serials = tab("serials", "IMEI Tracker", view, Capability.SerialTracking);
 const expiry = tab("expiry", "Expiry", view, Capability.Fefo);
 const recipes = tab("recipes", "Recipes", manage, Capability.Recipes);
+const modifiers = tab("modifiers", "Modifiers", manage, Capability.MenuModifiers);
 
 const grocery: InventoryTab[] = [
   ...selling.slice(0, 8),
@@ -78,6 +83,7 @@ const food: InventoryTab[] = [
   tab("stock", "Ingredient stock", view),
   tab("products", "Menu items", catalogue),
   ...selling.slice(2),
+  modifiers,
   recipes,
 ];
 

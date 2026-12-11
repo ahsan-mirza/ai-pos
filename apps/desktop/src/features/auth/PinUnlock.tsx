@@ -196,7 +196,7 @@ export function PinUnlock({
             <button
               type="button"
               onClick={onActivate}
-              className={`mt-4 h-12 w-full rounded-2xl border text-sm font-semibold transition ${
+              className={`mt-4 box-border flex h-11 w-full items-center justify-center rounded-2xl border text-sm font-semibold transition ${
                 dark ? "border-white/15 text-white/80 hover:bg-white/10" : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100"
               }`}
             >

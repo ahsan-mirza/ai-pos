@@ -19,14 +19,20 @@ import {
   specSchemaFor,
   titleFromSpecs,
   type Gender,
+  type ModifierGroup,
   type PharmacyDraft,
   type PharmacyProductDetail,
   type TaxCategory,
   type VariantDraft,
 } from "@ai-pos/shared-types";
-import { ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react";
+import {
+  ProductFormSection,
+  ProductModalShell,
+  ProductValidationSummary,
+  buildProductSectionNav,
+  sectionIdForField,
+} from "@ai-pos/ui";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { ui } from "../../components/shell/tokens";
 import {
   inventoryApi,
   inventoryError,
@@ -41,21 +47,29 @@ import {
 import { CreatableLookupField } from "./creatableLookup";
 import { compressImageToWebp } from "./imageFile";
 import { priceOptionsPayload, type PriceDraft } from "./menuEntry";
-import { SavedPhotoGallery } from "./photoGallery";
 import { FashionMatrix } from "./fashionMatrix";
-import { ProductPhotos, type PendingPhoto } from "./productPhotos";
+import { MenuItemPhotoUploader } from "./menuItems/MenuItemPhotoUploader";
+import { PortionPricingEditor } from "./menuItems/PortionPricingEditor";
+import { ProductModifiersSection } from "./menuItems/ProductModifiersSection";
+import { RecipeConfigurationPanel } from "./menuItems/RecipeConfigurationPanel";
+import { modifiersApplicable } from "./modifiers/modifierMetrics";
+import type { PendingPhoto } from "./productPhotos";
 import { SpecEditor } from "./specEditor";
 import type { WorkspaceAccess } from "./panels";
 import {
   emptyProductForm,
   centsFromPrice,
+  isMenuSkuHidden,
   productCreateBody,
+  productFormSections,
   productUpdateBody,
   resolvedSku,
+  specsGenerateLabel,
   validateProductForm,
   type ProductFormState,
 } from "./productPayload";
-import { Banner, Field, FormModal, PrimaryButton, QuietButton, control } from "./ui";
+import { Banner, Field, QuietButton, control } from "./ui";
+import { money } from "./resource";
 
 function section(title: string) {
   return <h3 className="pt-2 text-sm font-semibold text-zinc-800 dark:text-zinc-100">{title}</h3>;
@@ -176,13 +190,23 @@ export function ProductDrawer({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [activeSectionId, setActiveSectionId] = useState("product-section-photos");
   const [priceRows, setPriceRows] = useState<PriceDraft[]>([
     { name: "", price: "", active: true },
     { name: "", price: "", active: true },
   ]);
+  const [modifierGroups, setModifierGroups] = useState<ModifierGroup[]>([]);
+  const [selectedModifierIds, setSelectedModifierIds] = useState<Set<string>>(() => new Set());
   const catalogAdmin = access.manage && access.storeId === null;
-  const patch = (part: Partial<ProductFormState>) => setState((current) => ({ ...current, ...part }));
-  const patchPharmacy = (part: Partial<PharmacyDraft>) => setPharmacy((current) => ({ ...current, ...part }));
+  const patch = (part: Partial<ProductFormState>) => {
+    setDirty(true);
+    setState((current) => ({ ...current, ...part }));
+  };
+  const patchPharmacy = (part: Partial<PharmacyDraft>) => {
+    setDirty(true);
+    setPharmacy((current) => ({ ...current, ...part }));
+  };
 
   useEffect(() => {
     if (!access.online) return;
@@ -210,6 +234,31 @@ export function ProductDrawer({
       })
       .catch(() => undefined);
   }, [product, access.fnb, access.online]);
+
+  useEffect(() => {
+    const showModifiers = modifiersApplicable(access.profile, new Set(access.menuModifiers ? ["menu_modifiers"] : []));
+    if (!showModifiers || !access.online) {
+      setModifierGroups([]);
+      setSelectedModifierIds(new Set());
+      return;
+    }
+    void inventoryApi
+      .modifierGroups()
+      .then((rows) => {
+        setModifierGroups(rows);
+        if (product) {
+          setSelectedModifierIds(
+            new Set(rows.filter((group) => (group.product_ids ?? []).includes(product.id)).map((group) => group.id)),
+          );
+        } else {
+          setSelectedModifierIds(new Set());
+        }
+      })
+      .catch(() => {
+        setModifierGroups([]);
+        setSelectedModifierIds(new Set());
+      });
+  }, [access.menuModifiers, access.online, access.profile, product]);
 
   useEffect(() => {
     if (!access.online || state.brandId === "" || state.subCategoryId === "") {
@@ -246,11 +295,25 @@ export function ProductDrawer({
   const visibleModels = models.filter(
     (item) => item.brand_id === state.brandId && item.sub_category_id === state.subCategoryId,
   );
-  const skuOptional = access.profile === "restaurant" || access.profile === "cafe";
-  const skuValue = resolvedSku(state, editing, skuOptional);
+  const skuHidden = isMenuSkuHidden(access.profile);
+  const menuRecipe = skuHidden;
+  const menuModifiers = modifiersApplicable(access.profile, new Set(access.menuModifiers ? ["menu_modifiers"] : []));
+  const modifiersBlocked =
+    state.serialized || state.weighed
+      ? "Serialized and weighed products cannot take modifiers."
+      : null;
+  const skuValue = resolvedSku(state, editing, skuHidden);
+  const formSections = productFormSections({ menuRecipe, menuModifiers });
 
   function jump(id: string) {
+    setActiveSectionId(id);
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function requestClose() {
+    if (busy) return;
+    if (dirty && !window.confirm("Discard unsaved changes?")) return;
+    onClose();
   }
 
   async function uniqueBarcode(kind: "ean13" | "code128"): Promise<string | null> {
@@ -277,10 +340,9 @@ export function ProductDrawer({
         setCategories(await inventoryApi.categories());
         patch({ categoryId: created.id, subCategoryId: "", modelId: "", specs: {} });
       } else if (kind === "sub" && state.categoryId) {
-        const parent = await inventoryApi.createSubCategory(state.categoryId, { name: label });
+        const created = await inventoryApi.createSubCategory(state.categoryId, { name: label });
         setCategories(await inventoryApi.categories());
-        const created = parent.sub_categories.find((item) => item.name.toLowerCase() === label.toLowerCase());
-        patch({ subCategoryId: created?.id ?? "", modelId: "", specs: {} });
+        patch({ subCategoryId: created.id, modelId: "", specs: {} });
       } else if (kind === "brand" && state.subCategoryId) {
         const created = await inventoryApi.createBrand({ name: label, sub_category_ids: [state.subCategoryId] });
         setBrands(await inventoryApi.brands());
@@ -306,20 +368,20 @@ export function ProductDrawer({
     const nextName = title !== "" ? title : state.name;
     patch({
       ...(title !== "" ? { name: nextName, nameTouched: true } : {}),
-      ...(!editing && !skuOptional ? { skuManual: true, sku: skuFromParts(state.skuPrefix, nextName, {}) } : {}),
+      ...(!editing && !skuHidden ? { skuManual: true, sku: skuFromParts(state.skuPrefix, nextName, {}) } : {}),
     });
   }
 
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!access.online) return;
-    let draft = { ...state, sku: skuValue };
+    let draft = { ...state, sku: skuHidden ? "" : skuValue };
     if (!editing && draft.barcode.trim() === "" && state.autoBarcode) {
       const code = await uniqueBarcode("ean13");
       if (!code) return;
       draft = { ...draft, barcode: code };
-      patch({ barcode: code, sku: skuValue });
-    } else if (draft.sku !== state.sku) {
+      patch({ barcode: code, ...(skuHidden ? {} : { sku: skuValue }) });
+    } else if (!skuHidden && draft.sku !== state.sku) {
       patch({ sku: skuValue });
     }
     const nextErrors = validateProductForm(draft, {
@@ -327,11 +389,10 @@ export function ProductDrawer({
       pharmacy: access.pharmacy,
       dispensingClass: pharmacy.dispensing_class,
       autoBarcode: state.autoBarcode,
-      skuOptional,
+      skuHidden,
     });
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
-    const menuRecipe = access.profile === "restaurant" || access.profile === "cafe";
     if (
       menuRecipe &&
       draft.itemType === ItemType.MadeToOrder &&
@@ -350,6 +411,7 @@ export function ProductDrawer({
       variantKeys: schema.variantKeys,
       keptKeys,
       pharmacy: access.pharmacy ? pharmacy : null,
+      skuHidden,
     };
     try {
       const included = variantRows.filter((row) => row.included);
@@ -410,14 +472,21 @@ export function ProductDrawer({
         return;
       }
       const menuOptions = access.fnb && draft.itemType === ItemType.MadeToOrder ? priceOptionsPayload(priceRows, centsFromPrice) : null;
+      const canPersistModifiers = menuModifiers && !draft.serialized && !draft.weighed;
       if (product) {
         await inventoryApi.updateProduct(product.id, productUpdateBody(draft, options));
         if (menuOptions) await inventoryApi.replacePriceOptions(product.id, menuOptions);
+        if (canPersistModifiers) {
+          await inventoryApi.setProductModifierGroups(product.id, { group_ids: [...selectedModifierIds] });
+        }
         if (photos.length > 0) await uploadPhotos(product.id);
         onSaved(access.fnb ? "Menu item updated." : state.active ? "Product updated." : "Product archived. Historical sales stay on the ledger.");
       } else {
         const created = await inventoryApi.createProduct(productCreateBody(draft, options));
         if (menuOptions) await inventoryApi.replacePriceOptions(created.id, menuOptions);
+        if (canPersistModifiers && selectedModifierIds.size > 0) {
+          await inventoryApi.setProductModifierGroups(created.id, { group_ids: [...selectedModifierIds] });
+        }
         if (photos.length > 0) await uploadPhotos(created.id);
         onSaved(access.pharmacy ? "Medicine created." : access.fnb ? "Menu item created." : "Product created.");
       }
@@ -443,41 +512,114 @@ export function ProductDrawer({
 
   const showWeight = access.weighed && !state.serialized && !state.openPrice;
   const showSerial = access.serialized && !access.pharmacy && !state.weighed && !state.openPrice && state.itemType !== ItemType.MadeToOrder;
+  const categoryName = category?.name ?? "";
+  const portionCount = priceRows.filter((row) => row.name.trim() !== "" && row.price.trim() !== "").length;
+  const mainPending = photos.find((item) => item.key === mainPhoto) ?? photos[0];
+  const summaryImageKey = mainPending?.key ?? null;
+  const summaryImage = useMemo(() => {
+    if (!mainPending) return null;
+    return URL.createObjectURL(mainPending.file);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- revoke when photo key changes
+  }, [summaryImageKey]);
+  useEffect(() => {
+    if (!summaryImage) return;
+    return () => URL.revokeObjectURL(summaryImage);
+  }, [summaryImage]);
+  const validationIssues = Object.entries(errors).map(([id, message]) => ({
+    id,
+    sectionId: sectionIdForField(id),
+    message,
+  }));
+  const completedIds = [
+    photos.length > 0 || editing ? "product-section-photos" : null,
+    state.categoryId ? "product-section-catalog" : null,
+    Object.keys(state.specs).some((key) => state.specs[key]?.trim()) ? "product-section-specs" : null,
+    state.name.trim() && state.price.trim() ? "product-section-product" : null,
+    portionCount >= 2 ? "product-section-pricing" : null,
+    state.sellWithoutRecipe || state.hasRecipe ? "product-section-recipe" : null,
+    menuModifiers && selectedModifierIds.size > 0 ? "product-section-modifiers" : null,
+    state.storeId && state.opening !== "" ? "product-section-stock" : null,
+  ].filter(Boolean) as string[];
+  const navSections = buildProductSectionNav(formSections, {
+    activeId: activeSectionId,
+    errorFields: Object.keys(errors),
+    completedIds,
+  });
+  const modalTitle = editing ? `Edit ${product.name}` : access.fnb ? "New menu item" : "New product";
+  const modalSubtitle = editing
+    ? skuHidden
+      ? product.barcode
+        ? `No SKU · ${product.barcode}`
+        : product.sku
+          ? `${product.sku} · No barcode`
+          : "Menu item"
+      : `${product.sku || "No SKU"} · ${product.barcode || "No barcode"}`
+    : "Products are shared by every branch; stock is per branch.";
 
   return (
-    <FormModal
-      title={editing ? `Edit ${product.name}` : access.fnb ? "New menu item" : "New product"}
-      subtitle={editing ? `${product.sku} · ${product.barcode ?? ""}` : "Products are shared by every branch; stock is per branch."}
-      onClose={onClose}
-      headerExtra={
-        <div className="mt-3 flex flex-wrap gap-2">
-          {[
-            ["product-section-catalog", "Catalog"],
-            ["product-section-specs", "Specifications"],
-            ["product-section-product", "Product"],
-            ["product-section-stock", "Stock"],
-          ].map(([id, label]) => (
-            <button key={id} type="button" onClick={() => jump(id ?? "")} className="rounded-full bg-zinc-100 px-3 py-1 text-xs font-semibold text-zinc-700">
-              {label}
-            </button>
-          ))}
-        </div>
+    <ProductModalShell
+      title={modalTitle}
+      subtitle={modalSubtitle}
+      stateLabel={editing ? (state.active ? "Active" : "Inactive") : dirty ? "Draft" : "Draft"}
+      stateTone={editing ? (state.active ? "success" : "neutral") : "neutral"}
+      onClose={requestClose}
+      sections={navSections}
+      activeSectionId={activeSectionId}
+      onSectionSelect={jump}
+      summary={{
+        title: state.name.trim() || (access.fnb ? "New menu item" : "New product"),
+        category: categoryName || null,
+        priceLabel: (() => {
+          const cents = centsFromPrice(state.price);
+          return cents == null ? "—" : money(cents);
+        })(),
+        portionCount: access.fnb && state.itemType === ItemType.MadeToOrder ? Math.max(portionCount, 1) : null,
+        recipeLabel: menuRecipe && state.itemType === ItemType.MadeToOrder ? (state.sellWithoutRecipe ? "Optional" : state.hasRecipe ? "Yes" : "Needed") : null,
+        modifiersLabel: menuModifiers
+          ? selectedModifierIds.size === 0
+            ? "None"
+            : String(selectedModifierIds.size)
+          : null,
+        statusLabel: editing ? (state.active ? "Active" : "Inactive") : "Draft",
+        statusTone: editing && state.active ? "success" : "neutral",
+        branchLabel: stores.find((store) => store.id === state.storeId)?.name ?? (access.storeId ? "This branch" : "All branches"),
+        imageUrl: summaryImage,
+      }}
+      formId="product-form"
+      onCancel={requestClose}
+      submitLabel={busy ? "Saving…" : editing ? "Save changes" : "Create product"}
+      busy={busy}
+      submitDisabled={!access.online}
+      footerLeading={
+        editing && access.manage && !access.pharmacy ? (
+          <QuietButton onClick={() => void remove()} disabled={busy}>
+            Delete if unused
+          </QuietButton>
+        ) : null
       }
-      footer={
-        <div className="flex flex-wrap justify-end gap-2">
-          <QuietButton onClick={onClose} disabled={busy}>Cancel</QuietButton>
-          <PrimaryButton type="submit" form="product-form" disabled={busy || !access.online}>
-            {busy ? "Saving…" : editing ? "Save changes" : "Create product"}
-          </PrimaryButton>
-        </div>
+      bodyTop={
+        <>
+          {error ? <Banner tone="error">{error}</Banner> : null}
+          {!access.online ? <Banner tone="info">Product changes stay closed until the connection returns.</Banner> : null}
+          <ProductValidationSummary issues={validationIssues} onSelect={jump} />
+        </>
       }
     >
-      <form id="product-form" className="space-y-4" onSubmit={(event) => void save(event)}>
-        {error ? <Banner tone="error">{error}</Banner> : null}
-        {!access.online ? <Banner tone="info">Product changes stay closed until the connection returns.</Banner> : null}
-        {editing && product ? <SavedPhotoGallery productId={product.id} /> : <ProductPhotos photos={photos} mainKey={mainPhoto} onChange={(next, main) => { setPhotos(next); setMainPhoto(main); }} />}
+      <form id="product-form" className="space-y-3" onSubmit={(event) => void save(event)}>
+        <ProductFormSection id="product-section-photos" title="Photos" description="JPEG, PNG or WebP, up to 5 MB each.">
+          <MenuItemPhotoUploader
+            productId={editing && product ? product.id : null}
+            photos={photos}
+            mainKey={mainPhoto}
+            onChange={(next, main) => {
+              setDirty(true);
+              setPhotos(next);
+              setMainPhoto(main);
+            }}
+          />
+        </ProductFormSection>
 
-        <h3 id="product-section-catalog" className="scroll-mt-4 pt-2 text-sm font-semibold">Catalog placement</h3>
+        <ProductFormSection id="product-section-catalog" title="Catalog" description="Category, brand and model placement.">
         <div className="grid gap-3 sm:grid-cols-2">
           <CreatableLookupField
             label="Category"
@@ -522,9 +664,10 @@ export function ProductDrawer({
             }}
           />
         </div>
+        </ProductFormSection>
 
         {access.pharmacy ? (
-          <>
+          <ProductFormSection id="product-section-specs" title="Pharmacy" description="Medicine identity, packs and registration.">
             {section("Medicine identity")}
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Product kind" required>
@@ -640,15 +783,17 @@ export function ProductDrawer({
               </div>
             ))}
             <p className="text-xs text-zinc-500">Manufacturer lot and expiry are recorded on the stock batch, not on this product.</p>
-          </>
+          </ProductFormSection>
         ) : (
-          <div id="product-section-specs" className="scroll-mt-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold">{schema.title || "Specifications"}</h3>
-              <button type="button" className="h-9 rounded-full bg-zinc-900 px-3 text-xs font-semibold text-white" onClick={generateFromSpecs}>
-                Auto-Generate Name & SKU from Specs
+          <ProductFormSection
+            id="product-section-specs"
+            title={schema.title || "Specifications"}
+            action={
+              <button type="button" className="h-11 rounded-full bg-zinc-900 px-3 text-xs font-semibold text-white dark:bg-zinc-100 dark:text-zinc-900" onClick={generateFromSpecs}>
+                {specsGenerateLabel(skuHidden)}
               </button>
-            </div>
+            }
+          >
             <SpecEditor
               schema={schema}
               specs={state.specs}
@@ -678,10 +823,10 @@ export function ProductDrawer({
                 onChange={setVariantRows}
               />
             ) : null}
-          </div>
+          </ProductFormSection>
         )}
 
-        <h3 id="product-section-product" className="scroll-mt-4 pt-2 text-sm font-semibold">Product</h3>
+        <ProductFormSection id="product-section-product" title="Product" description="Name, identifiers, tax and item options.">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Name" required error={errors.name}>
             <input className={control} value={state.name} onChange={(event) => patch({ name: event.target.value, nameTouched: true })} />
@@ -690,154 +835,33 @@ export function ProductDrawer({
             <input className={control} inputMode="decimal" value={state.price} onChange={(event) => patch({ price: event.target.value })} />
           </Field>
           {access.fnb && state.itemType === ItemType.MadeToOrder ? (
-            <fieldset className="sm:col-span-2">
-              <legend className="text-sm font-medium">Pricing & Portions</legend>
-              <p className="text-xs text-zinc-500">Leave the rows blank for a single price. Two or more names, such as Small Plate and Full Plate, are separate portions of this one item. The till asks the cashier to choose a portion. Modifiers stay separate.</p>
-              <div className="mt-2 space-y-2">
-                {priceRows.map((row, index) => (
-                  <div key={row.id ?? index} className="grid grid-cols-[minmax(0,1fr)_7rem_auto] items-center gap-2">
-                    <input
-                      className={control}
-                      aria-label={`Portion ${index + 1} name`}
-                      placeholder="Small Plate"
-                      value={row.name}
-                      onChange={(event) =>
-                        setPriceRows((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, name: event.target.value } : item)))
-                      }
-                    />
-                    <input
-                      className={control}
-                      aria-label={`Portion ${index + 1} price`}
-                      inputMode="decimal"
-                      placeholder="0.00"
-                      value={row.price}
-                      onChange={(event) =>
-                        setPriceRows((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, price: event.target.value } : item)))
-                      }
-                    />
-                    <div className="flex items-center gap-1">
-                      <label className="flex items-center gap-1 text-xs">
-                        <input
-                          type="checkbox"
-                          aria-label={`Portion ${index + 1} active`}
-                          checked={row.active !== false}
-                          onChange={(event) =>
-                            setPriceRows((current) =>
-                              current.map((item, itemIndex) => (itemIndex === index ? { ...item, active: event.target.checked } : item)),
-                            )
-                          }
-                        />
-                        Active
-                      </label>
-                      <button
-                        type="button"
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 dark:text-zinc-300 dark:hover:bg-white/10"
-                        aria-label={`Move portion ${index + 1} up`}
-                        disabled={index === 0}
-                        onClick={() =>
-                          setPriceRows((current) => {
-                            if (index === 0) return current;
-                            const next = [...current];
-                            const [moved] = next.splice(index, 1);
-                            if (!moved) return current;
-                            next.splice(index - 1, 0, moved);
-                            return next;
-                          })
-                        }
-                      >
-                        <ChevronUp size={16} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 dark:text-zinc-300 dark:hover:bg-white/10"
-                        aria-label={`Move portion ${index + 1} down`}
-                        disabled={index === priceRows.length - 1}
-                        onClick={() =>
-                          setPriceRows((current) => {
-                            if (index >= current.length - 1) return current;
-                            const next = [...current];
-                            const [moved] = next.splice(index, 1);
-                            if (!moved) return current;
-                            next.splice(index + 1, 0, moved);
-                            return next;
-                          })
-                        }
-                      >
-                        <ChevronDown size={16} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-zinc-600 hover:bg-red-50 hover:text-red-700 dark:text-zinc-300 dark:hover:bg-red-500/10"
-                        aria-label={`Remove portion ${index + 1}`}
-                        onClick={() => setPriceRows((current) => current.filter((_, itemIndex) => itemIndex !== index))}
-                      >
-                        <Trash2 size={16} aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+            <PortionPricingEditor rows={priceRows} onChange={setPriceRows} />
+          ) : null}
+          {menuRecipe && state.itemType === ItemType.MadeToOrder ? (
+            <RecipeConfigurationPanel
+              editing={editing}
+              sellWithoutRecipe={state.sellWithoutRecipe}
+              onChange={(sellWithoutRecipe) => patch({ sellWithoutRecipe })}
+            />
+          ) : null}
+          {skuHidden ? null : (
+            <Field label="SKU" required error={errors.sku} hint={editing ? "SKUs are fixed once a product exists." : "Letters, digits and dashes. Follows the name until you edit it."}>
+              <div className="flex min-w-0 flex-wrap gap-2">
+                <input className={`${control} min-w-0 flex-1`} value={skuValue} disabled={editing} placeholder="Generated from the name" onChange={(event) => patch({ skuManual: true, sku: cleanCode(event.target.value, 64) })} />
+                {editing ? null : <button type="button" className="h-11 shrink-0 rounded-full bg-zinc-900 px-3 text-xs font-semibold text-white" onClick={() => patch({ skuManual: true, sku: skuFromParts(state.skuPrefix, state.name, state.specs) })}>Auto Generate</button>}
               </div>
-              <button type="button" className={`${ui.iconButton} mt-2`} aria-label="Add portion" onClick={() => setPriceRows((current) => [...current, { name: "", price: "", active: true }])}>
-                <Plus size={18} aria-hidden="true" />
-              </button>
-            </fieldset>
-          ) : null}
-          {(access.profile === "restaurant" || access.profile === "cafe") && state.itemType === ItemType.MadeToOrder ? (
-            <fieldset className="sm:col-span-2">
-              <legend className="text-sm font-medium">Ingredient & Recipe Settings</legend>
-              <label className="mt-2 flex items-start gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  className="mt-1 h-5 w-5"
-                  role="switch"
-                  aria-checked={state.sellWithoutRecipe}
-                  checked={state.sellWithoutRecipe}
-                  onChange={(event) => {
-                    const next = event.target.checked;
-                    if (editing && next !== state.sellWithoutRecipe) {
-                      const confirmed = window.confirm(
-                        next
-                          ? "Future orders will sell this item without using its recipe. Saved tickets and sales stay as they are."
-                          : "Future orders will require this item's recipe. Saved tickets and sales stay as they are.",
-                      );
-                      if (!confirmed) return;
-                    }
-                    patch({ sellWithoutRecipe: next });
-                  }}
-                />
-                <span>
-                  <span className="font-medium">Sell without recipe / ingredient consumption</span>
-                  <span className="mt-1 block text-xs text-zinc-500">
-                    Enable this for items that are already prepared or whose raw ingredients are managed separately. These items can be sold without recipe validation or raw-ingredient deduction.
-                  </span>
-                  <span className="mt-1 block text-xs font-medium">
-                    {state.sellWithoutRecipe ? "Prepared item — no recipe consumption" : "Recipe required for POS sale"}
-                  </span>
-                </span>
-              </label>
-              {state.sellWithoutRecipe ? (
-                <p className="mt-2 text-xs text-zinc-500">This item bypasses recipe ingredient consumption. An existing recipe stays saved and is not used on new orders while this is on.</p>
-              ) : (
-                <p className="mt-2 text-xs text-zinc-500">Add the raw ingredients on Recipes. Portions share that recipe. The recipe stays in place if you later turn this on.</p>
-              )}
-            </fieldset>
-          ) : null}
-          <Field label="SKU" required={!skuOptional} error={errors.sku} hint={editing ? "SKUs are fixed once a product exists." : skuOptional ? "Optional. The product record identifies the item when this is blank." : "Letters, digits and dashes. Follows the name until you edit it."}>
-            <div className="flex min-w-0 flex-wrap gap-2">
-              <input className={`${control} min-w-0 flex-1`} value={skuValue} disabled={editing} placeholder={skuOptional ? "Optional" : "Generated from the name"} onChange={(event) => patch({ skuManual: true, sku: cleanCode(event.target.value, 64) })} />
-              {editing ? null : <button type="button" className="h-12 shrink-0 rounded-full bg-zinc-900 px-3 text-xs font-semibold text-white" onClick={() => patch({ skuManual: true, sku: skuFromParts(state.skuPrefix, state.name, state.specs) })}>Auto Generate</button>}
-            </div>
-            {editing ? null : <input className={`${control} mt-2`} value={state.skuPrefix} maxLength={8} placeholder="SKU prefix" onChange={(event) => patch({ skuPrefix: cleanCode(event.target.value, 8) })} />}
-          </Field>
+              {editing ? null : <input className={`${control} mt-2`} value={state.skuPrefix} maxLength={8} placeholder="SKU prefix" onChange={(event) => patch({ skuPrefix: cleanCode(event.target.value, 8) })} />}
+            </Field>
+          )}
           <Field label="Barcode / UPC / EAN" required={!editing && !state.autoBarcode} error={errors.barcode} hint={editing ? "Barcodes are fixed once a product exists." : "Leave blank to assign a unique EAN-13."}>
             <div className="flex min-w-0 flex-wrap gap-2">
               <input className={`${control} min-w-0 flex-1`} value={state.barcode} disabled={editing} onChange={(event) => patch({ barcode: event.target.value.trim(), autoBarcode: event.target.value.trim() === "" })} />
-              {editing ? null : <button type="button" className="h-12 shrink-0 rounded-full bg-zinc-900 px-3 text-xs font-semibold text-white" onClick={() => void uniqueBarcode("ean13").then((code) => { if (code) patch({ barcode: code, autoBarcode: false }); })}>EAN-13</button>}
+              {editing ? null : <button type="button" className="h-11 shrink-0 rounded-full bg-zinc-900 px-3 text-xs font-semibold text-white" onClick={() => void uniqueBarcode("ean13").then((code) => { if (code) patch({ barcode: code, autoBarcode: false }); })}>EAN-13</button>}
             </div>
             {editing ? null : (
               <div className="mt-2 flex flex-wrap gap-2">
-                <button type="button" className="h-9 rounded-full px-3 text-xs font-semibold ring-1 ring-zinc-300" onClick={() => void uniqueBarcode("code128").then((code) => { if (code) patch({ barcode: code, autoBarcode: false }); })}>Code 128</button>
-                <input className="h-9 w-28 rounded-xl border border-zinc-300 px-3 font-mono text-sm" value={state.barcodePrefix} maxLength={11} onChange={(event) => patch({ barcodePrefix: event.target.value.replace(/[^\dA-Za-z]/g, "").slice(0, 11) })} />
+                <button type="button" className="h-11 rounded-full px-3 text-xs font-semibold ring-1 ring-zinc-300" onClick={() => void uniqueBarcode("code128").then((code) => { if (code) patch({ barcode: code, autoBarcode: false }); })}>Code 128</button>
+                <input className="box-border h-11 w-28 rounded-xl border border-zinc-300 px-3 py-0 font-mono text-sm" value={state.barcodePrefix} maxLength={11} onChange={(event) => patch({ barcodePrefix: event.target.value.replace(/[^\dA-Za-z]/g, "").slice(0, 11) })} />
                 <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={state.autoBarcode} onChange={(event) => patch({ autoBarcode: event.target.checked })} /> Auto-assign if blank</label>
               </div>
             )}
@@ -922,7 +946,7 @@ export function ProductDrawer({
               {units.filter((unit) => unit.code !== "PIECE" && unit.is_active).map((unit) => {
                 const on = state.packs.includes(unit.code);
                 return (
-                  <button key={unit.code} type="button" aria-pressed={on} className={`h-10 rounded-full px-3 text-sm font-semibold ${on ? "bg-zinc-900 text-white" : "ring-1 ring-zinc-300"}`} onClick={() => patch({ packs: on ? state.packs.filter((code) => code !== unit.code) : [...state.packs, unit.code] })}>
+                  <button key={unit.code} type="button" aria-pressed={on} className={`h-11 rounded-full px-3 text-sm font-semibold ${on ? "bg-zinc-900 text-white" : "ring-1 ring-zinc-300"}`} onClick={() => patch({ packs: on ? state.packs.filter((code) => code !== unit.code) : [...state.packs, unit.code] })}>
                     {unit.name} · {unit.factor} pcs
                   </button>
                 );
@@ -931,16 +955,35 @@ export function ProductDrawer({
           </fieldset>
         ) : null}
 
+        </ProductFormSection>
+
+        {menuModifiers ? (
+          <ProductFormSection
+            id="product-section-modifiers"
+            title="Modifiers"
+            description="Optional add-on groups cashiers offer with this item. Leave empty when the item has no modifiers."
+          >
+            <ProductModifiersSection
+              groups={modifierGroups}
+              selectedIds={selectedModifierIds}
+              blockedReason={modifiersBlocked}
+              onChange={(next) => {
+                setDirty(true);
+                setSelectedModifierIds(next);
+              }}
+            />
+          </ProductFormSection>
+        ) : null}
+
         {!editing && state.itemType !== ItemType.MadeToOrder ? (
-          <>
-            <h3 id="product-section-stock" className="scroll-mt-4 pt-2 text-sm font-semibold">Stock</h3>
+          <ProductFormSection id="product-section-stock" title="Stock" description="Opening quantity and reorder level for one branch.">
             {showSerial ? (
               <label className="flex items-start gap-2 text-sm">
                 <input type="checkbox" className="mt-1 h-5 w-5" checked={state.serialized} onChange={(event) => patch({ serialized: event.target.checked, opening: event.target.checked ? "0" : state.opening })} />
                 <span>Track IMEI / serial numbers. Serialized stock is added by receiving IMEIs on a purchase order.</span>
               </label>
             ) : null}
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="mt-2 grid gap-3 sm:grid-cols-2">
               <Field label="Opening stock at" error={errors.store}>
                 <select className={control} value={state.storeId} disabled={access.storeId !== null} onChange={(event) => patch({ storeId: event.target.value })}>
                   <option value="">No branch yet</option>
@@ -954,7 +997,7 @@ export function ProductDrawer({
                 <input className={control} inputMode="numeric" value={state.reorder} disabled={state.storeId === ""} onChange={(event) => patch({ reorder: event.target.value })} />
               </Field>
             </div>
-          </>
+          </ProductFormSection>
         ) : null}
         {editing ? (
           <label className="flex items-start gap-2 text-sm">
@@ -962,10 +1005,7 @@ export function ProductDrawer({
             <span>Active. Inactive products stay in past sales. The register does not sell them.</span>
           </label>
         ) : null}
-        {editing && access.manage && !access.pharmacy ? (
-          <QuietButton onClick={() => void remove()} disabled={busy}>Delete if unused</QuietButton>
-        ) : null}
       </form>
-    </FormModal>
+    </ProductModalShell>
   );
 }

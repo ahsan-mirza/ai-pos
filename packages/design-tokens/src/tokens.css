@@ -48,7 +48,8 @@
   --pos-text-xl: 1.25rem;
   --pos-text-2xl: 1.5rem;
   --pos-control-sm: 2rem;
-  --pos-control-md: 2.5rem;
+  /* Default input/button height across web, admin, and desktop (44px). */
+  --pos-control-md: 2.75rem;
   --pos-control-lg: 3rem;
   --pos-control-touch: 3.5rem;
   --pos-control-line: 1.25;

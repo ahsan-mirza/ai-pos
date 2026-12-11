@@ -1,6 +1,13 @@
 import { env, previewHeaders } from "../../config/env";
 import { inTauri } from "../../lib/tauri";
 
+export interface LoyaltyTier {
+  name: string;
+  min_spend_cents: number;
+  /** Earn multiplier in basis points (10_000 = 1.0x). */
+  multiplier_pct: number;
+}
+
 export interface LoyaltyRules {
   enabled: boolean;
   /** Points earned per whole business-currency unit paid. */
@@ -8,9 +15,12 @@ export interface LoyaltyRules {
   /** Value of one point in minor units. */
   redeem_cents: number;
   min_redeem: number;
+  /** Months before unused points lapse; 0 means never. */
+  expiry_months?: number;
+  tiers?: LoyaltyTier[];
 }
 
-const OFF: LoyaltyRules = { enabled: false, earn_per_unit: 0, redeem_cents: 1, min_redeem: 1 };
+const OFF: LoyaltyRules = { enabled: false, earn_per_unit: 0, redeem_cents: 1, min_redeem: 1, expiry_months: 0, tiers: [] };
 
 export async function loadLoyaltyRules(): Promise<LoyaltyRules> {
   try {

@@ -5,7 +5,7 @@ describe("register layout defaults", () => {
   it("uses light until this device has saved a theme", () => {
     expect(resolveTheme(null)).toBe("light");
     expect(resolveTheme("")).toBe("light");
-    expect(resolveTheme("system")).toBe("light");
+    expect(resolveTheme("system")).toBe("system");
     expect(resolveTheme("dark")).toBe("dark");
     expect(resolveTheme("light")).toBe("light");
   });

@@ -85,9 +85,9 @@ export function CustomerSearchPopover({
         {t("Search customer")}
       </label>
       <Search
-        size={15}
+        size={18}
         aria-hidden="true"
-        className="pointer-events-none absolute start-2.5 top-1/2 z-10 -translate-y-1/2 text-zinc-500 dark:text-zinc-300"
+        className="pointer-events-none absolute start-3.5 top-1/2 z-10 -translate-y-1/2 text-zinc-500 dark:text-zinc-300"
       />
       <input
         id={inputId}
@@ -98,7 +98,7 @@ export function CustomerSearchPopover({
         autoComplete="off"
         disabled={disabled}
         value={query}
-        placeholder={t("Search customer")}
+        placeholder={t("Search customer (name, phone or ID)")}
         onFocus={() => setOpen(true)}
         onChange={(event) => {
           setQuery(event.target.value);
@@ -120,7 +120,7 @@ export function CustomerSearchPopover({
             setOpen(false);
           }
         }}
-        className="h-8 w-full rounded-full border border-zinc-200 bg-zinc-50 ps-8 pe-3 text-sm text-zinc-900 placeholder:text-zinc-500 focus:border-primary focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-white dark:placeholder:text-white/40 dark:focus:bg-zinc-900"
+        className="h-11 w-full rounded-full border border-zinc-200 bg-zinc-50 ps-11 pe-4 text-sm text-zinc-900 placeholder:text-zinc-500 focus:border-primary focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-white dark:placeholder:text-white/40 dark:focus:bg-zinc-900"
       />
       {open ? (
         <ul

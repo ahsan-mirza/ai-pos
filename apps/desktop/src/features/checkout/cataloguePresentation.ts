@@ -4,12 +4,18 @@ import { stockTone, stockUnit } from "./catalogCard";
 
 const cards = "grid min-w-0 content-start items-stretch [&>li]:h-auto [&>li]:min-w-0 [&>li]:w-full";
 
-/** Columns follow the catalogue width. A card starts at 13.125rem and does not inherit the pane height. */
-export function catalogueLayoutClass(view: CatalogueView): string {
-  if (view === "list") return "flex min-w-0 flex-col gap-2";
-  if (view === "compact") {
-    return `${cards} gap-[0.875rem] [grid-template-columns:repeat(auto-fill,minmax(min(100%,11.25rem),1fr))]`;
+/** Fixed menu card width. Extra space adds more columns; a single card never stretches full-pane. */
+export const MENU_CARD_TRACK = "18.5rem";
+
+const menuGrid =
+  "grid min-w-0 content-start justify-items-start gap-[0.875rem] [grid-template-columns:repeat(auto-fill,minmax(min(100%,18.5rem),18.5rem))] [&>li]:h-auto [&>li]:min-w-0 [&>li]:w-full [&>li]:max-w-[18.5rem]";
+
+/** Columns follow the catalogue width. Menu tiles stay compact horizontal cards and do not stretch full-pane. */
+export function catalogueLayoutClass(view: CatalogueView, options?: { menu?: boolean }): string {
+  if (options?.menu) {
+    return menuGrid;
   }
+  if (view === "list") return "flex min-w-0 flex-col gap-2";
   return `${cards} gap-[0.875rem] [grid-template-columns:repeat(auto-fill,minmax(min(100%,13.125rem),1fr))]`;
 }
 

@@ -1,24 +1,41 @@
-import { acceptBusinessSettings, Capability, capabilitySpec, isSupportedCurrency, profileSpec, type BusinessSettings, Permission } from "@ai-pos/shared-types";
+import {
+  acceptBusinessSettings,
+  isSupportedCurrency,
+  profileSpec,
+  resolvePosPolicy,
+  type BusinessSettings,
+  Permission,
+} from "@ai-pos/shared-types";
 import { useCallback, useEffect, useState } from "react";
 import { useShell } from "../../components/shell/ShellContext";
 import { terminal } from "../../config/terminal";
 import { getBusinessSettings } from "../../lib/api";
 import { fetchBusinessCurrency, inTauri, refreshRegisterPermissions } from "../../lib/tauri";
 import { refreshBrowserPermissions } from "../auth/session";
-import { useAppVersion } from "../../lib/appVersion";
 import { useCapabilities } from "../../lib/capabilities";
 import { activeStore, useBusinessSettingsMeta } from "../checkout/currency";
 import { AppearancePanel } from "./AppearancePanel";
-import { BusinessIdentityPanel } from "./BusinessIdentityPanel";
-import { BusinessTypeCard } from "./BusinessTypeCard";
+import { BusinessProfilePage } from "./BusinessProfilePage";
 import { CurrencyPanel } from "./CurrencyPanel";
+import { TaxInvoicingPanel } from "./TaxInvoicingPanel";
+import { SalesPosRulesPanel } from "./SalesPosRulesPanel";
+import { ProductsInventoryPanel } from "./ProductsInventoryPanel";
+import { CustomersLoyaltyPanel } from "./CustomersLoyaltyPanel";
 import { ExportDataPage } from "../restaurant/ExportDataPage";
 import { LaundryOpsPage } from "./LaundryOpsPage";
 import { canManageStaff } from "./staffAccess";
 import { StaffAccessPanel } from "./StaffAccessPanel";
-import { settingsAuditSummary } from "./settingsAudit";
+import { ModulesAddonsPanel } from "./ModulesAddonsPanel";
+import { IntegrationsPanel } from "./IntegrationsPanel";
+import { AlertsNotificationsPanel } from "./AlertsNotificationsPanel";
+import { AuditTrailPanel } from "./audit/AuditTrailPanel";
+import { ConnectivityOfflinePanel } from "./ConnectivityOfflinePanel";
+import { SecuritySessionPanel } from "./SecuritySessionPanel";
+import { UpdatesPanel } from "./UpdatesPanel";
+import { KeyboardShortcutsPanel } from "./KeyboardShortcutsPanel";
 import { readSettingsRail, searchSettings, settingsLocation, settingsSection, storeSettingsRail, visibleSettings } from "./settingsRoutes";
 import {
+  overviewSummaryItems,
   SettingsLayout,
   SettingsOverview,
   SettingsPageHeader,
@@ -26,7 +43,6 @@ import {
   SettingsScopeBadge,
   SettingsSectionCard,
   SettingsSidebar,
-  StoreInformationSummary,
 } from "./settingsUi";
 
 const PRO = "Managed in Business Pro. This register shows the current value and does not edit it.";
@@ -38,8 +54,7 @@ function blank(value: string | null | undefined, empty = "Not set"): string {
 
 export function SettingsWorkspace() {
   const { session, registerStatus, onSession } = useShell();
-  const { profile, enabled } = useCapabilities();
-  const version = useAppVersion();
+  const { profile, enabled, foodAndBeverage } = useCapabilities();
   const staff = canManageStaff(session.user.role_name, session.user.permissions);
   const reports = session.user.permissions.includes(Permission.PortalReportsRead);
   const routes = visibleSettings(profile, staff, reports);
@@ -69,7 +84,7 @@ export function SettingsWorkspace() {
   }, []);
 
   useEffect(() => {
-    if (active !== "hardware" || session.mode === "offline") return;
+    if (active !== "connectivity" || session.mode === "offline") return;
     let cancelled = false;
     const apply = (permissions: string[]) => {
       if (cancelled) return;
@@ -114,10 +129,15 @@ export function SettingsWorkspace() {
             prices_include_vat: tax?.prices_include_vat,
             standard_rate_bps: tax?.standard_rate_bps,
             vat_registered: Boolean(tax?.enforced),
+            tax_authority: tax?.tax_authority,
             business_profile: profileSnapshot?.business_profile ?? undefined,
             capabilities: profileSnapshot?.capabilities,
             planned_capabilities: profileSnapshot?.planned_capabilities,
             store_code: profileSnapshot?.tenant_id ?? undefined,
+            pos_policy: profileSnapshot?.pos_policy ? resolvePosPolicy(profileSnapshot.pos_policy) : undefined,
+            module_settings: profileSnapshot?.module_settings
+              ? ({ ...profileSnapshot.module_settings } as BusinessSettings["module_settings"])
+              : undefined,
           });
         })
         .catch((caught: unknown) => {
@@ -175,24 +195,15 @@ export function SettingsWorkspace() {
 
   const select = (id: string) => {
     const next = settingsLocation(id);
+    const sectionId = settingsSection(next);
     if (window.location.hash !== next) {
       const base = `${window.location.pathname}${window.location.search}`;
-      window.history.pushState({ posView: "settings", section: id }, "", `${base}${next}`);
+      window.history.pushState({ posView: "settings", section: sectionId }, "", `${base}${next}`);
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     }
-    setSection(id);
+    setSection(sectionId);
     setQuery("");
   };
-
-  const modules = [...enabled].map((item) => capabilitySpec(item).label);
-  const profileNote =
-    profile === "laundry"
-      ? "Laundry services, workflows, stations, machines, quality, and tags are their own pages."
-      : profile === "grocery"
-        ? "Weighed items, bag fees, and expiry alerts follow the modules turned on for this grocery business."
-        : profile === "restaurant" || profile === "cafe"
-          ? "Menu, tables, and kitchen modules follow the restaurant profile. They are not laundry or grocery controls."
-          : "Catalogue, variants, pricing, and stock rules follow this retail profile.";
 
   return (
     <div data-settings-frame className="flex h-full min-h-0 overflow-hidden">
@@ -222,82 +233,193 @@ export function SettingsWorkspace() {
         <div className="mx-auto flex max-w-6xl flex-col gap-4">
           <SettingsPageHeader
             title={active === "overview" ? "Settings" : page?.label ?? "Settings"}
-            subtitle={active === "overview" ? "Manage business operations, register behavior, devices, and access." : page?.description ?? ""}
+            subtitle={
+              active === "overview"
+                ? "Manage business operations, register behavior, devices and access."
+                : page?.description ?? ""
+            }
             business={blank(settings?.legal_name ?? store.name, store.name || "This business")}
             typeLabel={spec.shortLabel}
             modules={enabled.size}
+            branch={
+              active === "overview" ||
+              active === "business-profile" ||
+              active === "currency" ||
+              active === "tax" ||
+              active === "sales" ||
+              active === "catalogue" ||
+              active === "customers" ||
+              active === "export" ||
+              active === "staff" ||
+              active === "modules" ||
+              active === "integrations" ||
+              active === "notifications" ||
+              active === "audit" ||
+              active === "security" ||
+              active === "keyboard" ||
+              active === "updates"
+                ? blank(store.name, "")
+                : null
+            }
+            activated={
+              active === "overview" ||
+              active === "business-profile" ||
+              active === "currency" ||
+              active === "tax" ||
+              active === "sales" ||
+              active === "catalogue" ||
+              active === "customers" ||
+              active === "export" ||
+              active === "staff" ||
+              active === "modules" ||
+              active === "integrations" ||
+              active === "notifications" ||
+              active === "audit" ||
+              active === "security" ||
+              active === "keyboard" ||
+              active === "updates"
+                ? activation
+                  ? activation.activated
+                  : null
+                : null
+            }
+            registerCode={
+              active === "overview" ||
+              active === "business-profile" ||
+              active === "currency" ||
+              active === "tax" ||
+              active === "sales" ||
+              active === "catalogue" ||
+              active === "customers" ||
+              active === "export" ||
+              active === "staff" ||
+              active === "modules" ||
+              active === "integrations" ||
+              active === "notifications" ||
+              active === "audit" ||
+              active === "security" ||
+              active === "keyboard" ||
+              active === "updates"
+                ? activation?.register_code ?? null
+                : null
+            }
           />
-          <p className="text-sm text-zinc-500">
-            Branch {blank(store.name)} · {activation?.activated ? "Activated" : "Not activated"}
-            {activation?.register_code ? ` · ${activation.register_code}` : ""}
-          </p>
-          {page && active !== "overview" ? <SettingsScopeBadge scope={page.scope} managed={page.managed} /> : null}
-          {active === "overview" || active === "currency" ? (
-            <StoreInformationSummary
-              country={blank(settings?.country)}
-              location={blank(settings?.location)}
-              currency={settings?.currency ?? store.currency}
-              storeCode={blank(settings?.store_code ?? store.code)}
-              taxNumber={blank(settings?.trn, "Not registered")}
-            />
+          {page &&
+          active !== "overview" &&
+          active !== "business-profile" &&
+          active !== "currency" &&
+          active !== "tax" &&
+          active !== "sales" &&
+          active !== "catalogue" &&
+          active !== "customers" &&
+          active !== "export" &&
+          active !== "staff" &&
+          active !== "modules" &&
+          active !== "integrations" &&
+          active !== "notifications" &&
+          active !== "audit" &&
+          active !== "security" &&
+          active !== "keyboard" &&
+          active !== "updates" ? (
+            <SettingsScopeBadge scope={page.scope} managed={page.managed} />
           ) : null}
           {loadError && active !== "diagnostics" ? <p role="alert" className="text-sm text-red-700">{loadError}</p> : null}
-          {active === "overview" ? <SettingsOverview business={business} system={system} onOpen={select} /> : null}
-          {active === "currency" ? <CurrencyPanel settings={settings} canManage={canManage} onSaved={setSettings} /> : null}
-          {active === "appearance" ? <AppearancePanel cashier={session.user.full_name} part="appearance" /> : null}
-          {active === "hardware" ? (
-            <AppearancePanel
-              cashier={session.user.full_name}
-              part="hardware"
-              canConfigure={
-                session.user.permissions.includes(Permission.PosAccess) ||
-                session.user.permissions.includes(Permission.DevicesManage) ||
-                session.user.permissions.includes(Permission.SettingsManage)
-              }
-              canManageReceiptLanguage={session.user.permissions.includes(Permission.SettingsManage)}
+          {active === "overview" ? (
+            <SettingsOverview
+              business={business}
+              system={system}
+              onOpen={select}
+              summary={overviewSummaryItems({
+                businessName: blank(settings?.legal_name ?? store.name, store.name || "This business"),
+                profileLabel: spec.shortLabel,
+                registerCode: activation?.register_code,
+                currency: settings?.currency ?? store.currency ?? "",
+                taxLabel: settings
+                  ? settings.trn?.trim() || (settings.vat_registered ? "Registered" : "Not registered")
+                  : "",
+              })}
             />
           ) : null}
+          {active === "currency" ? (
+            <CurrencyPanel
+              settings={settings}
+              canManage={canManage}
+              offline={session.mode === "offline"}
+              onSaved={setSettings}
+            />
+          ) : null}
+          {active === "appearance" ? <AppearancePanel cashier={session.user.full_name} settings={settings} part="appearance" /> : null}
           {active === "business-profile" ? (
-            <div className="space-y-4">
-              <BusinessTypeCard />
-              <BusinessIdentityPanel
-                settings={settings}
-                canManage={canManage}
-                restrictedReason={restrictedReason}
-                offline={session.mode === "offline"}
-                onSaved={applyLoaded}
-                onReload={loadSettings}
-              />
-              <SettingsSectionCard>
-                <h2 className="text-lg font-semibold">Store code</h2>
-                <p className="mt-2 text-sm font-semibold">{blank(settings?.store_code ?? store.code)}</p>
-                <p className="mt-2 text-sm text-zinc-600">Read only. The store code is the tenant sign-in code and is not a branch setting.</p>
-              </SettingsSectionCard>
-            </div>
+            <BusinessProfilePage
+              settings={settings}
+              storeCode={blank(settings?.store_code ?? store.code, "")}
+              canManage={canManage}
+              restrictedReason={restrictedReason}
+              offline={session.mode === "offline"}
+              onSaved={applyLoaded}
+              onReload={loadSettings}
+            />
           ) : null}
           {active === "tax" ? (
-            <SettingsReadOnlyNotice
-              title="Tax and invoicing"
-              detail={`${settings?.vat_registered ? `VAT registered${settings.trn ? `, ${settings.trn}` : ""}.` : "Not registered."} ${settings?.prices_include_vat ? "Prices include VAT." : "Prices exclude VAT."} ${PRO}`}
+            <TaxInvoicingPanel
+              settings={settings}
+              currency={settings?.currency ?? store.currency}
+              canManage={canManage}
+              restrictedReason={restrictedReason}
+              offline={session.mode === "offline"}
+              onSaved={applyLoaded}
+              onReload={loadSettings}
             />
           ) : null}
           {active === "sales" ? (
-            <SettingsReadOnlyNotice title="Sales and POS rules" detail={`Return window ${settings?.pos_policy?.returns.window_days ?? "—"} days. Discount and refund rules stay on the server. ${PRO}`} />
+            <SalesPosRulesPanel
+              settings={settings}
+              currency={settings?.currency ?? store.currency}
+              offline={session.mode === "offline"}
+              canManage={canManage}
+              restrictedReason={restrictedReason}
+              onSaved={setSettings}
+            />
           ) : null}
-          {active === "catalogue" ? <SettingsReadOnlyNotice title="Products and inventory" detail={`${profileNote} ${PRO}`} /> : null}
+          {active === "catalogue" ? (
+            <ProductsInventoryPanel
+              settings={settings}
+              permissions={session.user.permissions}
+              offline={session.mode === "offline"}
+              canManage={canManage}
+              restrictedReason={restrictedReason}
+              onSaved={setSettings}
+            />
+          ) : null}
           {active === "customers" ? (
-            <SettingsReadOnlyNotice title="Customers and loyalty" detail={enabled.has(Capability.Loyalty) ? `Loyalty is enabled. Programme rules are ${PRO}` : "Loyalty is not enabled for this business. Customer lookup on the floor uses the existing customer list."} />
+            <CustomersLoyaltyPanel
+              settings={settings}
+              currency={settings?.currency ?? store.currency}
+              permissions={session.user.permissions}
+              offline={session.mode === "offline"}
+            />
           ) : null}
           {active === "export" ? (
-            <ExportDataPage storeId={session.user.store_id} canCustomers={session.user.permissions.includes(Permission.CustomersManage)} />
+            <ExportDataPage
+              storeId={session.user.store_id}
+              canCustomers={session.user.permissions.includes(Permission.CustomersManage)}
+              offline={session.mode === "offline"}
+              settingsUpdatedAt={settings?.updated_at}
+            />
           ) : null}
-          {active === "staff" ? <StaffAccessPanel actorRole={session.user.role_name} /> : null}
+          {active === "staff" ? (
+            <StaffAccessPanel
+              actorRole={session.user.role_name}
+              offline={session.mode === "offline"}
+              settingsUpdatedAt={settings?.updated_at}
+            />
+          ) : null}
           {active === "modules" ? (
-            <SettingsSectionCard>
-              <h2 className="text-lg font-semibold">Enabled modules</h2>
-              {modules.length > 0 ? <ul className="mt-3 flex flex-wrap gap-2">{modules.map((label) => <li key={label} className="rounded-full bg-zinc-100 px-3 py-1 text-xs font-medium">{label}</li>)}</ul> : <p className="mt-3 text-sm text-zinc-500">No modules are enabled.</p>}
-              <p className="mt-3 text-sm text-zinc-600">{PRO} Add-on purchases and access are not edited here.</p>
-            </SettingsSectionCard>
+            <ModulesAddonsPanel
+              settings={settings}
+              offline={session.mode === "offline"}
+              onNavigate={select}
+            />
           ) : null}
           {active === "workflows" ? <SettingsReadOnlyNotice title="Workflows and operations" detail={profile === "laundry" ? "Open Laundry workflows, stations, machines, and quality in the list. Those pages are read-only." : `${PRO} This profile has no laundry production settings.`} /> : null}
           {active === "laundry-services" ? <LaundryOpsPage topic="services" permissions={session.user.permissions} /> : null}
@@ -306,14 +428,30 @@ export function SettingsWorkspace() {
           {active === "laundry-machines" ? <LaundryOpsPage topic="machines" permissions={session.user.permissions} /> : null}
           {active === "laundry-quality" ? <LaundryOpsPage topic="quality" permissions={session.user.permissions} /> : null}
           {active === "laundry-tags" ? <LaundryOpsPage topic="tags" permissions={session.user.permissions} /> : null}
-          {active === "integrations" ? <SettingsReadOnlyNotice title="Integrations" detail={`${PRO} API tokens, private keys, and payment secrets are not shown on this register.`} /> : null}
+          {active === "integrations" ? (
+            <IntegrationsPanel
+              settings={settings}
+              offline={session.mode === "offline"}
+              onNavigate={select}
+              registerStatus={registerStatus}
+            />
+          ) : null}
           {active === "notifications" ? (
-            profile === "laundry" ? <LaundryOpsPage topic="notifications" permissions={session.user.permissions} /> : <SettingsReadOnlyNotice title="Notifications" detail={`${PRO} This register does not edit business alerts.`} />
+            <AlertsNotificationsPanel
+              settings={settings}
+              offline={session.mode === "offline"}
+              onNavigate={select}
+              registerStatus={registerStatus}
+            />
           ) : null}
           {active === "audit" ? (
-            <SettingsReadOnlyNotice
-              title="Audit trail"
-              detail={settingsAuditSummary(settings?.updated_at, settings?.updated_by_name, settings?.timezone)}
+            <AuditTrailPanel
+              permissions={session.user.permissions}
+              offline={session.mode === "offline"}
+              timezone={settings?.timezone}
+              registerCode={activation?.register_code ?? null}
+              settingsUpdatedAt={settings?.updated_at}
+              settingsUpdatedBy={settings?.updated_by_name}
             />
           ) : null}
           {active === "terminal" ? (
@@ -329,13 +467,51 @@ export function SettingsWorkspace() {
             </SettingsSectionCard>
           ) : null}
           {active === "connectivity" ? (
-            <SettingsReadOnlyNotice title="Connectivity" detail={registerStatus ? `${registerStatus.label}. ${registerStatus.title}` : "The open page has not published a connection reading yet."} />
+            <ConnectivityOfflinePanel
+              cashier={session.user.full_name}
+              offline={session.mode === "offline"}
+              registerStatus={registerStatus}
+              settingsLoadError={loadError}
+              settingsUpdatedAt={settings?.updated_at}
+              entitlementRevision={settings?.entitlement_revision}
+              canConfigure={
+                session.user.permissions.includes(Permission.PosAccess) ||
+                session.user.permissions.includes(Permission.DevicesManage) ||
+                session.user.permissions.includes(Permission.SettingsManage)
+              }
+              canManageReceiptLanguage={session.user.permissions.includes(Permission.SettingsManage)}
+              session={session}
+            />
           ) : null}
-          {active === "security" ? <SettingsReadOnlyNotice title="Security and session" detail={`Signed in as ${session.user.full_name} (${session.user.role_name})${session.mode === "offline" ? ", offline unlock" : ""}. Lock register stays in the outer sidebar. This screen does not issue an online token or change the PIN policy.`} /> : null}
-          {active === "keyboard" ? <SettingsReadOnlyNotice title="Keyboard" detail="The touch keyboard opens from the Keyboard control on the bottom status bar. Shortcut editing is not available on this register." /> : null}
-          {active === "sync" ? <SettingsReadOnlyNotice title="Sync and local data" detail={registerStatus ? `${registerStatus.label}. ${registerStatus.title} There is no reset or force-sync control here.` : "Queue counts appear in the bottom bar when a page publishes them. There is no reset control here."} /> : null}
-          {active === "updates" ? <SettingsSectionCard><h2 className="text-lg font-semibold">Application version</h2><p className="mt-2 text-sm">v{version}. Updates use the existing update prompt. This page does not download an installer.</p></SettingsSectionCard> : null}
-          {active === "diagnostics" ? <SettingsReadOnlyNotice title="Diagnostics" detail={loadError ? `Business settings could not be loaded: ${loadError}` : "Business settings loaded. Tokens, PINs, and customer records are not included in this view."} /> : null}
+          {active === "security" ? (
+            <SecuritySessionPanel
+              session={session}
+              offline={session.mode === "offline"}
+              activation={activation}
+              registerStatus={registerStatus}
+              timezone={settings?.timezone}
+              settingsUpdatedAt={settings?.updated_at}
+              entitlementRevision={settings?.entitlement_revision}
+              onNavigate={select}
+            />
+          ) : null}
+          {active === "keyboard" ? (
+            <KeyboardShortcutsPanel
+              profile={profile}
+              foodAndBeverage={foodAndBeverage}
+              offline={session.mode === "offline"}
+              registerStatus={registerStatus}
+              onNavigate={select}
+            />
+          ) : null}
+          {active === "updates" ? (
+            <UpdatesPanel
+              offline={session.mode === "offline"}
+              registerStatus={registerStatus}
+              settingsUpdatedAt={settings?.updated_at}
+              entitlementRevision={settings?.entitlement_revision}
+            />
+          ) : null}
         </div>
       </SettingsLayout>
     </div>

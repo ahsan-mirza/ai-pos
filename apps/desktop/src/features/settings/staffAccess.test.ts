@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { canManageStaff, pinIsAcceptable, rolesActorMayGrant, seatLabel, staffStatus, type StaffRow } from "./staffAccess";
+import {
+  canManageStaff,
+  filterStaffRows,
+  pinIsAcceptable,
+  roleAccessScope,
+  roleKeyFunctions,
+  roleRegisterAccess,
+  rolesActorMayGrant,
+  seatLabel,
+  staffActiveLabel,
+  staffInitials,
+  staffStatus,
+  type StaffRow,
+} from "./staffAccess";
 
 const row = (patch: Partial<StaffRow>): StaffRow => ({
   name: "Nora",
@@ -30,5 +43,21 @@ describe("staff access", () => {
     expect(rolesActorMayGrant("Cashier")).toEqual([]);
     expect(pinIsAcceptable("1357")).toBe(true);
     expect(pinIsAcceptable("12")).toBe(false);
+    expect(staffInitials("Amina Malik")).toBe("AM");
+    expect(staffActiveLabel(true)).toBe("Active");
+    expect(staffActiveLabel(false)).toBe("Inactive");
+    expect(roleAccessScope("Cashier")).toContain("POS");
+    expect(roleRegisterAccess("Cashier")).toContain("This register");
+    expect(roleKeyFunctions("Store Manager")).toContain("Staff");
+    expect(
+      filterStaffRows(
+        [
+          { full_name: "Amina", username: "amina", role_name: "Cashier", is_active: 1 },
+          { full_name: "Sam", username: "sam", role_name: "Store Manager", is_active: 0 },
+        ],
+        "sam",
+        "all",
+      ),
+    ).toHaveLength(1);
   });
 });

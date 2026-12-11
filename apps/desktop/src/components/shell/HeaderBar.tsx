@@ -1,6 +1,6 @@
 import { LanguageSwitch, useLocale } from "@ai-pos/ui";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { FlaskConical, Moon, MoreHorizontal, Sun } from "lucide-react";
+import { FlaskConical, Monitor, Moon, MoreHorizontal, Sun } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { OpenDrawerButton } from "../../features/audit/OpenDrawerButton";
 import { useCapabilities } from "../../lib/capabilities";
@@ -21,6 +21,7 @@ function ThemeToggle() {
   const options = [
     { id: "light", label: t("Light theme"), icon: Sun },
     { id: "dark", label: t("Dark theme"), icon: Moon },
+    { id: "system", label: t("System theme"), icon: Monitor },
   ] as const;
 
   return (
@@ -104,8 +105,13 @@ export function HeaderBar({
   }, [more]);
 
   return (
-    <header ref={headerRef} className="relative z-30 flex h-9 shrink-0 items-center gap-1.5 border-b border-zinc-200 bg-white px-2.5 dark:border-zinc-800 dark:bg-zinc-900 min-[80rem]:gap-2 min-[80rem]:px-3">
-      <div className="min-w-0 flex-1">{leading ? <div className="w-full min-w-[14rem] max-w-md">{leading}</div> : null}</div>
+    <header
+      ref={headerRef}
+      className={`relative z-30 flex shrink-0 items-center gap-1.5 border-b border-zinc-200 bg-white px-2.5 dark:border-zinc-800 dark:bg-zinc-900 min-[80rem]:gap-2 min-[80rem]:px-3 ${
+        leading ? "h-14" : "h-9"
+      }`}
+    >
+      <div className="min-w-0 flex-1">{leading ? <div className="w-full min-w-[14rem] max-w-xl">{leading}</div> : null}</div>
       <div className="flex shrink-0 items-center gap-1.5 min-[85.375rem]:gap-2">
         {practice ? (
           <span

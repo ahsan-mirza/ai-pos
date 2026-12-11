@@ -1,11 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { currencySaveEnabled, scopeLabel, searchSettings, settingsSection, visibleSettings } from "./settingsRoutes";
+import {
+  connectivityTab,
+  currencySaveEnabled,
+  scopeLabel,
+  searchSettings,
+  settingsLocation,
+  settingsSection,
+  visibleSettings,
+} from "./settingsRoutes";
 
 describe("settings routes", () => {
   it("opens the overview and keeps old bookmarks on the new section", () => {
     expect(settingsSection("#/settings")).toBe("overview");
     expect(settingsSection("#/settings/currency")).toBe("currency");
-    expect(settingsSection("#/settings/receipts")).toBe("hardware");
+    expect(settingsSection("#/settings/receipts")).toBe("connectivity");
+    expect(settingsSection("#/settings/hardware")).toBe("connectivity");
+    expect(settingsSection("#/settings/sync")).toBe("connectivity");
+    expect(settingsSection("#/settings/diagnostics")).toBe("connectivity");
     expect(settingsSection("#/settings/vat")).toBe("tax");
     expect(settingsSection("#/settings/laundry-floor")).toBe("laundry-workflows");
     expect(settingsSection("#/settings/exports")).toBe("export");
@@ -13,12 +24,28 @@ describe("settings routes", () => {
     expect(settingsSection("#/laundry/settings")).toBe("overview");
   });
 
+  it("maps legacy hardware and sync hashes onto Connectivity tabs", () => {
+    expect(connectivityTab("#/settings/hardware")).toBe("printer");
+    expect(connectivityTab("#/settings/receipts")).toBe("printer");
+    expect(connectivityTab("#/settings/sync")).toBe("sync");
+    expect(connectivityTab("#/settings/diagnostics")).toBe("data");
+    expect(connectivityTab("#/settings/connectivity")).toBe("overview");
+    expect(connectivityTab("#/settings/connectivity?tab=network")).toBe("network");
+    expect(connectivityTab("#/settings/connectivity?tab=printer")).toBe("printer");
+    expect(settingsLocation("hardware")).toBe("#/settings/connectivity?tab=printer");
+    expect(settingsLocation("sync")).toBe("#/settings/connectivity?tab=sync");
+    expect(settingsLocation("connectivity", "data")).toBe("#/settings/connectivity?tab=data");
+  });
+
   it("hides laundry and staff items unless that profile can use them", () => {
     const grocery = visibleSettings("grocery", false).map((item) => item.id);
     expect(grocery).not.toContain("laundry-services");
     expect(grocery).not.toContain("staff");
     expect(grocery).toContain("currency");
-    expect(grocery).toContain("hardware");
+    expect(grocery).toContain("connectivity");
+    expect(grocery).not.toContain("hardware");
+    expect(grocery).not.toContain("sync");
+    expect(grocery).not.toContain("diagnostics");
     expect(grocery).not.toContain("export");
     expect(visibleSettings("cafe", false, false).map((item) => item.id)).not.toContain("export");
     expect(visibleSettings("cafe", false, true).map((item) => item.id)).toContain("export");
@@ -28,10 +55,10 @@ describe("settings routes", () => {
 
   it("searches visible labels and keeps business currency out of register settings", () => {
     const routes = visibleSettings("laundry", false);
-    expect(searchSettings(routes, "printer").map((item) => item.id)).toEqual(["hardware"]);
+    expect(searchSettings(routes, "printer").map((item) => item.id)).toEqual(["connectivity"]);
     expect(searchSettings(routes, "operations").map((item) => item.id)).toContain("workflows");
     expect(routes.find((item) => item.id === "workflows")?.short).toBe("Workflows");
-    expect(routes.find((item) => item.id === "workflows")?.label).toBe("Workflows and operations");
+    expect(routes.find((item) => item.id === "workflows")?.label).toBe("Workflows & operations");
     expect(searchSettings(routes, "exchange").map((item) => item.id)).toEqual(["currency"]);
     expect(searchSettings(routes, "").length).toBe(0);
     const currency = routes.find((item) => item.id === "currency");

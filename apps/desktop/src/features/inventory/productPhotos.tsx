@@ -72,9 +72,7 @@ export function ProductPhotos({
   };
 
   return (
-    <div className="mb-5">
-      <p className="text-sm font-semibold">Photos</p>
-      <p className="mb-2 text-xs text-zinc-500">JPEG, PNG or WebP, up to 5 MB. The main photo is the picture shown on the register.</p>
+    <div>
       {photos.length > 0 ? (
         <ul className="mb-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
           {photos.map((photo) => {
@@ -112,9 +110,9 @@ export function ProductPhotos({
           event.preventDefault();
           add(event.dataTransfer.files);
         }}
-        className="flex h-28 w-full items-center justify-center rounded-2xl border border-dashed border-zinc-300 bg-zinc-50 text-sm text-zinc-600"
+        className="flex h-16 w-full items-center justify-center rounded-xl border border-dashed border-zinc-300 bg-zinc-50 text-sm text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900"
       >
-        Drop photos here or browse files
+        Add photos
       </button>
       <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" multiple className="hidden" onChange={(event) => add(event.target.files)} />
       {error ? <p role="alert" className="mt-2 text-xs font-medium text-red-700">{error}</p> : null}

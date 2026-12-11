@@ -33,6 +33,8 @@ const MODES: { id: OrderMode; label: string; icon: typeof UtensilsCrossed }[] = 
 const STATUS_LABEL: Record<string, string> = {
   PENDING: "In this round",
   SENT_TO_KDS: "Sent to kitchen",
+  PREPARING: "Preparing",
+  READY: "Ready",
   SERVED: "Served",
   VOIDED: "Voided",
 };
@@ -241,7 +243,7 @@ export function OrderModeBar({
   const floorTables = floors.flatMap((item) => item.tables);
   const keptLines = session?.items.filter((item) => item.kitchen_status !== "VOIDED").length ?? 0;
   const kitchen =
-    session?.items.some((item) => item.kitchen_status === "SENT_TO_KDS" || item.kitchen_status === "SERVED") ?? false;
+    session?.items.some((item) => item.kitchen_status !== "PENDING" && item.kitchen_status !== "VOIDED") ?? false;
 
   useEffect(() => {
     if (picking.current) return;
@@ -490,23 +492,29 @@ export function OrderModeBar({
   const drivers = driver && !staff.some((member) => member.full_name === driver) ? [driver, ...staff.map((member) => member.full_name)] : staff.map((member) => member.full_name);
 
   return (
-    <section className="min-w-0 rounded-xl border border-zinc-200 bg-white p-1 dark:border-zinc-800 dark:bg-zinc-900">
+    <section className="min-w-0 rounded-xl border border-zinc-200 bg-white p-1.5 dark:border-zinc-800 dark:bg-zinc-900">
       {choosing ? (
         <div
-          className="grid h-8 grid-cols-3 gap-1 max-[30rem]:flex max-[30rem]:snap-x max-[30rem]:overflow-x-auto"
+          className="grid grid-cols-3 gap-2 max-[30rem]:flex max-[30rem]:snap-x max-[30rem]:overflow-x-auto"
           role="group"
           aria-label="Order type"
         >
           {MODES.map((item) => {
             const Icon = item.icon;
+            const selected = mode === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
+                aria-pressed={selected}
                 onClick={() => pickMode(item.id)}
-                className="flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2 text-sm font-semibold text-zinc-950 transition-colors hover:border-primary-500 hover:bg-primary-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 max-[30rem]:min-w-32 max-[30rem]:shrink-0 max-[30rem]:snap-start dark:border-zinc-700 dark:bg-zinc-950 dark:text-white dark:hover:border-primary-500"
+                className={`box-border flex min-h-14 min-w-0 items-center justify-center gap-2.5 rounded-2xl border px-3 text-sm font-semibold shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-1 active:scale-[0.99] max-[30rem]:min-w-32 max-[30rem]:shrink-0 max-[30rem]:snap-start ${
+                  selected
+                    ? "border-primary-500 bg-primary-500/10 text-zinc-950 ring-1 ring-primary-500/30 dark:bg-primary-500/15 dark:text-white"
+                    : "border-zinc-300 bg-white text-zinc-900 hover:border-primary-500 hover:bg-primary-500/5 dark:border-zinc-600 dark:bg-zinc-950 dark:text-white dark:hover:border-primary-500"
+                }`}
               >
-                <Icon size={15} aria-hidden="true" className="shrink-0 text-primary-500" />
+                <Icon size={20} aria-hidden="true" className="shrink-0 text-primary-500" />
                 <span className="truncate">{item.label}</span>
               </button>
             );

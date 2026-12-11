@@ -51,7 +51,7 @@ export function SpecEditor({
             </label>
             <button
               type="button"
-              className="h-12 self-end rounded-xl border border-zinc-200 px-4 text-sm font-semibold"
+              className="h-11 self-end rounded-xl border border-zinc-200 px-4 text-sm font-semibold"
               onClick={() => {
                 const next = { ...specs };
                 delete next[key];
@@ -74,7 +74,7 @@ export function SpecEditor({
           <button
             type="button"
             disabled={draft === "" || draftValue.trim() === ""}
-            className="h-12 self-end rounded-xl bg-zinc-900 px-4 text-sm font-semibold text-white disabled:opacity-40"
+            className="h-11 self-end rounded-xl bg-zinc-900 px-4 text-sm font-semibold text-white disabled:opacity-40"
             onClick={() => {
               onChange({ ...specs, [draft]: draftValue.trim() });
               setDraftName("");

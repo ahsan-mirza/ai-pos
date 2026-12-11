@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { laundryCall, noticeFromError, type FloorNotice } from "./diagnostics";
 import { retailCall } from "../../lib/retailClient";
-import { LaundryEmptyState, LaundryErrorState, LaundryStatusBadge, money } from "./ui";
+import { LaundryEmptyState, LaundryErrorState, LaundryStatusBadge, fieldClass, money } from "./ui";
 
 interface OrderRow {
   id: string;
@@ -175,7 +175,7 @@ export function LaundryCustomersPage({ signedIn }: { signedIn: boolean }) {
       {signedIn && !notice ? (
         <label className="block text-xs font-semibold uppercase tracking-wide text-charcoal/55">
           Find a customer
-          <input className="mt-1 min-h-12 w-full rounded-xl border border-zinc-200 px-3" value={query} onChange={(event) => setQuery(event.target.value)} />
+          <input className={`mt-1 ${fieldClass}`} value={query} onChange={(event) => setQuery(event.target.value)} />
         </label>
       ) : null}
       {rows && shown.length === 0 ? <LaundryEmptyState title="No matching customer" detail="Try another name, or take the order as the walk-in customer already on the register." /> : null}

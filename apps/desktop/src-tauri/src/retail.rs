@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-const PREFIXES: [&str; 34] = [
+const PREFIXES: [&str; 39] = [
     "/api/v1/gift-cards",
     "/api/v1/customers",
     "/api/v1/quotes",
@@ -36,6 +36,8 @@ const PREFIXES: [&str; 34] = [
     "/api/v1/pharmacy",
     "/api/v1/recipes",
     "/api/v1/menu/products",
+    "/api/v1/menu/modifier-groups",
+    "/api/v1/menu/modifier-templates",
     "/api/v1/stores",
     "/api/v1/laundry",
     "/api/v1/terminals",
@@ -43,6 +45,12 @@ const PREFIXES: [&str; 34] = [
     "/api/v1/expenses",
     "/api/v1/payables",
     "/api/v1/settings",
+    // Business Pro audit trail (read + export). Writes still go through audit::flush → /sync.
+    "/api/v1/audit-logs",
+    // Cancellation / void report for the Void & waste register screen.
+    "/api/v1/reports",
+    // Plan summary only — not checkout, marketplace purchase, or subscription changes.
+    "/api/v1/billing/access",
 ];
 
 fn safe(path: &str) -> bool {
@@ -86,6 +94,16 @@ fn failure_with(status: u16, code: &str, message: &str, request_id: &str) -> Str
 /// Laundry routes need the cashier token. A terminal key alone is not that session.
 pub(crate) fn laundry_blocked(path: &str, has_user_token: bool) -> bool {
     path.starts_with("/api/v1/laundry") && !has_user_token
+}
+
+/// Audit trail reads need the cashier token (`audit:read`). Offline unlock has none.
+pub(crate) fn audit_blocked(path: &str, has_user_token: bool) -> bool {
+    path.starts_with("/api/v1/audit-logs") && !has_user_token
+}
+
+fn audit_export_path(path: &str) -> bool {
+    path == "/api/v1/audit-logs/export"
+        || path.starts_with("/api/v1/audit-logs/export?")
 }
 
 fn api_refusal(status: u16, value: &Value, header_id: &str) -> String {
@@ -136,7 +154,7 @@ pub async fn retail_request(
         .lock()
         .map_err(|err| err.to_string())?
         .clone();
-    if laundry_blocked(&path, user_token.is_some()) {
+    if laundry_blocked(&path, user_token.is_some()) || audit_blocked(&path, user_token.is_some()) {
         if session.mode == "offline" {
             return Err(failure(
                 0,
@@ -393,6 +411,75 @@ fn workbook_key(value: &str) -> bool {
             .all(|char| char.is_ascii_alphanumeric() || "._:-".contains(char))
 }
 
+/// Authorized audit trail file download (CSV / PDF / JSON). Requires a signed-in user token.
+#[tauri::command]
+pub async fn retail_audit_export(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<Value, String> {
+    let session = state
+        .session()?
+        .ok_or_else(|| failure(401, "locked", "Unlock the register first."))?;
+    let user_token = state
+        .user_token
+        .lock()
+        .map_err(|err| err.to_string())?
+        .clone();
+    if session.mode == "offline" || user_token.is_none() {
+        return Err(failure(
+            0,
+            "offline",
+            "Audit export needs a connection to the server.",
+        ));
+    }
+    if !safe(&path) || !audit_export_path(&path) {
+        return Err(failure(
+            400,
+            "invalid_path",
+            "That audit export request is not allowed from the register.",
+        ));
+    }
+    let config = state.config.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .build()
+            .map_err(|err| failure(0, "offline", &err.to_string()))?;
+        let url = format!("{}{}", config.api_base_url, path);
+        let request = client
+            .get(&url)
+            .headers(config.auth_headers())
+            .header("Authorization", format!("Bearer {}", user_token.unwrap()));
+        let response = request
+            .send()
+            .map_err(|err| failure(0, "offline", &format!("The server is unreachable: {err}")))?;
+        let status = response.status();
+        let header_id = header_request_id(response.headers());
+        let disposition = response
+            .headers()
+            .get(reqwest::header::CONTENT_DISPOSITION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split("filename=").nth(1))
+            .map(|value| value.trim().trim_matches('"').to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "audit-trail.csv".to_string());
+        let payload = response
+            .bytes()
+            .map_err(|err| failure(0, "offline", &err.to_string()))?;
+        if status.is_success() {
+            return Ok(json!({
+                "status": status.as_u16(),
+                "filename": disposition,
+                "content_base64": encode_base64(&payload),
+            }));
+        }
+        let value: Value = serde_json::from_slice(&payload).unwrap_or(Value::Null);
+        Err(api_refusal(status.as_u16(), &value, &header_id))
+    })
+    .await
+    .map_err(|err| failure(0, "offline", &err.to_string()))?
+}
+
 /// Excel download and upload for the product workbook. A validation refusal still returns the report.
 #[tauri::command]
 pub async fn retail_workbook(
@@ -547,7 +634,7 @@ pub async fn retail_workbook(
 
 #[cfg(test)]
 mod tests {
-    use super::{api_refusal, laundry_blocked, safe};
+    use super::{api_refusal, audit_blocked, audit_export_path, laundry_blocked, safe};
     use serde_json::json;
 
     #[test]
@@ -575,7 +662,11 @@ mod tests {
         assert!(safe(
             "/api/v1/menu/products/123e4567-e89b-12d3-a456-426614174000/price-options"
         ));
-        assert!(!safe("/api/v1/menu/modifier-groups"));
+        assert!(safe("/api/v1/menu/modifier-groups"));
+        assert!(safe(
+            "/api/v1/menu/modifier-groups/123e4567-e89b-12d3-a456-426614174000?detach=true"
+        ));
+        assert!(safe("/api/v1/menu/modifier-templates"));
         assert!(!safe("/api/v1/menu/combos"));
         assert!(safe("/api/v1/pharmacy/lots/123/release"));
         assert!(safe("/api/v1/laundry/production/board"));
@@ -592,6 +683,19 @@ mod tests {
         assert!(safe("/api/v1/settings/identity"));
         assert!(!safe("/api/v1/settingsx"));
         assert!(!safe("/api/v1/gift-cardsx"));
+        assert!(safe("/api/v1/billing/access"));
+        assert!(!safe("/api/v1/billing/checkout"));
+        assert!(!safe("/api/v1/billing/addons/loyalty/checkout"));
+        assert!(safe("/api/v1/audit-logs"));
+        assert!(safe("/api/v1/reports/cancellations?from=2026-01-01&to=2026-01-31"));
+        assert!(!safe("/api/v1/reportsx"));
+        assert!(safe("/api/v1/audit-logs/summary?since=2026-12-01T00:00:00.000Z"));
+        assert!(safe("/api/v1/audit-logs/facets"));
+        assert!(safe(
+            "/api/v1/audit-logs/123e4567-e89b-12d3-a456-426614174000"
+        ));
+        assert!(safe("/api/v1/audit-logs/export?format=csv"));
+        assert!(!safe("/api/v1/audit-logsx"));
     }
 
     #[test]
@@ -603,6 +707,19 @@ mod tests {
         ));
         assert!(!laundry_blocked("/api/v1/laundry/production/board", true));
         assert!(!laundry_blocked("/api/v1/products", false));
+    }
+
+    #[test]
+    fn audit_without_a_user_token_does_not_reach_the_api() {
+        assert!(audit_blocked("/api/v1/audit-logs", false));
+        assert!(audit_blocked("/api/v1/audit-logs/summary", false));
+        assert!(audit_blocked("/api/v1/audit-logs/export?format=csv", false));
+        assert!(!audit_blocked("/api/v1/audit-logs", true));
+        assert!(!audit_blocked("/api/v1/products", false));
+        assert!(audit_export_path("/api/v1/audit-logs/export"));
+        assert!(audit_export_path("/api/v1/audit-logs/export?format=pdf"));
+        assert!(!audit_export_path("/api/v1/audit-logs"));
+        assert!(!audit_export_path("/api/v1/audit-logs/summary"));
     }
 
     #[test]

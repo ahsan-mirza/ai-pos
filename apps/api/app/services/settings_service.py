@@ -824,7 +824,9 @@ def change_identity(
     return settings_out(row)
 
 
-def change_tax(db: Session, actor: User, data: TaxSettingsUpdate) -> BusinessSettingsOut:
+def change_tax(
+    db: Session, actor: User, data: TaxSettingsUpdate, *, client_device: str = "web"
+) -> BusinessSettingsOut:
     from pydantic import ValidationError
 
     from app.tenancy.countries import tax_for_country
@@ -853,12 +855,30 @@ def change_tax(db: Session, actor: User, data: TaxSettingsUpdate) -> BusinessSet
         data = data.model_copy(update={"tax_authority": tax_for_country(data.country)[0]})
     before = {name: getattr(row, name) for name in TAX_FIELDS}
     after = data.model_dump()
+    after.pop("expected_revision", None)
     if not data.country:
         after.pop("country", None)
     if "location" not in sent:
         after.pop("location", None)
     if before == after:
         return settings_out(row)
+    current = int(row.cache_generation or 1)
+    if data.expected_revision is not None and data.expected_revision != current:
+        updated_at = row.updated_at.isoformat() if row.updated_at is not None else None
+        actor_name = row.updated_by.full_name if row.updated_by is not None else None
+        raise ApiError(
+            409,
+            "stale_settings",
+            "These business settings were changed by someone else. Reload them and save again.",
+            details={
+                "entitlement_revision": current,
+                "country": row.country,
+                "trn": row.trn,
+                "vat_registered": bool(row.vat_registered),
+                "updated_at": updated_at,
+                "updated_by_name": actor_name,
+            },
+        )
     for name, value in after.items():
         setattr(row, name, value)
     row.updated_by_id = actor.id
@@ -871,6 +891,8 @@ def change_tax(db: Session, actor: User, data: TaxSettingsUpdate) -> BusinessSet
         user=actor,
         old_values=before,
         new_values=after,
+        details={"source": "pos" if client_device == "desktop" else "business_pro"},
+        client_device=client_device,
     )
     db.commit()
     db.refresh(row)

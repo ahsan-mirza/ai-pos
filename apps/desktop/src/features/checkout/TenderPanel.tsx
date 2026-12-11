@@ -395,12 +395,18 @@ export function TenderPanel({
                 value={draft.cashReceived}
                 onChange={(event) => onChange({ ...draft, cashReceived: event.target.value })}
                 placeholder="0.00"
-                className={`${darkInput} h-10 pl-28 text-right text-base font-semibold tabular-nums`}
+                className={`${darkInput} h-11 pl-28 text-right text-base font-semibold tabular-nums`}
               />
             </label>
-            <p className="w-24 shrink-0 text-right" aria-live="polite">
+            <p
+              className={`w-[6.5rem] shrink-0 rounded-xl px-2.5 py-1.5 text-right ${
+                changeDue !== null ? "bg-emerald-500/10 ring-1 ring-emerald-500/25" : "bg-zinc-100 dark:bg-white/5"
+              }`}
+              aria-live="polite"
+              data-cash-change="true"
+            >
               <span className="block text-[0.625rem] font-semibold uppercase tracking-wide text-zinc-500 dark:text-white/50">Change</span>
-              <span className={`block truncate text-base font-bold tabular-nums ${changeDue ? "text-emerald-500 dark:text-emerald-400" : "text-zinc-400 dark:text-white/40"}`}>
+              <span className={`block truncate text-base font-bold tabular-nums ${changeDue !== null ? "text-emerald-600 dark:text-emerald-400" : "text-zinc-400 dark:text-white/40"}`}>
                 {changeDue !== null ? formatMoney(changeDue, currency) : "—"}
               </span>
             </p>
@@ -426,12 +432,12 @@ export function TenderPanel({
               </button>
             </p>
           ) : null}
-          <div className={`no-scrollbar flex gap-1 overflow-x-auto ${draft.cashCurrency ? "hidden" : ""}`} role="group" aria-label="Quick cash amounts">
+          <div className={`no-scrollbar flex gap-1.5 overflow-x-auto ${draft.cashCurrency ? "hidden" : ""}`} role="group" aria-label="Quick cash amounts">
             <button
               type="button"
               disabled={disabled || dueCents === 0}
               onClick={() => onChange({ ...draft, cashReceived: exact })}
-              className="h-7 shrink-0 rounded-full bg-zinc-200/70 px-3 text-[0.6875rem] font-semibold transition hover:bg-zinc-200 disabled:opacity-40 dark:bg-white/10 dark:hover:bg-white/15"
+              className="min-h-11 shrink-0 rounded-full bg-zinc-200/70 px-4 text-xs font-semibold transition hover:bg-zinc-200 disabled:opacity-40 dark:bg-white/10 dark:hover:bg-white/15"
             >
               Exact
             </button>
@@ -441,7 +447,7 @@ export function TenderPanel({
                 type="button"
                 disabled={disabled}
                 onClick={() => onChange({ ...draft, cashReceived: (cents / 100).toFixed(2) })}
-                className="h-7 shrink-0 rounded-full border border-zinc-200 px-2.5 text-[0.6875rem] font-semibold tabular-nums transition hover:border-primary hover:text-primary disabled:opacity-40 dark:border-white/10"
+                className="min-h-11 shrink-0 rounded-full border border-zinc-200 px-3 text-xs font-semibold tabular-nums transition hover:border-primary hover:text-primary disabled:opacity-40 dark:border-white/10"
               >
                 {formatMoney(cents, currency)}
               </button>

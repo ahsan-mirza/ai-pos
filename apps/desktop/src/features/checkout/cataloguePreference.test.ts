@@ -69,17 +69,36 @@ describe("catalogue view preference", () => {
   it("keeps each cashier and tenant on their own view", () => {
     writePreference(preference("user-a", "grid", "2026-11-19T10:00:00Z"));
     writePreference(preference("user-b", "list", "2026-11-19T10:05:00Z"));
-    writePreference({ ...preference("user-a", "compact", "2026-11-19T10:06:00Z"), tenantId: "tenant-b" });
+    writePreference({ ...preference("user-a", "list", "2026-11-19T10:06:00Z"), tenantId: "tenant-b" });
     expect(readPreference(tenant, "user-a")?.value).toBe("grid");
     expect(readPreference(tenant, "user-b")?.value).toBe("list");
-    expect(readPreference("tenant-b", "user-a")?.value).toBe("compact");
+    expect(readPreference("tenant-b", "user-a")?.value).toBe("list");
   });
 
   it("restores the saved view after the in-memory copy is cleared", () => {
-    writePreference(preference("user-a", "compact", "2026-11-19T10:00:00Z"));
+    writePreference(preference("user-a", "list", "2026-11-19T10:00:00Z"));
     clearCataloguePreferenceMemory();
-    expect(storedCatalogueView(tenant, "user-a")).toBe("compact");
-    expect(readPreference(tenant, "user-a")?.value).toBe("compact");
+    expect(storedCatalogueView(tenant, "user-a")).toBe("list");
+    expect(readPreference(tenant, "user-a")?.value).toBe("list");
+  });
+
+  it("maps a retired compact preference to grid", () => {
+    const key = `axiz.pos.pref.v1:${tenant}:user-a:product_catalogue_view`;
+    const storage = memoryStorage();
+    resetCataloguePreferences(storage);
+    storage.setItem(
+      key,
+      JSON.stringify({
+        tenantId: tenant,
+        userId: "user-a",
+        value: "compact",
+        updatedAt: "2026-11-19T10:00:00Z",
+        revision: 1,
+        dirty: false,
+      }),
+    );
+    expect(readPreference(tenant, "user-a")?.value).toBe("grid");
+    expect(storedCatalogueView(tenant, "user-a")).toBe("grid");
   });
 
   it("clears the visible cashier on sign-out and does not delete the saved view", () => {
@@ -87,8 +106,8 @@ describe("catalogue view preference", () => {
     const signedOut = reduceCatalogueSession({ userId: "user-a", view: "list" }, { type: "sign_out" });
     expect(signedOut).toEqual({ userId: null, view: "grid" });
     expect(readPreference(tenant, "user-a")?.value).toBe("list");
-    const next = reduceCatalogueSession(signedOut, { type: "sign_in", userId: "user-b", stored: "compact" });
-    expect(next).toEqual({ userId: "user-b", view: "compact" });
+    const next = reduceCatalogueSession(signedOut, { type: "sign_in", userId: "user-b", stored: "grid" });
+    expect(next).toEqual({ userId: "user-b", view: "grid" });
     const back = reduceCatalogueSession({ userId: null, view: "grid" }, { type: "sign_in", userId: "user-a", stored: "list" });
     expect(back.view).toBe("list");
   });
@@ -97,7 +116,7 @@ describe("catalogue view preference", () => {
     const sale = { query: "med", category: "OTC", cartLines: 2 };
     const view = reduceCatalogueSession({ userId: "user-a", view: "grid" }, { type: "choose", view: "list" }).view;
     expect({ ...sale, view }).toEqual({ query: "med", category: "OTC", cartLines: 2, view: "list" });
-    expect(reduceCatalogueSession({ userId: "user-a", view: "list" }, { type: "choose", view: "compact" }).view).toBe("compact");
+    expect(reduceCatalogueSession({ userId: "user-a", view: "list" }, { type: "choose", view: "grid" }).view).toBe("grid");
   });
 
   it("saves offline and sends that view when the account is reachable again", async () => {
@@ -135,14 +154,14 @@ describe("catalogue view preference", () => {
     };
     expect(await reconcileCatalogueView(tenant, "user-a", online)).toBe("list");
     expect(disk.get(`${tenant}:user-a`)).toMatchObject({ value: "list", dirty: false, revision: 4 });
-    expect(await saveCatalogueView(tenant, "user-b", "compact", offline)).toBe("compact");
+    expect(await saveCatalogueView(tenant, "user-b", "grid", offline)).toBe("grid");
     expect(readPreference(tenant, "user-a")?.value).toBe("list");
-    expect(readPreference(tenant, "user-b")?.value).toBe("compact");
+    expect(readPreference(tenant, "user-b")?.value).toBe("grid");
   });
 
   it("keeps the newer view when the account and the register disagree", async () => {
     writePreference(preference("user-a", "grid", "2026-11-19T09:00:00.000Z", true));
-    const remote: RemoteCatalogue = { product_catalogue_view: "compact", updated_at: "2026-11-19T11:00:00.000Z", revision: 3 };
+    const remote: RemoteCatalogue = { product_catalogue_view: "list", updated_at: "2026-11-19T11:00:00.000Z", revision: 3 };
     const transport: CatalogueTransport = {
       async read() {
         return remote;
@@ -151,8 +170,8 @@ describe("catalogue view preference", () => {
         throw new Error("the older local view must not be pushed");
       },
     };
-    expect(await reconcileCatalogueView(tenant, "user-a", transport)).toBe("compact");
-    expect(readPreference(tenant, "user-a")).toMatchObject({ value: "compact", dirty: false });
+    expect(await reconcileCatalogueView(tenant, "user-a", transport)).toBe("list");
+    expect(readPreference(tenant, "user-a")).toMatchObject({ value: "list", dirty: false });
 
     writePreference(preference("user-b", "list", "2026-11-19T12:00:00.000Z", true));
     let pushed: string | null = null;
@@ -181,10 +200,14 @@ describe("catalogue presentation", () => {
     expect(catalogueLayoutClass("grid")).toContain("h-auto");
     expect(catalogueLayoutClass("grid")).not.toContain("h-full");
     expect(catalogueLayoutClass("grid")).not.toContain("grid-cols-");
-    expect(catalogueLayoutClass("compact")).toContain("auto-fill");
-    expect(catalogueLayoutClass("compact")).not.toContain("grid-cols-");
     expect(catalogueLayoutClass("list")).toContain("flex-col");
     expect(catalogueLayoutClass("list")).not.toContain("auto-fill");
+    expect(catalogueLayoutClass("grid", { menu: true })).toContain("18.5rem");
+    expect(catalogueLayoutClass("grid", { menu: true })).toContain("justify-items-start");
+    expect(catalogueLayoutClass("grid", { menu: true })).toContain("max-w-[18.5rem]");
+    expect(catalogueLayoutClass("grid", { menu: true })).not.toContain(",1fr)");
+    expect(catalogueLayoutClass("list", { menu: true })).toContain("18.5rem");
+    expect(catalogueLayoutClass("list", { menu: true })).not.toContain("flex-col");
   });
 
   it("shows only the sku, barcode, and category the product already has", () => {

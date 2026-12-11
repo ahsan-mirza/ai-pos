@@ -18,6 +18,7 @@ import { InventoryPage } from "./features/inventory/InventoryPage";
 import { canOpenInventory } from "./features/inventory/tabs";
 import { CustomerDisplay } from "./features/display/CustomerDisplay";
 import { OrdersPage } from "./features/orders/OrdersPage";
+import { KitchenDisplayPage } from "./features/kitchenDisplay/KitchenDisplayPage";
 import { LaundryWorkspace } from "./features/laundry/LaundryWorkspace";
 import { RepairsPage } from "./features/repairs/RepairsPage";
 import { ReordersPage } from "./features/reorders/ReordersPage";
@@ -26,6 +27,7 @@ import { BillHistoryPage } from "./features/restaurant/BillHistoryPage";
 import { CustomerCreditPage } from "./features/restaurant/CustomerCreditPage";
 import { ReturnsPage } from "./features/returns/ReturnsPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
+import { VoidWastePage } from "./features/voidWaste/VoidWastePage";
 import { OpenShiftScreen } from "./features/shifts/OpenShiftScreen";
 import { reloadShift, useShift } from "./features/shifts/shift";
 import { applySignedInAddons, useCapabilities } from "./lib/capabilities";
@@ -114,6 +116,8 @@ function RegisterApp() {
     }
     if (view === "returns" && foodAndBeverage) setView("checkout");
     if (view === "orders" && !foodAndBeverage) setView("checkout");
+    if (view === "kitchen" && (!foodAndBeverage || !enabled.has(Capability.Kds) || profile === "laundry")) setView("checkout");
+    if (view === "void-waste" && !foodAndBeverage) setView("checkout");
     const reports = session?.user.permissions.includes(Permission.PortalReportsRead) === true;
     const customers = session?.user.permissions.includes(Permission.CustomersManage) === true;
     if (view === "bills" && (!foodAndBeverage || !reports)) setView("checkout");
@@ -245,6 +249,10 @@ function RegisterApp() {
             <SettingsPage />
           ) : view === "orders" ? (
             <OrdersPage session={session} />
+          ) : view === "kitchen" ? (
+            <KitchenDisplayPage session={session} />
+          ) : view === "void-waste" ? (
+            <VoidWastePage session={session} />
           ) : view === "bills" ? (
             <BillHistoryPage />
           ) : view === "customers" ? (

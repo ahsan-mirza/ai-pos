@@ -6,7 +6,7 @@
  * keeps the local row dirty and the next online reconcile sends it.
  */
 
-export const CATALOGUE_VIEWS = ["grid", "list", "compact"] as const;
+export const CATALOGUE_VIEWS = ["grid", "list"] as const;
 export type CatalogueView = (typeof CATALOGUE_VIEWS)[number];
 export const DEFAULT_CATALOGUE_VIEW: CatalogueView = "grid";
 export const CATALOGUE_VIEW_KEY = "product_catalogue_view";
@@ -63,6 +63,8 @@ let active: { userId: string; view: CatalogueView } | null = null;
 let writeGeneration = 0;
 
 export function parseCatalogueView(value: unknown): CatalogueView | null {
+  // Compact view was removed from the till toggle; keep old prefs on grid.
+  if (value === "compact") return "grid";
   return CATALOGUE_VIEWS.find((item) => item === value) ?? null;
 }
 
@@ -161,14 +163,15 @@ export function planCatalogueSync(
   local: CataloguePreference | null,
   remote: RemoteCatalogue | null,
 ): { view: CatalogueView; pushLocal: boolean; adoptRemote: boolean } {
+  const remoteView = remote ? (parseCatalogueView(remote.product_catalogue_view) ?? DEFAULT_CATALOGUE_VIEW) : null;
   if (local === null && remote === null) {
     return { view: DEFAULT_CATALOGUE_VIEW, pushLocal: false, adoptRemote: false };
   }
-  if (local === null && remote) {
-    return { view: remote.product_catalogue_view, pushLocal: false, adoptRemote: true };
+  if (local === null && remoteView) {
+    return { view: remoteView, pushLocal: false, adoptRemote: true };
   }
   if (local === null) return { view: DEFAULT_CATALOGUE_VIEW, pushLocal: false, adoptRemote: false };
-  if (remote === null) return { view: local.value, pushLocal: local.dirty, adoptRemote: false };
+  if (remote === null || remoteView === null) return { view: local.value, pushLocal: local.dirty, adoptRemote: false };
   const remoteTime = preferenceTime(remote.updated_at);
   if (remoteTime === null) {
     const push = local.dirty || local.value !== DEFAULT_CATALOGUE_VIEW;
@@ -177,9 +180,9 @@ export function planCatalogueSync(
   const localTime = preferenceTime(local.updatedAt) ?? 0;
   if (local.dirty && localTime > remoteTime) return { view: local.value, pushLocal: true, adoptRemote: false };
   if (local.dirty && localTime <= remoteTime) {
-    return { view: remote.product_catalogue_view, pushLocal: false, adoptRemote: true };
+    return { view: remoteView, pushLocal: false, adoptRemote: true };
   }
-  if (remoteTime > localTime) return { view: remote.product_catalogue_view, pushLocal: false, adoptRemote: true };
+  if (remoteTime > localTime) return { view: remoteView, pushLocal: false, adoptRemote: true };
   return { view: local.value, pushLocal: false, adoptRemote: false };
 }
 

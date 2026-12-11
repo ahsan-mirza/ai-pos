@@ -1,5 +1,5 @@
 import { Permission } from "@ai-pos/shared-types";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PageFrame } from "../../components/shell/RegisterShell";
 import type { CashierSession } from "../auth/session";
 import { useCapabilities } from "../../lib/capabilities";
@@ -7,7 +7,6 @@ import { InventoryTabNavigation } from "./InventoryTabNavigation";
 import { inventoryContentClass, inventoryWorkspaceClass } from "./layout";
 import { inventoryConnectionNotice } from "./localCatalog";
 import type { WorkspaceAccess } from "./panels";
-import { inventoryTabs } from "./tabs";
 import {
   BatchesPanel,
   BrandsPanel,
@@ -16,6 +15,7 @@ import {
   ExpiryPanel,
   LotsPanel,
   ModelsPanel,
+  ModifiersPanel,
   PriceChangesPanel,
   PriceListsPanel,
   PricingPanel,
@@ -24,10 +24,13 @@ import {
   RecipesPanel,
   ReplenishmentPanel,
   SerialsPanel,
+  StockAdjustmentsPanel,
   StockPanel,
   TransfersPanel,
   UnitsPanel,
 } from "./panels";
+import { INVENTORY_TAB_HANDOFF, inventoryTabs } from "./tabs";
+import { Banner } from "./ui";
 
 export function InventoryPage({ session }: { session: CashierSession }) {
   const { profile, enabled } = useCapabilities();
@@ -35,6 +38,21 @@ export function InventoryPage({ session }: { session: CashierSession }) {
   const tabs = useMemo(() => inventoryTabs(profile, enabled, permissions), [profile, enabled, permissions]);
   const [tab, setTab] = useState(tabs[0]?.id ?? "");
   const current = tabs.some((item) => item.id === tab) ? tab : (tabs[0]?.id ?? "");
+  useEffect(() => {
+    function applyHandoff() {
+      try {
+        const wanted = sessionStorage.getItem(INVENTORY_TAB_HANDOFF);
+        if (!wanted) return;
+        sessionStorage.removeItem(INVENTORY_TAB_HANDOFF);
+        if (tabs.some((item) => item.id === wanted)) setTab(wanted);
+      } catch {
+        /* ignore */
+      }
+    }
+    applyHandoff();
+    window.addEventListener("ai-pos-inventory-tab", applyHandoff);
+    return () => window.removeEventListener("ai-pos-inventory-tab", applyHandoff);
+  }, [tabs]);
   const online = session.mode === "online";
   const allow = (permission: string) => permissions.includes(permission);
   const manage = allow(Permission.PortalInventoryManage);
@@ -53,6 +71,7 @@ export function InventoryPage({ session }: { session: CashierSession }) {
     fashion: profile === "retail_fashion",
     fnb: profile === "restaurant" || profile === "cafe" || profile === "quick_service",
     recipes: enabled.has("recipes"),
+    menuModifiers: enabled.has("menu_modifiers"),
     profile,
   };
 
@@ -73,12 +92,8 @@ export function InventoryPage({ session }: { session: CashierSession }) {
           <>
             <InventoryTabNavigation tabs={tabs} activeTab={current} onChange={setTab} />
             <div className={inventoryContentClass}>
-              {!online ? (
-                <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-950">
-                  {inventoryConnectionNotice(profile)}
-                </p>
-              ) : null}
-              <Panel id={current} access={props} />
+              {!online ? <Banner tone="info">{inventoryConnectionNotice(profile)}</Banner> : null}
+              <Panel id={current} access={props} onOpenPurchaseOrders={() => setTab("purchase-orders")} />
             </div>
           </>
         )}
@@ -87,10 +102,18 @@ export function InventoryPage({ session }: { session: CashierSession }) {
   );
 }
 
-function Panel({ id, access }: { id: string; access: WorkspaceAccess }) {
+function Panel({
+  id,
+  access,
+  onOpenPurchaseOrders,
+}: {
+  id: string;
+  access: WorkspaceAccess;
+  onOpenPurchaseOrders?: () => void;
+}) {
   switch (id) {
     case "stock":
-      return <StockPanel {...access} />;
+      return <StockPanel access={access} onOpenPurchaseOrders={onOpenPurchaseOrders} />;
     case "products":
       return <ProductsPanel {...access} />;
     case "categories":
@@ -101,6 +124,8 @@ function Panel({ id, access }: { id: string; access: WorkspaceAccess }) {
       return <ModelsPanel {...access} />;
     case "units":
       return <UnitsPanel {...access} />;
+    case "modifiers":
+      return <ModifiersPanel {...access} />;
     case "pricing":
       return <PricingPanel {...access} />;
     case "price-lists":
@@ -118,6 +143,8 @@ function Panel({ id, access }: { id: string; access: WorkspaceAccess }) {
       return <ReplenishmentPanel {...access} />;
     case "counts":
       return <CountsPanel {...access} />;
+    case "adjustments":
+      return <StockAdjustmentsPanel {...access} />;
     case "purchase-orders":
       return <PurchaseOrdersPanel {...access} />;
     case "transfers":

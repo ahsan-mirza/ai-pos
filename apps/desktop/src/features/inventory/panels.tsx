@@ -1,45 +1,66 @@
+import { isMenuSkuHidden, profileSpec } from "@ai-pos/shared-types";
 import {
-  ADJUSTMENT_NOTE_MIN_LENGTH,
-  AdjustmentReason,
-  adjustmentReasonLabels,
-  formatMoney,
-  stockStatusLabel,
-  type AdjustmentReason as Reason,
-} from "@ai-pos/shared-types";
-import { RowActionsMenu } from "@ai-pos/ui";
-import { Pencil, Power, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { beginRequest, PosIconButton, useDebouncedSearch } from "../../components/shell/posControls";
+  ArrowDownRight,
+  ArrowUpRight,
+  CheckCircle2,
+  ChefHat,
+  Layers,
+  Package,
+  PauseCircle,
+  Tag,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useDebouncedSearch } from "../../components/shell/posControls";
 import { useConfirm } from "../../components/ConfirmDialog";
-import { branchForReplenishment } from "./branchScope";
-import { catalogNameError, useAutoCode } from "./catalogRecord";
+import { useShell } from "../../components/shell/ShellContext";
 import { requestCatalogueSync } from "../checkout/catalog";
 import { cachedProducts, inTauri } from "../../lib/tauri";
-import { activeStore } from "../checkout/currency";
+import { activeStore, useBusinessCurrency } from "../checkout/currency";
 import {
   inventoryApi,
   inventoryError,
   isOffline,
   type BatchDetail,
-  type CategoryRow,
   type CountDetail,
+  type PriceChangeRow,
+  type PricingDisplayRow,
   type ProductRow,
-  type PurchaseOrder,
-  type StockRow,
   type StoreRow,
 } from "./api";
-import {
-  blankLine,
-  purchaseOrderLines,
-  receiptLines,
-  transferLines,
-  type DraftLine,
-  type ReceiptDraft,
-} from "./documentLines";
-import { CatalogueWorkbookActions } from "./CatalogueWorkbookActions";
 import { localMenuRows } from "./localCatalog";
-import { ProductDrawer } from "./productForm";
-import { Banner, Drawer, Field, FilterSearch, PosSearchToolbar, PrimaryButton, QuietButton, Table, control } from "./ui";
+import {
+  EMPTY_MENU_ITEM_FILTERS,
+  filterMenuItems,
+  MenuItemFormModal,
+  MenuItemMetricCard,
+  MenuItemMetricGrid,
+  MenuItemsPageHeader,
+  MenuItemTable,
+  MenuItemToolbar,
+  menuItemMetrics,
+  menuItemTableFilters,
+  type AvailabilitySaveState,
+  type MenuItemFilters,
+} from "./menuItems";
+import {
+  BulkPriceUpdateModal,
+  EMPTY_PRICING_FILTERS,
+  filterPricingRows,
+  PriceEditorModal,
+  PricingMetricCard,
+  PricingMetricGrid,
+  PricingPageHeader,
+  PricingTable,
+  PricingToolbar,
+  pricingMetrics,
+  pricingTableFilters,
+  type PricingFilters,
+} from "./pricing";
+import { useResource } from "./resource";
+import { Banner, Drawer, Field, FilterSearch, PrimaryButton, QuietButton, Table, control } from "./ui";
+import { INVENTORY_TAB_HANDOFF } from "./tabs";
+
+export { StockPanel } from "./ingredientStock";
 
 export interface WorkspaceAccess {
   online: boolean;
@@ -56,44 +77,18 @@ export interface WorkspaceAccess {
   fashion: boolean;
   fnb: boolean;
   recipes: boolean;
+  /** Modifier groups on menu items (restaurant / cafe / QSR). */
+  menuModifiers: boolean;
   profile: string;
 }
 
-function money(cents: number): string {
-  return formatMoney(cents, activeStore().currency);
-}
-
-function useResource<T>(load: () => Promise<T>, enabled = true) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(enabled);
-  const gate = useRef({ current: 0 });
-  const reload = useCallback(() => {
-    const current = beginRequest(gate.current);
-    setLoading(true);
-    setError(null);
-    load()
-      .then((value) => {
-        if (!current()) return;
-        setData(value);
-      })
-      .catch((caught) => {
-        if (!current()) return;
-        setError(inventoryError(caught, "Could not load this list."));
-      })
-      .finally(() => {
-        if (current()) setLoading(false);
-      });
-  }, [load]);
-  useEffect(() => {
-    if (!enabled) {
-      setLoading(false);
-      return;
-    }
-    reload();
-  }, [enabled, reload]);
-  return { data, error, loading, reload, setError };
-}
+export { PriceListsPanel } from "./priceListsPanel";
+export { PriceChangesPanel } from "./priceChangesPanel";
+export { RecipesPanel } from "./recipes";
+export { StockAdjustmentsPanel } from "./stockAdjustments";
+export { PurchaseOrdersPanel } from "./purchaseOrders";
+export { TransfersPanel } from "./transfers";
+export { ReplenishmentPanel } from "./replenishment";
 
 function ProductSelect({
   storeId,
@@ -118,254 +113,78 @@ function ProductSelect({
   );
 }
 
-function cents(value: string): number {
-  const amount = Number(value);
-  if (!Number.isFinite(amount) || amount < 0) return 0;
-  return Math.round(amount * 100);
-}
-
-export function StockPanel(access: WorkspaceAccess) {
-  const confirm = useConfirm();
-  const [q, setQ] = useState("");
-  const { debounced, flush } = useDebouncedSearch(q);
-  const [status, setStatus] = useState("");
-  const [adjust, setAdjust] = useState<StockRow | null>(null);
-  const [history, setHistory] = useState<StockRow | null>(null);
-  const load = useCallback(
-    () => inventoryApi.stock({ store_id: access.storeId, q: debounced, status: status || null }),
-    [access.storeId, debounced, status],
-  );
-  const { data, error, loading, reload, setError } = useResource(load, access.online);
-  const rows = data?.rows ?? [];
-  return (
-    <section className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-4">
-        <Kpi label="On hand" value={String(data?.units_on_hand ?? "—")} />
-        <Kpi label="Low" value={String(data?.low_count ?? "—")} />
-        <Kpi label="Out" value={String(data?.out_count ?? "—")} />
-        <Kpi label="Scope" value={data?.consolidated ? "All stores" : "This store"} />
-      </div>
-      <PosSearchToolbar
-        query={q}
-        onQuery={setQ}
-        placeholder="Search product, SKU or barcode"
-        statusValue={status}
-        onStatus={setStatus}
-        statusLabel="Stock status"
-        statusOptions={[
-          { value: "", label: "All statuses" },
-          { value: "low", label: "Low stock" },
-          { value: "out", label: "Out of stock" },
-          { value: "over", label: "Overstock" },
-        ]}
-        onRefresh={reload}
-        refreshing={loading}
-        refreshDisabled={!access.online}
-        onCommit={flush}
-      />
-      {error ? <Banner tone="error">{error}</Banner> : null}
-      {loading ? <p className="text-sm text-zinc-500">Loading stock…</p> : null}
-      {!access.online ? <Banner tone="info">Stock figures need the live ledger. The open sale is unchanged.</Banner> : null}
-      <Table headers={["Product", "SKU", "Category", "Store", "On hand", "Reserved", "Available", "Reorder", "Status", ""]}>
-        {rows.map((row) => (
-          <tr key={`${row.product_id}-${row.store_id ?? "all"}`}>
-            <td className="px-3 py-2">{row.name}</td>
-            <td className="px-3 py-2 font-mono text-xs">{row.sku}</td>
-            <td className="px-3 py-2">{row.category}{row.sub_category ? ` / ${row.sub_category}` : ""}</td>
-            <td className="px-3 py-2">{row.store_name ?? "All"}</td>
-            <td className="px-3 py-2 tabular-nums">{row.quantity_on_hand}</td>
-            <td className="px-3 py-2 tabular-nums">{row.quantity_reserved}</td>
-            <td className="px-3 py-2 tabular-nums">{row.quantity_available}</td>
-            <td className="px-3 py-2 tabular-nums">{row.min_reorder_level}</td>
-            <td className="px-3 py-2">{stockStatusLabel(row.status as "ok")}</td>
-            <td className="px-3 py-2">
-              <button type="button" className="font-semibold text-primary-600" onClick={() => setHistory(row)}>History</button>
-              {access.canAdjust && row.store_id ? (
-                <button type="button" className="ms-3 font-semibold text-primary-600" onClick={() => setAdjust(row)}>Adjust</button>
-              ) : null}
-            </td>
-          </tr>
-        ))}
-      </Table>
-      {rows.length === 0 && !loading && access.online ? <p className="text-sm text-zinc-500">No stock rows match these filters.</p> : null}
-      {history ? <MovementDrawer row={history} onClose={() => setHistory(null)} /> : null}
-      {adjust ? (
-        <AdjustDrawer
-          row={adjust}
-          pharmacy={access.pharmacy}
-          online={access.online}
-          onClose={() => setAdjust(null)}
-          onSaved={() => {
-            setAdjust(null);
-            reload();
-          }}
-          onError={setError}
-          confirm={confirm}
-        />
-      ) : null}
-    </section>
-  );
-}
-
-function Kpi({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-xl bg-white p-3 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800">
-      <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">{label}</p>
-      <p className="mt-1 text-xl font-semibold tabular-nums">{value}</p>
-    </div>
-  );
-}
-
-function MovementDrawer({ row, onClose }: { row: StockRow; onClose: () => void }) {
-  const load = useCallback(
-    () => inventoryApi.movements({ product_id: row.product_id, store_id: row.store_id, limit: 20 }),
-    [row.product_id, row.store_id],
-  );
-  const { data, error } = useResource(load);
-  return (
-    <Drawer title={`${row.name} movements`} onClose={onClose}>
-      {error ? <Banner tone="error">{error}</Banner> : null}
-      <ul className="space-y-2 text-sm">
-        {(data ?? []).map((movement) => (
-          <li key={movement.id} className="rounded-xl bg-zinc-50 p-2 dark:bg-zinc-900">
-            <p className="font-semibold">{movement.movement_type} · {movement.quantity}</p>
-            <p className="text-zinc-500">{movement.user_name ?? "System"} · {movement.created_at}</p>
-            <p>{movement.note}</p>
-          </li>
-        ))}
-      </ul>
-    </Drawer>
-  );
-}
-
-function AdjustDrawer({
-  row,
-  pharmacy,
-  online,
-  onClose,
-  onSaved,
-  onError,
-  confirm,
-}: {
-  row: StockRow;
-  pharmacy: boolean;
-  online: boolean;
-  onClose: () => void;
-  onSaved: () => void;
-  onError: (message: string) => void;
-  confirm: (options: { title: string; message: string; tone?: "danger" }) => Promise<boolean>;
-}) {
-  const [mode, setMode] = useState<"add" | "remove" | "set">("remove");
-  const [quantity, setQuantity] = useState("1");
-  const [reason, setReason] = useState<Reason>(AdjustmentReason.PhysicalCountAudit);
-  const [note, setNote] = useState("");
-  const [cost, setCost] = useState("");
-  const [busy, setBusy] = useState(false);
-  const blocked = pharmacy && row.lot_controlled;
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!online || blocked) return;
-    if (note.trim().length < ADJUSTMENT_NOTE_MIN_LENGTH) {
-      onError(`The note needs at least ${ADJUSTMENT_NOTE_MIN_LENGTH} characters.`);
-      return;
-    }
-    const accepted = await confirm({
-      title: "Adjust stock",
-      message: `${mode} ${quantity} of ${row.name} at ${row.store_name ?? "this store"}. This writes a ledger movement and does not overwrite the quantity.`,
-      tone: "danger",
-    });
-    if (!accepted || !row.store_id) return;
-    setBusy(true);
-    try {
-      await inventoryApi.adjust({
-        adjustment_id: crypto.randomUUID(),
-        product_id: row.product_id,
-        store_id: row.store_id,
-        mode,
-        quantity: Number(quantity),
-        reason_code: reason,
-        note: note.trim(),
-        unit_cost_cents: mode === "add" ? cents(cost) : undefined,
-      });
-      onSaved();
-    } catch (caught) {
-      onError(inventoryError(caught, "The adjustment was refused."));
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Drawer title="Adjust stock" onClose={onClose}>
-      {blocked ? (
-        <Banner tone="info">This medicine is lot controlled. Receive it or record waste on the lot. A generic adjustment is not available here.</Banner>
-      ) : (
-        <form className="space-y-3" onSubmit={(event) => void submit(event)}>
-          <Field label="Direction">
-            <select className={control} value={mode} onChange={(event) => setMode(event.target.value as "add" | "remove" | "set")}>
-              <option value="add">Add</option>
-              <option value="remove">Remove</option>
-              <option value="set">Set counted quantity</option>
-            </select>
-          </Field>
-          <Field label="Quantity">
-            <input className={control} inputMode="numeric" value={quantity} onChange={(event) => setQuantity(event.target.value)} />
-          </Field>
-          <Field label="Reason">
-            <select className={control} value={reason} onChange={(event) => setReason(event.target.value as Reason)}>
-              {Object.entries(adjustmentReasonLabels).map(([code, label]) => (
-                <option key={code} value={code}>{label}</option>
-              ))}
-            </select>
-          </Field>
-          {mode === "add" ? (
-            <Field label="Unit cost">
-              <input className={control} inputMode="decimal" value={cost} onChange={(event) => setCost(event.target.value)} required />
-            </Field>
-          ) : null}
-          <Field label="Note">
-            <textarea className={`${control} h-24 py-2`} value={note} onChange={(event) => setNote(event.target.value)} />
-          </Field>
-          <PrimaryButton type="submit" disabled={busy || !online}>{busy ? "Saving…" : "Save adjustment"}</PrimaryButton>
-        </form>
-      )}
-    </Drawer>
-  );
-}
-
 export function ProductsPanel(access: WorkspaceAccess) {
   const confirm = useConfirm();
+  const { navigate } = useShell();
+  const currency = useBusinessCurrency();
+  const store = activeStore();
+  const menuTitle = access.fnb ? "Menu Items" : "Products";
+  const skuHidden = isMenuSkuHidden(access.profile);
   const [q, setQ] = useState("");
   const { debounced, flush } = useDebouncedSearch(q);
+  const [filters, setFilters] = useState<MenuItemFilters>(EMPTY_MENU_ITEM_FILTERS);
   const [editing, setEditing] = useState<ProductRow | "new" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [availabilityState, setAvailabilityState] = useState<Record<string, AvailabilitySaveState>>({});
+  const [branchId, setBranchId] = useState(access.storeId ?? store.id);
+  const [stores, setStores] = useState<StoreRow[]>([]);
+
+  useEffect(() => {
+    if (!access.online || !access.catalogAdmin) return;
+    void inventoryApi.stores().then(setStores).catch(() => setStores([]));
+  }, [access.catalogAdmin, access.online]);
+
+  const loadStoreId = access.catalogAdmin ? branchId || access.storeId : access.storeId;
   const load = useCallback(async () => {
     try {
       if (access.pharmacy) return await inventoryApi.pharmacyProducts(debounced);
       if (debounced.trim()) {
-        const hits = await inventoryApi.searchProducts(debounced.trim(), access.storeId);
+        const hits = await inventoryApi.searchProducts(debounced.trim(), loadStoreId);
         return hits.map((hit) => hit.product);
       }
-      return await inventoryApi.products({ limit: 100, store_id: access.storeId });
+      return await inventoryApi.products({ limit: 500, store_id: loadStoreId });
     } catch (caught) {
       if (!inTauri() || !isOffline(caught)) throw caught;
       return localMenuRows(await cachedProducts(), debounced);
     }
-  }, [access.pharmacy, access.storeId, debounced]);
+  }, [access.pharmacy, debounced, loadStoreId]);
   const { data, error, loading, reload } = useResource(load, true);
 
-  async function setActive(product: ProductRow) {
+  const rows = data ?? [];
+  const metrics = useMemo(() => menuItemMetrics(rows), [rows]);
+  const categories = useMemo(
+    () =>
+      [...new Set(rows.map((row) => row.category?.trim()).filter((name): name is string => Boolean(name)))].sort((a, b) =>
+        a.localeCompare(b),
+      ),
+    [rows],
+  );
+  const visible = useMemo(() => filterMenuItems(rows, filters), [filters, rows]);
+  const tableFilters = useMemo(
+    () =>
+      menuItemTableFilters(filters, categories, { showRecipe: access.recipes && access.fnb, showPortions: access.fnb }, setFilters),
+    [access.fnb, access.recipes, categories, filters],
+  );
+
+  const branchLabel = `${store.name || "Branch"} · ${profileSpec(access.profile).shortLabel}`;
+
+  async function setActive(product: ProductRow, nextActive?: boolean) {
     if (!access.online || busy) return;
-    const active = product.is_active === false;
+    const active = nextActive ?? product.is_active === false;
+    if ((product.is_active !== false) === active) return;
     setBusy(true);
     setActionError(null);
+    setAvailabilityState((current) => ({ ...current, [product.id]: "saving" }));
     try {
       await inventoryApi.updateProduct(product.id, { is_active: active });
       setMessage(active ? `${product.name} is active and can be sold.` : `${product.name} is inactive and hidden on the register.`);
+      setAvailabilityState((current) => ({ ...current, [product.id]: "idle" }));
       requestCatalogueSync();
       reload();
     } catch (caught) {
+      setAvailabilityState((current) => ({ ...current, [product.id]: "error" }));
       setActionError(inventoryError(caught, "Could not update this product."));
     } finally {
       setBusy(false);
@@ -376,8 +195,8 @@ export function ProductsPanel(access: WorkspaceAccess) {
     if (!access.online || busy) return;
     const ok = await confirm({
       title: `Delete ${product.name}?`,
-      message: `${product.sku} will be removed. Products with sales or stock stay in the catalog. Deactivate those so the register stops selling them. This cannot be undone.`,
-      confirmLabel: "Delete product",
+      message: `${skuHidden ? product.name : product.sku} will be removed. Products with sales or stock stay in the catalog. Deactivate those so the register stops selling them. This cannot be undone.`,
+      confirmLabel: access.fnb ? "Delete menu item" : "Delete product",
       tone: "danger",
     });
     if (!ok) return;
@@ -396,67 +215,70 @@ export function ProductsPanel(access: WorkspaceAccess) {
   }
 
   return (
-    <section className="space-y-3">
-      <div className="flex min-w-0 flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1">
-          <PosSearchToolbar query={q} onQuery={setQ} placeholder="Search products" onCommit={flush} />
-        </div>
-        {access.manage ? (
-          <CatalogueWorkbookActions
-            online={access.online}
-            query={q}
-            onNotice={setMessage}
-            onChanged={reload}
-          />
+    <section className="space-y-[var(--pos-space-4)]">
+      <MenuItemsPageHeader
+        title={menuTitle}
+        subtitle={
+          access.fnb
+            ? "Manage menu products, prices, recipes and availability."
+            : "Manage catalogue products, prices and availability."
+        }
+        branchLabel={branchLabel}
+        canChangeStore={access.catalogAdmin && stores.length > 0}
+        storeOptions={stores}
+        storeId={branchId}
+        onStoreChange={setBranchId}
+        onViewPos={() => navigate("checkout")}
+      />
+      <MenuItemMetricGrid>
+        <MenuItemMetricCard label="Total items" value={metrics.total} icon={Package} tone="emerald" />
+        <MenuItemMetricCard label="Active" value={metrics.active} icon={CheckCircle2} tone="emerald" />
+        <MenuItemMetricCard label="Inactive" value={metrics.inactive} icon={PauseCircle} tone="orange" />
+        {access.fnb && access.recipes ? (
+          <MenuItemMetricCard label="With recipe" value={metrics.withRecipe} icon={ChefHat} tone="orange" />
         ) : null}
-        {access.pharmacyCatalogue ? (
-          <PrimaryButton onClick={() => setEditing("new")} disabled={!access.online}>
-            {access.fnb ? "Add menu item" : "Add product"}
-          </PrimaryButton>
+        {access.fnb ? (
+          <MenuItemMetricCard label="With portions" value={metrics.withPortions} icon={Layers} tone="violet" />
         ) : null}
-      </div>
+      </MenuItemMetricGrid>
       {error ? <Banner tone="error">{error}</Banner> : null}
       {actionError ? <Banner tone="error">{actionError}</Banner> : null}
       {message ? <Banner tone="ok">{message}</Banner> : null}
-      {loading ? <p className="text-sm text-zinc-500">Loading products…</p> : null}
-      <Table headers={["Product", "SKU", "Barcode", "Price", "Status", ""]}>
-        {(data ?? []).map((product) => (
-          <tr key={product.id}>
-            <td className="px-3 py-2">{product.name}</td>
-            <td className="px-3 py-2 font-mono text-xs">{product.sku}</td>
-            <td className="px-3 py-2">{product.barcode || "—"}</td>
-            <td className="px-3 py-2">{money(product.price_cents)}</td>
-            <td className="px-3 py-2">{product.is_active === false ? "Inactive" : "Active"}</td>
-            <td className="px-3 py-2 text-end">
-              {access.pharmacyCatalogue ? (
-                <RowActionsMenu
-                  label={product.name}
-                  actions={[
-                    {
-                      id: "active",
-                      label: product.is_active === false ? "Activate" : "Deactivate",
-                      icon: Power,
-                      disabled: !access.online || busy,
-                      onSelect: () => void setActive(product),
-                    },
-                    {
-                      id: "delete",
-                      label: "Delete",
-                      icon: Trash2,
-                      tone: "danger",
-                      disabled: !access.online || busy,
-                      onSelect: () => void removeProduct(product),
-                    },
-                    { id: "edit", label: "Edit", icon: Pencil, disabled: busy, onSelect: () => setEditing(product) },
-                  ]}
-                />
-              ) : null}
-            </td>
-          </tr>
-        ))}
-      </Table>
+      {loading ? <p className="text-sm text-zinc-500">Loading {access.fnb ? "menu items" : "products"}…</p> : null}
+      <MenuItemTable
+        rows={visible}
+        profile={access.profile}
+        currency={currency}
+        fnb={access.fnb}
+        recipes={access.recipes}
+        query={q}
+        onQuery={setQ}
+        onSearchCommit={() => flush()}
+        filters={tableFilters}
+        canWrite={access.pharmacyCatalogue}
+        online={access.online}
+        busy={busy}
+        availabilityState={availabilityState}
+        onAvailability={(product, next) => void setActive(product, next)}
+        onEdit={setEditing}
+        onToggleActive={(product) => void setActive(product)}
+        onDelete={(product) => void removeProduct(product)}
+        toolbarActions={
+          <MenuItemToolbar
+            canManage={access.manage}
+            canAdd={access.pharmacyCatalogue}
+            online={access.online}
+            query={debounced}
+            addLabel={access.fnb ? "Add Menu Item" : "Add product"}
+            onRefresh={reload}
+            onAdd={() => setEditing("new")}
+            onNotice={setMessage}
+            onChanged={reload}
+          />
+        }
+      />
       {editing ? (
-        <ProductDrawer
+        <MenuItemFormModal
           access={access}
           product={editing === "new" ? null : editing}
           onClose={() => setEditing(null)}
@@ -473,158 +295,9 @@ export function ProductsPanel(access: WorkspaceAccess) {
 }
 
 
-export function CategoriesPanel(access: WorkspaceAccess) {
-  return <NamedPanel access={access} title="category" kind="category" />;
-}
-export function BrandsPanel(access: WorkspaceAccess) {
-  return <NamedPanel access={access} title="brand" kind="brand" />;
-}
-
-function NamedPanel({ access, title, kind }: { access: WorkspaceAccess; title: string; kind: "category" | "brand" }) {
-  const confirm = useConfirm();
-  const load = useCallback(
-    () => (kind === "category" ? inventoryApi.categories() : inventoryApi.brands()) as Promise<CategoryRow[]>,
-    [kind],
-  );
-  const { data, error, loading, reload } = useResource(load, access.online);
-  const [editing, setEditing] = useState<CategoryRow | "new" | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
-  const label = `${title.charAt(0).toUpperCase()}${title.slice(1)}`;
-
-  async function remove(row: CategoryRow) {
-    if (!access.online) return;
-    const ok = await confirm({
-      title: `Delete ${row.name}?`,
-      message: kind === "category" ? `Delete ${row.name} and its sub-categories?` : `Delete the ${row.name} brand?`,
-      confirmLabel: "Delete",
-      tone: "danger",
-    });
-    if (!ok) return;
-    setFormError(null);
-    try {
-      if (kind === "category") await inventoryApi.deleteCategory(row.id);
-      else await inventoryApi.deleteBrand(row.id);
-      setMessage(`${row.name} was deleted.`);
-      reload();
-    } catch (caught) {
-      setFormError(inventoryError(caught, `Could not delete this ${title}.`));
-    }
-  }
-
-  return (
-    <section className="space-y-3">
-      {kind === "category" ? (
-        <Banner tone="info">Categories are shared by every branch. A store-bound sign-in can view them; changing them stays with a user who is not tied to one store.</Banner>
-      ) : null}
-      {access.catalogAdmin ? (
-        <PrimaryButton onClick={() => setEditing("new")} disabled={!access.online}>Add {title}</PrimaryButton>
-      ) : null}
-      {error ? <Banner tone="error">{error}</Banner> : null}
-      {formError ? <Banner tone="error">{formError}</Banner> : null}
-      {message ? <Banner tone="ok">{message}</Banner> : null}
-      {loading ? <p className="text-sm text-zinc-500">Loading…</p> : null}
-      <Table headers={["Name", "Code", "Products", ""]}>
-        {(data ?? []).map((row) => (
-          <tr key={row.id}>
-            <td className="px-3 py-2">{row.name}</td>
-            <td className="px-3 py-2">{row.code}</td>
-            <td className="px-3 py-2">{row.product_count ?? 0}</td>
-            <td className="px-3 py-2 text-end">
-              {access.catalogAdmin ? (
-                <div className="flex justify-end gap-1">
-                  <PosIconButton size="sm" variant="ghost" label={`Edit ${row.name}`} title="Edit" disabled={!access.online} onClick={() => setEditing(row)}>
-                    <Pencil size={16} aria-hidden="true" />
-                  </PosIconButton>
-                  <PosIconButton size="sm" variant="ghost" label={`Delete ${row.name}`} title="Delete" disabled={!access.online} onClick={() => void remove(row)}>
-                    <Trash2 size={16} aria-hidden="true" />
-                  </PosIconButton>
-                </div>
-              ) : null}
-            </td>
-          </tr>
-        ))}
-      </Table>
-      {editing ? (
-        <CatalogRecordDrawer
-          title={editing === "new" ? `New ${title}` : `Edit ${editing.name}`}
-          record={editing === "new" ? null : editing}
-          onClose={() => setEditing(null)}
-          onSave={async (body) => {
-            if (editing === "new") {
-              if (kind === "category") await inventoryApi.createCategory(body);
-              else await inventoryApi.createBrand(body);
-            } else if (kind === "category") {
-              await inventoryApi.updateCategory(editing.id, body);
-            } else {
-              await inventoryApi.updateBrand(editing.id, body);
-            }
-            setEditing(null);
-            setMessage(`${label} saved.`);
-            reload();
-          }}
-        />
-      ) : null}
-    </section>
-  );
-}
-
-function CatalogRecordDrawer({
-  title,
-  record,
-  onClose,
-  onSave,
-}: {
-  title: string;
-  record: CategoryRow | null;
-  onClose: () => void;
-  onSave: (body: { name: string; code: string | null; description: string }) => Promise<void>;
-}) {
-  const [name, setName] = useState(record?.name ?? "");
-  const { code, setCode } = useAutoCode(name, record?.code ?? "");
-  const [description, setDescription] = useState(record?.description ?? "");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    const problem = catalogNameError(name);
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await onSave({ name: name.trim(), code: code.replace(/-$/, "") || null, description: description.trim() });
-    } catch (caught) {
-      setError(inventoryError(caught, "Could not save this record."));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Drawer
-      title={title}
-      onClose={onClose}
-      footer={<PrimaryButton type="submit" form="catalog-record" disabled={busy}>{busy ? "Saving…" : "Save"}</PrimaryButton>}
-    >
-      <form id="catalog-record" className="space-y-3" onSubmit={(event) => void save(event)}>
-        <Field label="Name" required error={error && name.trim().length < 2 ? error : undefined}>
-          <input className={control} value={name} autoFocus placeholder="e.g. Cold drinks" onChange={(event) => setName(event.target.value)} />
-        </Field>
-        <Field label="Code" hint="Optional. Generated from the name if empty.">
-          <input className={`${control} font-mono`} value={code} maxLength={32} onChange={(event) => setCode(event.target.value)} />
-        </Field>
-        <Field label="Description">
-          <input className={control} value={description} onChange={(event) => setDescription(event.target.value)} />
-        </Field>
-        {error && name.trim().length >= 2 ? <Banner tone="error">{error}</Banner> : null}
-      </form>
-    </Drawer>
-  );
-}
+export { CategoriesPanel } from "./categories";
+export { BrandsPanel } from "./brands";
+export { ModifiersPanel } from "./modifiers";
 
 export function ModelsPanel(access: WorkspaceAccess) {
   const load = useCallback(() => inventoryApi.models(), []);
@@ -644,7 +317,7 @@ export function ModelsPanel(access: WorkspaceAccess) {
     <section className="space-y-3">
       {access.catalogAdmin ? (
         <form
-          className="grid gap-2 md:grid-cols-4"
+          className="grid items-center gap-2 md:grid-cols-4"
           onSubmit={(event) => {
             event.preventDefault();
             void inventoryApi.createModel({ name, brand_id: brandId, sub_category_id: subId }).then(() => {
@@ -681,181 +354,260 @@ export function ModelsPanel(access: WorkspaceAccess) {
   );
 }
 
-export function UnitsPanel(access: WorkspaceAccess) {
-  const load = useCallback(() => inventoryApi.units(), []);
-  const { data, error, loading, reload } = useResource(load, access.online);
-  const [code, setCode] = useState("");
-  const [name, setName] = useState("");
-  const [factor, setFactor] = useState("10");
-  const [formError, setFormError] = useState<string | null>(null);
-  return (
-    <section className="space-y-3">
-      <Banner tone="info">A unit factor is how many pieces it contains. Changing a unit later renames it; it does not rewrite old sales.</Banner>
-      {access.manage ? (
-        <form
-          className="grid gap-2 md:grid-cols-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void inventoryApi.createUnit({ code, name, short_name: code.slice(0, 8), factor: Number(factor) }).then(() => reload()).catch((caught) => setFormError(inventoryError(caught, "Could not add the unit.")));
-          }}
-        >
-          <input className={control} placeholder="Code, e.g. CASE_24" value={code} onChange={(event) => setCode(event.target.value)} required />
-          <input className={control} placeholder="Name" value={name} onChange={(event) => setName(event.target.value)} required />
-          <input className={control} inputMode="numeric" aria-label="Pieces per unit" value={factor} onChange={(event) => setFactor(event.target.value)} />
-          <PrimaryButton type="submit" disabled={!access.online}>Add unit</PrimaryButton>
-        </form>
-      ) : null}
-      {error ? <Banner tone="error">{error}</Banner> : null}
-      {formError ? <Banner tone="error">{formError}</Banner> : null}
-      {loading ? <p className="text-sm text-zinc-500">Loading units…</p> : null}
-      <Table headers={["Unit", "Code", "Factor", "Products"]}>
-        {(data ?? []).map((unit) => (
-          <tr key={unit.code}>
-            <td className="px-3 py-2">{unit.name}</td>
-            <td className="px-3 py-2">{unit.code}</td>
-            <td className="px-3 py-2">{unit.factor}</td>
-            <td className="px-3 py-2">{unit.products}</td>
-          </tr>
-        ))}
-      </Table>
-    </section>
-  );
-}
+export { UnitsPanel } from "./units";
 
 export function PricingPanel(access: WorkspaceAccess) {
+  const { navigate } = useShell();
+  const currency = useBusinessCurrency();
+  const store = activeStore();
+  const canPrice = access.manage || access.canPrice;
+  const canSeeCost = access.canAdjust || access.manage;
   const [q, setQ] = useState("");
   const { debounced, flush } = useDebouncedSearch(q);
-  const [price, setPrice] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [filters, setFilters] = useState<PricingFilters>(EMPTY_PRICING_FILTERS);
   const [message, setMessage] = useState<string | null>(null);
-  const load = useCallback(async () => {
-    try {
-      return await inventoryApi.pricing(debounced);
-    } catch {
-      const products = await inventoryApi.products({ limit: 100, store_id: access.storeId, q: debounced || null });
-      return { rows: products.map((product) => ({ product_id: product.id, sku: product.sku, name: product.name, retail_price_cents: product.price_cents })) };
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [editing, setEditing] = useState<PricingDisplayRow | null>(null);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [branchId, setBranchId] = useState(access.storeId ?? store.id);
+  const [stores, setStores] = useState<StoreRow[]>([]);
+  const [changes, setChanges] = useState<PriceChangeRow[] | null>(null);
+
+  useEffect(() => {
+    if (!access.online || !access.catalogAdmin) return;
+    void inventoryApi.stores().then(setStores).catch(() => setStores([]));
+  }, [access.catalogAdmin, access.online]);
+
+  useEffect(() => {
+    if (!access.online) {
+      setChanges(null);
+      return;
     }
-  }, [access.storeId, debounced]);
+    void inventoryApi
+      .priceChanges()
+      .then(setChanges)
+      .catch(() => setChanges(null));
+  }, [access.online]);
+
+  const loadStoreId = access.catalogAdmin ? branchId || access.storeId : access.storeId;
+  const load = useCallback(async () => {
+    let matrix;
+    try {
+      matrix = await inventoryApi.pricing({ q: debounced, limit: 1000 });
+    } catch {
+      const products = await inventoryApi.products({ limit: 500, store_id: loadStoreId, q: debounced || null });
+      return {
+        currency,
+        brands: [] as string[],
+        rows: products.map(
+          (product): PricingDisplayRow => ({
+            product_id: product.id,
+            sku: product.sku,
+            name: product.name,
+            brand: product.brand ?? null,
+            category: product.category ?? "",
+            category_id: product.category_id ?? null,
+            is_serialized: false,
+            retail_price_cents: product.price_cents,
+            min_order_quantity: 1,
+            sellable_units: [],
+            prices: [],
+            thumb_url: product.thumb_url,
+            image_url: product.image_url,
+            is_active: product.is_active,
+            has_recipe: product.has_recipe,
+            price_options: product.price_options,
+            unit_cost_cents: product.unit_cost_cents,
+          }),
+        ),
+      };
+    }
+    const products = await inventoryApi
+      .products({ limit: 500, store_id: loadStoreId, q: debounced || null })
+      .catch(() => [] as ProductRow[]);
+    const byId = new Map(products.map((product) => [product.id, product]));
+    return {
+      currency: matrix.currency || currency,
+      brands: matrix.brands ?? [],
+      rows: matrix.rows.map((row): PricingDisplayRow => {
+        const product = byId.get(row.product_id);
+        return {
+          ...row,
+          thumb_url: product?.thumb_url,
+          image_url: product?.image_url,
+          is_active: product?.is_active,
+          has_recipe: product?.has_recipe,
+          price_options: product?.price_options,
+          unit_cost_cents: canSeeCost ? product?.unit_cost_cents ?? null : null,
+          updated_at: product?.updated_at ?? null,
+        };
+      }),
+    };
+  }, [canSeeCost, currency, debounced, loadStoreId]);
   const { data, error, loading, reload } = useResource(load, access.online);
+
+  const rows = data?.rows ?? [];
+  const moneyCurrency = data?.currency || currency;
+  const metrics = useMemo(() => pricingMetrics(rows, changes), [changes, rows]);
+  const categories = useMemo(
+    () =>
+      [...new Set(rows.map((row) => row.category?.trim()).filter((name): name is string => Boolean(name)))].sort((a, b) =>
+        a.localeCompare(b),
+      ),
+    [rows],
+  );
+  const brands = useMemo(
+    () =>
+      [...new Set([...(data?.brands ?? []), ...rows.map((row) => row.brand).filter((name): name is string => Boolean(name))])].sort(
+        (a, b) => a.localeCompare(b),
+      ),
+    [data?.brands, rows],
+  );
+  const visible = useMemo(() => filterPricingRows(rows, filters), [filters, rows]);
+  const tableFilters = useMemo(
+    () =>
+      pricingTableFilters(
+        filters,
+        categories,
+        brands,
+        { showPortions: access.fnb, showBrand: !access.fnb && brands.length > 0 },
+        setFilters,
+      ),
+    [access.fnb, brands, categories, filters],
+  );
+  const selectedRows = useMemo(() => visible.filter((row) => selectedIds.has(row.product_id)), [selectedIds, visible]);
+  const branchLabel = `${store.name || "Branch"} · ${profileSpec(access.profile).shortLabel}`;
+
+  function saved(text: string) {
+    setEditing(null);
+    setBulkOpen(false);
+    setSelectedIds(new Set());
+    setMessage(text);
+    setActionError(null);
+    requestCatalogueSync();
+    reload();
+    if (access.online) {
+      void inventoryApi
+        .priceChanges()
+        .then(setChanges)
+        .catch(() => setChanges(null));
+    }
+  }
+
   return (
-    <section className="space-y-3">
-      <PosSearchToolbar
+    <section className="space-y-[var(--pos-space-4)]">
+      <PricingPageHeader
+        branchLabel={branchLabel}
+        canChangeStore={access.catalogAdmin && stores.length > 0}
+        storeOptions={stores}
+        storeId={branchId}
+        onStoreChange={setBranchId}
+        onViewPos={() => navigate("checkout")}
+      />
+      <PricingMetricGrid>
+        <PricingMetricCard label="Priced items" value={metrics.pricedItems} icon={Tag} tone="emerald" />
+        <PricingMetricCard label="With portions" value={metrics.withPortions} icon={Layers} tone="violet" />
+        <PricingMetricCard
+          label="Price increases (30d)"
+          value={metrics.increases30d ?? "—"}
+          icon={ArrowUpRight}
+          tone="orange"
+        />
+        <PricingMetricCard
+          label="Price decreases (30d)"
+          value={metrics.decreases30d ?? "—"}
+          icon={ArrowDownRight}
+          tone="emerald"
+        />
+      </PricingMetricGrid>
+      {error ? <Banner tone="error">{error}</Banner> : null}
+      {actionError ? <Banner tone="error">{actionError}</Banner> : null}
+      {message ? <Banner tone="ok">{message}</Banner> : null}
+      {loading ? <p className="text-sm text-zinc-500">Loading prices…</p> : null}
+      <PricingTable
+        rows={visible}
+        profile={access.profile}
+        currency={moneyCurrency}
+        fnb={access.fnb}
         query={q}
         onQuery={setQ}
-        placeholder="Search prices"
-        onRefresh={reload}
-        refreshing={loading}
-        refreshDisabled={!access.online}
-        onCommit={flush}
-      />
-      {error ? <Banner tone="error">{error}</Banner> : null}
-      {message ? <Banner tone="ok">{message}</Banner> : null}
-      <Table headers={["Product", "SKU", "Selling price", ""]}>
-        {(data?.rows ?? []).map((row) => (
-          <tr key={row.product_id}>
-            <td className="px-3 py-2">{row.name}</td>
-            <td className="px-3 py-2 font-mono text-xs">{row.sku}</td>
-            <td className="px-3 py-2">{money(row.retail_price_cents)}</td>
-            <td className="px-3 py-2 text-end">
-              {access.manage || access.canPrice ? (
-                <RowActionsMenu
-                  label={row.name}
-                  actions={[
-                    {
-                      id: "edit",
-                      label: "Change",
-                      icon: Pencil,
-                      disabled: !access.online,
-                      onSelect: () => {
-                        setSelected(row.product_id);
-                        setPrice((row.retail_price_cents / 100).toFixed(2));
-                      },
-                    },
-                  ]}
-                />
-              ) : null}
-            </td>
-          </tr>
-        ))}
-      </Table>
-      {selected && (access.manage || access.canPrice) ? (
-        <form
-          className="flex flex-wrap gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!access.online) return;
-            void inventoryApi.updateProduct(selected, { price_cents: cents(price) }).then(() => {
-              setMessage("Selling price updated. Past sales keep the price they were rung up at.");
-              setSelected(null);
-              reload();
-            }).catch((caught) => setMessage(inventoryError(caught, "The price was not changed.")));
-          }}
-        >
-          <input className={`${control} max-w-xs`} aria-label="New selling price" value={price} onChange={(event) => setPrice(event.target.value)} required />
-          <PrimaryButton type="submit" disabled={!access.online}>Save price</PrimaryButton>
-        </form>
-      ) : null}
-    </section>
-  );
-}
-
-export function PriceListsPanel(access: WorkspaceAccess) {
-  const load = useCallback(() => inventoryApi.priceLists(), []);
-  const { data, error, reload } = useResource(load, access.online && access.canPrice);
-  const [name, setName] = useState("");
-  const [message, setMessage] = useState<string | null>(null);
-  if (!access.canPrice) return <Banner tone="info">Price lists need pricing permission.</Banner>;
-  return (
-    <section className="space-y-3">
-      <form
-        className="flex flex-wrap gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void inventoryApi.createPriceList({ name, scope: "global", scope_id: null, valid_from: null, valid_to: null, priority: 0, is_active: true }).then(() => {
-            setMessage("Price list created.");
-            setName("");
-            reload();
-          }).catch((caught) => setMessage(inventoryError(caught, "Could not create the price list.")));
+        onSearchCommit={() => flush()}
+        filters={tableFilters}
+        canPrice={canPrice}
+        canSeeCost={canSeeCost}
+        online={access.online}
+        busy={false}
+        selected={selectedIds}
+        onToggleSelected={(id) =>
+          setSelectedIds((current) => {
+            const next = new Set(current);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+          })
+        }
+        onToggleAll={(ids, select) =>
+          setSelectedIds((current) => {
+            const next = new Set(current);
+            for (const id of ids) {
+              if (select) next.add(id);
+              else next.delete(id);
+            }
+            return next;
+          })
+        }
+        onEdit={setEditing}
+        onHistory={() => {
+          try {
+            sessionStorage.setItem(INVENTORY_TAB_HANDOFF, "price-changes");
+          } catch {
+            /* ignore */
+          }
+          navigate("inventory");
+          window.dispatchEvent(new Event("ai-pos-inventory-tab"));
         }}
-      >
-        <input className={`${control} max-w-xs`} placeholder="Price list name" value={name} onChange={(event) => setName(event.target.value)} required />
-        <PrimaryButton type="submit" disabled={!access.online}>Create list</PrimaryButton>
-      </form>
-      {error ? <Banner tone="error">{error}</Banner> : null}
-      {message ? <Banner tone="ok">{message}</Banner> : null}
-      <Table headers={["List", "Scope", "Status", "From", "To"]}>
-        {(data ?? []).map((list) => (
-          <tr key={list.id}>
-            <td className="px-3 py-2">{list.name}</td>
-            <td className="px-3 py-2">{list.scope}</td>
-            <td className="px-3 py-2">{list.status ?? (list.is_active ? "active" : "off")}</td>
-            <td className="px-3 py-2">{list.valid_from ?? "—"}</td>
-            <td className="px-3 py-2">{list.valid_to ?? "—"}</td>
-          </tr>
-        ))}
-      </Table>
-    </section>
-  );
-}
-
-export function PriceChangesPanel(access: WorkspaceAccess) {
-  const load = useCallback(() => inventoryApi.priceChanges(), []);
-  const { data, error } = useResource(load, access.online);
-  return (
-    <section className="space-y-3">
-      <Banner tone="info">A price change is a scheduled record. Completed sales keep the price they used.</Banner>
-      {error ? <Banner tone="error">{error}</Banner> : null}
-      <Table headers={["Change", "Status", "When", "By", "Lines"]}>
-        {(data ?? []).map((change) => (
-          <tr key={change.id}>
-            <td className="px-3 py-2">{change.name}</td>
-            <td className="px-3 py-2">{change.status}</td>
-            <td className="px-3 py-2">{change.run_at}</td>
-            <td className="px-3 py-2">{change.created_by_name ?? "—"}</td>
-            <td className="px-3 py-2">{change.lines.map((line) => `${line.sku} ${money(line.current_retail_cents)} → ${line.retail_price_cents == null ? "—" : money(line.retail_price_cents)}`).join(", ")}</td>
-          </tr>
-        ))}
-      </Table>
+        toolbarActions={
+          <PricingToolbar
+            canManageWorkbook={access.manage}
+            canPrice={canPrice}
+            online={access.online}
+            query={debounced}
+            selectedCount={selectedIds.size}
+            onRefresh={reload}
+            onBulk={() => setBulkOpen(true)}
+            onUpdatePrice={() => {
+              const first = selectedRows[0] ?? visible[0] ?? null;
+              if (first) setEditing(first);
+              else setMessage("Select a priced item to update, or wait for the list to load.");
+            }}
+            onNotice={setMessage}
+            onChanged={() => {
+              requestCatalogueSync();
+              reload();
+            }}
+          />
+        }
+      />
+      {editing ? (
+        <PriceEditorModal
+          row={editing}
+          currency={moneyCurrency}
+          fnb={access.fnb}
+          online={access.online}
+          onClose={() => setEditing(null)}
+          onSaved={saved}
+        />
+      ) : null}
+      {bulkOpen && selectedRows.length > 0 ? (
+        <BulkPriceUpdateModal
+          rows={selectedRows}
+          currency={moneyCurrency}
+          online={access.online}
+          onClose={() => setBulkOpen(false)}
+          onSaved={saved}
+        />
+      ) : null}
     </section>
   );
 }
@@ -950,103 +702,6 @@ export function ExpiryPanel(access: WorkspaceAccess) {
   );
 }
 
-export function RecipesPanel(access: WorkspaceAccess) {
-  const load = useCallback(() => inventoryApi.recipes(), []);
-  const { data, error } = useResource(load, access.online);
-  return (
-    <section className="space-y-3">
-      <Banner tone="info">Recipes deduct ingredients when the dish is sold. Adjusting a raw material here is not a substitute for that consumption.</Banner>
-      {error ? <Banner tone="error">{error}</Banner> : null}
-      {(data ?? []).map((recipe) => (
-        <article key={recipe.product_id} className="rounded-xl bg-white p-3 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800">
-          <h3 className="font-semibold">{recipe.product_name}</h3>
-          <ul className="mt-2 text-sm">
-            {recipe.lines.map((line) => (
-              <li key={line.ingredient_name}>{line.ingredient_name}: {line.quantity}{line.sold_by_weight ? " g" : ""}</li>
-            ))}
-          </ul>
-        </article>
-      ))}
-    </section>
-  );
-}
-
-export function ReplenishmentPanel(access: WorkspaceAccess) {
-  const registerId = activeStore().id;
-  const [picked, setPicked] = useState(() => branchForReplenishment(access.storeId, registerId));
-  const [stores, setStores] = useState<StoreRow[]>([]);
-  const storeId = branchForReplenishment(access.storeId, picked);
-  const load = useCallback(() => (storeId ? inventoryApi.replenishment(storeId) : Promise.resolve(null)), [storeId]);
-  const { data, error, reload } = useResource(load, access.online && Boolean(storeId));
-  const [message, setMessage] = useState<string | null>(null);
-  useEffect(() => {
-    if (access.storeId || !access.online) return;
-    void inventoryApi.stores().then(setStores).catch(() => setStores([]));
-  }, [access.storeId, access.online]);
-  useEffect(() => {
-    if (access.storeId || stores.length === 0) return;
-    if (!stores.some((store) => store.id === picked)) setPicked(stores[0]!.id);
-  }, [access.storeId, stores, picked]);
-  const branchName = stores.find((store) => store.id === storeId)?.name ?? activeStore().name;
-  const suggestions = data?.suggestions ?? [];
-  return (
-    <section className="space-y-3">
-      {access.storeId || stores.length <= 1 ? null : (
-        <Field label="Branch">
-          <select className={control} value={storeId} onChange={(event) => setPicked(event.target.value)}>
-            {stores.map((store) => (
-              <option key={store.id} value={store.id}>{store.name}</option>
-            ))}
-          </select>
-        </Field>
-      )}
-      <p className="text-sm text-zinc-500">Suggestions for {branchName}.</p>
-      <PrimaryButton
-        disabled={!access.online || !storeId}
-        onClick={() => {
-          void inventoryApi.runReplenishment(storeId).then(() => reload()).catch((caught) => setMessage(inventoryError(caught, "Could not calculate replenishment.")));
-        }}
-      >
-        Calculate from current stock
-      </PrimaryButton>
-      {error ? <Banner tone="error">{error}</Banner> : null}
-      {message ? <Banner tone="info">{message}</Banner> : null}
-      {suggestions.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-zinc-300 px-4 py-8 text-center text-sm text-zinc-500 dark:border-zinc-700">
-          Nothing needs reordering at this branch yet. Calculate from current stock to plan it.
-        </p>
-      ) : (
-      <Table headers={["Product", "On hand", "Suggested", "Supplier", ""]}>
-        {suggestions.map((line) => (
-          <tr key={line.id}>
-            <td className="px-3 py-2">{line.product_name}</td>
-            <td className="px-3 py-2">{line.on_hand}</td>
-            <td className="px-3 py-2">{line.suggested_qty}</td>
-            <td className="px-3 py-2">{line.supplier_name ?? "—"}</td>
-            <td className="px-3 py-2">
-              {line.status === "PENDING" && data ? (
-                <button
-                  type="button"
-                  className="font-semibold text-primary-600"
-                  onClick={() => {
-                    void inventoryApi.acceptReplenishment(data.id, [{ id: line.id, quantity: line.suggested_qty }]).then(() => {
-                      setMessage("Accepted through the existing replenishment service. Stock rises only when the resulting order is received.");
-                      reload();
-                    }).catch((caught) => setMessage(inventoryError(caught, "Could not accept the suggestion.")));
-                  }}
-                >
-                  Accept
-                </button>
-              ) : line.status}
-            </td>
-          </tr>
-        ))}
-      </Table>
-      )}
-    </section>
-  );
-}
-
 export function CountsPanel(access: WorkspaceAccess) {
   const storeId = access.storeId;
   const load = useCallback(() => inventoryApi.counts(storeId), [storeId]);
@@ -1114,322 +769,6 @@ export function CountsPanel(access: WorkspaceAccess) {
               <PrimaryButton disabled={!access.online} onClick={() => void inventoryApi.reviewCount(open.id, "post").then(setOpen)}>Approve and post</PrimaryButton>
             </div>
           ) : null}
-        </Drawer>
-      ) : null}
-    </section>
-  );
-}
-
-function nextLineKey(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `line-${Date.now()}`;
-}
-
-function DocumentLines({
-  lines,
-  onChange,
-  storeId,
-  online,
-  showCost,
-}: {
-  lines: DraftLine[];
-  onChange: (lines: DraftLine[]) => void;
-  storeId: string | null;
-  online: boolean;
-  showCost: boolean;
-}) {
-  return (
-    <div className="space-y-2">
-      {lines.map((line) => (
-        <div key={line.key} className="grid gap-2 md:grid-cols-[minmax(0,1fr)_8rem_8rem_auto]">
-          <ProductSelect
-            storeId={storeId}
-            online={online}
-            value={line.productId}
-            onChange={(productId) => onChange(lines.map((item) => (item.key === line.key ? { ...item, productId } : item)))}
-          />
-          <input
-            className={control}
-            aria-label="Quantity"
-            inputMode="numeric"
-            value={line.quantity}
-            onChange={(event) => onChange(lines.map((item) => (item.key === line.key ? { ...item, quantity: event.target.value } : item)))}
-          />
-          {showCost ? (
-            <input
-              className={control}
-              aria-label="Unit cost"
-              inputMode="decimal"
-              value={line.cost}
-              onChange={(event) => onChange(lines.map((item) => (item.key === line.key ? { ...item, cost: event.target.value } : item)))}
-            />
-          ) : (
-            <span />
-          )}
-          <QuietButton onClick={() => onChange(lines.filter((item) => item.key !== line.key))} disabled={lines.length === 1}>
-            Remove
-          </QuietButton>
-        </div>
-      ))}
-      <QuietButton onClick={() => onChange([...lines, blankLine(nextLineKey())])}>Add line</QuietButton>
-    </div>
-  );
-}
-
-export function PurchaseOrdersPanel(access: WorkspaceAccess) {
-  const load = useCallback(() => inventoryApi.purchaseOrders(access.storeId), [access.storeId]);
-  const { data, error, reload } = useResource(load, access.online);
-  const [order, setOrder] = useState<PurchaseOrder | null>(null);
-  const [supplier, setSupplier] = useState("");
-  const [notes, setNotes] = useState("");
-  const [lines, setLines] = useState<DraftLine[]>(() => [blankLine(nextLineKey())]);
-  const [receipts, setReceipts] = useState<Record<string, ReceiptDraft>>({});
-  const [draftQty, setDraftQty] = useState<Record<string, string>>({});
-  const [message, setMessage] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
-  const storeId = access.storeId;
-  const receiving = order?.status === "ordered" || order?.status === "partially_received";
-  return (
-    <section className="space-y-3">
-      <Banner tone="info">Creating or approving an order does not increase stock. Stock moves when the goods are received. One order can hold many products.</Banner>
-      {access.manage && storeId ? (
-        <form
-          className="space-y-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setFormError(null);
-            if (supplier.trim().length < 2) {
-              setFormError("Enter the supplier name.");
-              return;
-            }
-            const payload = purchaseOrderLines(lines);
-            if ("error" in payload) {
-              setFormError(payload.error);
-              return;
-            }
-            void inventoryApi.createPurchaseOrder({
-              supplier_name: supplier.trim(),
-              destination_store_id: storeId,
-              notes: notes.trim(),
-              lines: payload.lines,
-            }).then(() => {
-              setSupplier("");
-              setNotes("");
-              setLines([blankLine(nextLineKey())]);
-              setMessage("Draft purchase order saved.");
-              reload();
-            }).catch((caught) => setFormError(inventoryError(caught, "Could not create the order.")));
-          }}
-        >
-          <div className="grid gap-2 md:grid-cols-2">
-            <input className={control} placeholder="Supplier" value={supplier} onChange={(event) => setSupplier(event.target.value)} required />
-            <input className={control} placeholder="Reference or note" value={notes} onChange={(event) => setNotes(event.target.value)} />
-          </div>
-          <DocumentLines lines={lines} onChange={setLines} storeId={storeId} online={access.online} showCost />
-          <PrimaryButton type="submit" disabled={!access.online}>Create order</PrimaryButton>
-        </form>
-      ) : null}
-      {error ? <Banner tone="error">{error}</Banner> : null}
-      {formError ? <Banner tone="error">{formError}</Banner> : null}
-      {message ? <Banner tone="ok">{message}</Banner> : null}
-      <Table headers={["Order", "Supplier", "Store", "Lines", "Status", ""]}>
-        {(data?.rows ?? []).map((row) => (
-          <tr key={row.id}>
-            <td className="px-3 py-2">{row.number}</td>
-            <td className="px-3 py-2">{row.supplier_name}</td>
-            <td className="px-3 py-2">{row.destination_store_name}</td>
-            <td className="px-3 py-2 tabular-nums">{row.lines?.length ?? 0}</td>
-            <td className="px-3 py-2">{row.status}</td>
-            <td className="px-3 py-2"><button type="button" className="font-semibold text-primary-600" onClick={() => void inventoryApi.purchaseOrder(row.id).then((next) => { setOrder(next); setReceipts({}); setDraftQty({}); })}>Open</button></td>
-          </tr>
-        ))}
-      </Table>
-      {order ? (
-        <Drawer title={order.number} onClose={() => setOrder(null)}>
-          <p className="mb-2 text-sm">Status {order.status}. {order.lines.length} lines.</p>
-          <Table headers={["Product", "Ordered", "Received", receiving ? "Receive now" : ""]}>
-            {order.lines.map((line) => {
-              const outstanding = line.quantity_ordered - line.quantity_received;
-              const draft = receipts[line.id] ?? { quantity: outstanding > 0 ? String(outstanding) : "0", lot: "", expiry: "" };
-              return (
-                <tr key={line.id}>
-                  <td className="px-3 py-2">{line.name}</td>
-                  <td className="px-3 py-2 tabular-nums">
-                    {order.status === "draft" ? (
-                      <input
-                        className={control}
-                        aria-label={`Quantity for ${line.name}`}
-                        inputMode="numeric"
-                        value={draftQty[line.id] ?? String(line.quantity_ordered)}
-                        onChange={(event) => setDraftQty({ ...draftQty, [line.id]: event.target.value })}
-                      />
-                    ) : line.quantity_ordered}
-                  </td>
-                  <td className="px-3 py-2 tabular-nums">{line.quantity_received}</td>
-                  <td className="px-3 py-2">
-                    {receiving && outstanding > 0 ? (
-                      <div className="space-y-1">
-                        <input
-                          className={control}
-                          aria-label={`Receive ${line.name}`}
-                          inputMode="numeric"
-                          value={draft.quantity}
-                          onChange={(event) => setReceipts({ ...receipts, [line.id]: { ...draft, quantity: event.target.value } })}
-                        />
-                        {access.pharmacy && line.lot_controlled ? (
-                          <>
-                            <input className={control} aria-label={`Lot for ${line.name}`} placeholder="Manufacturer lot" value={draft.lot} onChange={(event) => setReceipts({ ...receipts, [line.id]: { ...draft, lot: event.target.value } })} />
-                            <input className={control} aria-label={`Expiry for ${line.name}`} type="date" value={draft.expiry} onChange={(event) => setReceipts({ ...receipts, [line.id]: { ...draft, expiry: event.target.value } })} />
-                          </>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </td>
-                </tr>
-              );
-            })}
-          </Table>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {order.status === "draft" ? (
-              <>
-                <QuietButton
-                  disabled={!access.online}
-                  onClick={() => {
-                    const lines = order.lines.map((line) => {
-                      const quantity = Number(draftQty[line.id] ?? line.quantity_ordered);
-                      return { product_id: line.product_id, quantity_ordered: quantity, unit_cost_cents: line.unit_cost_cents };
-                    });
-                    if (lines.some((line) => !Number.isInteger(line.quantity_ordered) || line.quantity_ordered < 1)) {
-                      setFormError("Each line needs a whole quantity of at least 1.");
-                      return;
-                    }
-                    void inventoryApi.updatePurchaseOrder(order.id, {
-                      supplier_name: order.supplier_name,
-                      destination_store_id: order.destination_store_id,
-                      notes: order.notes,
-                      lines,
-                    }).then((next) => {
-                      setOrder(next);
-                      setDraftQty({});
-                      setMessage("Draft purchase order updated.");
-                      reload();
-                    }).catch((caught) => setFormError(inventoryError(caught, "Could not update the draft.")));
-                  }}
-                >
-                  Save draft
-                </QuietButton>
-                <PrimaryButton disabled={!access.online} onClick={() => void inventoryApi.placePurchaseOrder(order.id).then(setOrder)}>Submit</PrimaryButton>
-              </>
-            ) : null}
-            {receiving ? (
-              <PrimaryButton
-                disabled={!access.online}
-                onClick={() => {
-                  const payload = receiptLines(order.lines, receipts, access.pharmacy);
-                  if ("error" in payload) {
-                    setFormError(payload.error);
-                    return;
-                  }
-                  void inventoryApi.receivePurchaseOrder(order.id, { lines: payload.lines }).then((next) => {
-                    setOrder(next);
-                    setReceipts({});
-                    setFormError(null);
-                    setMessage("Goods received through the existing receiving service.");
-                    reload();
-                  }).catch((caught) => setFormError(inventoryError(caught, "Receiving was refused.")));
-                }}
-              >
-                Post receipt
-              </PrimaryButton>
-            ) : null}
-            {order.status !== "cancelled" && order.status !== "received" ? (
-              <QuietButton onClick={() => void inventoryApi.cancelPurchaseOrder(order.id).then(setOrder)} disabled={!access.online}>Cancel</QuietButton>
-            ) : null}
-          </div>
-        </Drawer>
-      ) : null}
-    </section>
-  );
-}
-
-export function TransfersPanel(access: WorkspaceAccess) {
-  const load = useCallback(() => inventoryApi.transfers(access.storeId), [access.storeId]);
-  const orders = useResource(load, access.online);
-  const stores = useResource(useCallback(() => inventoryApi.stores(), []), access.online);
-  const [source, setSource] = useState(access.storeId ?? "");
-  const [destination, setDestination] = useState("");
-  const [lines, setLines] = useState<DraftLine[]>(() => [blankLine(nextLineKey())]);
-  const [message, setMessage] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [open, setOpen] = useState<Awaited<ReturnType<typeof inventoryApi.transfer>> | null>(null);
-  return (
-    <section className="space-y-3">
-      {access.pharmacy ? <Banner tone="info">A pharmacy transfer arrives unreleased. It cannot be sold until an authorized pharmacist releases that destination lot. Only eligible released stock can leave the source.</Banner> : null}
-      {access.manage ? (
-        <form
-          className="space-y-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setFormError(null);
-            const payload = transferLines(source, destination, lines);
-            if ("error" in payload) {
-              setFormError(payload.error);
-              return;
-            }
-            void inventoryApi.createTransfer({
-              source_store_id: source,
-              destination_store_id: destination,
-              lines: payload.lines,
-            }).then(() => {
-              setLines([blankLine(nextLineKey())]);
-              setMessage("Transfer created. Stock leaves the source when it ships and arrives when it is received.");
-              orders.reload();
-            }).catch((caught) => setFormError(inventoryError(caught, "Could not create the transfer.")));
-          }}
-        >
-          <div className="grid gap-2 md:grid-cols-2">
-            <select className={control} aria-label="Source store" value={source} onChange={(event) => setSource(event.target.value)}>
-              {(stores.data ?? []).map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}
-            </select>
-            <select className={control} aria-label="Destination store" value={destination} onChange={(event) => setDestination(event.target.value)} required>
-              <option value="">Destination</option>
-              {(stores.data ?? []).map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}
-            </select>
-          </div>
-          <DocumentLines lines={lines} onChange={setLines} storeId={access.storeId} online={access.online} showCost={false} />
-          <PrimaryButton type="submit" disabled={!access.online}>Create transfer</PrimaryButton>
-        </form>
-      ) : null}
-      {orders.error ? <Banner tone="error">{orders.error}</Banner> : null}
-      {formError ? <Banner tone="error">{formError}</Banner> : null}
-      {message ? <Banner tone="ok">{message}</Banner> : null}
-      <Table headers={["Transfer", "From", "To", "Status", ""]}>
-        {(orders.data?.rows ?? []).map((transfer) => (
-          <tr key={transfer.id}>
-            <td className="px-3 py-2">{transfer.number}</td>
-            <td className="px-3 py-2">{transfer.source_store_code}</td>
-            <td className="px-3 py-2">{transfer.destination_store_code}</td>
-            <td className="px-3 py-2">{transfer.status}</td>
-            <td className="px-3 py-2 space-x-2">
-              <button type="button" className="font-semibold text-primary-600" onClick={() => void inventoryApi.transfer(transfer.id).then(setOpen)}>Lines</button>
-              {transfer.status === "requested" ? <button type="button" className="font-semibold text-primary-600" onClick={() => void inventoryApi.shipTransfer(transfer.id).then(() => orders.reload())}>Ship</button> : null}
-              {transfer.status === "in_transit" ? <button type="button" className="font-semibold text-primary-600" onClick={() => void inventoryApi.receiveTransfer(transfer.id).then(() => orders.reload())}>Receive</button> : null}
-              <button type="button" className="font-semibold text-primary-600" onClick={() => void inventoryApi.cancelTransfer(transfer.id).then(() => orders.reload()).catch((caught) => setFormError(inventoryError(caught, "This transfer can no longer be cancelled.")))}>Cancel</button>
-            </td>
-          </tr>
-        ))}
-      </Table>
-      {open ? (
-        <Drawer title={open.number} onClose={() => setOpen(null)}>
-          <p className="mb-2 text-sm">{open.source_store_code} to {open.destination_store_code}. Status {open.status}.</p>
-          <Table headers={["Product", "SKU", "Quantity"]}>
-            {open.lines.map((line) => (
-              <tr key={line.id}>
-                <td className="px-3 py-2">{line.name}</td>
-                <td className="px-3 py-2">{line.sku}</td>
-                <td className="px-3 py-2 tabular-nums">{line.quantity}</td>
-              </tr>
-            ))}
-          </Table>
         </Drawer>
       ) : null}
     </section>

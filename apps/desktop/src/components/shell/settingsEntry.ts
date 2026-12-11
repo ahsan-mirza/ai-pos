@@ -29,10 +29,14 @@ function clearSettingsHash(): void {
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 
-/** Printer and drawer status lights open the combined hardware section. */
+/** Printer and drawer status lights open Connectivity → Printer & Drawer. */
 export function openHardwareSettings(navigate: (view: RegisterView) => void): void {
   const base = `${window.location.pathname}${window.location.search}`;
-  window.history.pushState({ posView: "settings", section: "hardware" }, "", `${base}#/settings/hardware`);
+  window.history.pushState(
+    { posView: "settings", section: "connectivity", tab: "printer" },
+    "",
+    `${base}#/settings/connectivity?tab=printer`,
+  );
   window.dispatchEvent(new HashChangeEvent("hashchange"));
   navigate("settings");
 }

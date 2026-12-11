@@ -92,7 +92,7 @@ export function ClearBalanceModal({
           <label className="block text-sm">
             <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-zinc-500">Amount ({currency})</span>
             <input
-              className="h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 text-lg font-semibold tabular-nums dark:border-zinc-700 dark:bg-zinc-900"
+              className="box-border h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 py-0 text-lg font-semibold tabular-nums dark:border-zinc-700 dark:bg-zinc-900"
               inputMode="decimal"
               aria-label={`Amount received (${currency})`}
               readOnly={mode === "full"}
@@ -131,11 +131,11 @@ export function ClearBalanceModal({
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block text-sm">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-zinc-500">Reference</span>
-              <input className="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900" value={reference} maxLength={120} onChange={(event) => setReference(event.target.value)} />
+              <input className="box-border h-11 w-full rounded-xl py-0 border border-zinc-200 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900" value={reference} maxLength={120} onChange={(event) => setReference(event.target.value)} />
             </label>
             <label className="block text-sm">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-zinc-500">Note</span>
-              <input className="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900" value={note} maxLength={255} onChange={(event) => setNote(event.target.value)} />
+              <input className="box-border h-11 w-full rounded-xl py-0 border border-zinc-200 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900" value={note} maxLength={255} onChange={(event) => setNote(event.target.value)} />
             </label>
           </div>
           <label className="flex items-center gap-2 text-sm">
@@ -145,10 +145,10 @@ export function ClearBalanceModal({
           {shown ? <p className="text-sm text-red-700 dark:text-red-300">{shown}</p> : null}
         </div>
         <div className="flex justify-end gap-2 border-t border-zinc-200 px-5 py-4 dark:border-zinc-800">
-          <button type="button" onClick={onClose} disabled={busy} className="h-10 rounded-full border border-zinc-200 px-4 text-sm font-semibold dark:border-zinc-700">
+          <button type="button" onClick={onClose} disabled={busy} className="box-border inline-flex h-11 items-center rounded-full border border-zinc-200 px-4 text-sm font-semibold dark:border-zinc-700">
             Cancel
           </button>
-          <button type="button" onClick={submit} disabled={busy || outstandingCents <= 0} className="h-10 rounded-full bg-zinc-900 px-4 text-sm font-semibold text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900">
+          <button type="button" onClick={submit} disabled={busy || outstandingCents <= 0} className="box-border inline-flex h-11 items-center rounded-full bg-zinc-900 px-4 text-sm font-semibold text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900">
             {busy ? "Recording…" : `Settle ${amount !== null ? formatMoney(amount, currency) : "balance"}`}
           </button>
         </div>
@@ -158,7 +158,7 @@ export function ClearBalanceModal({
 }
 
 function modeButton(active: boolean): string {
-  return `inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-full border text-sm font-semibold ${
+  return `inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-full border text-sm font-semibold ${
     active
       ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
       : "border-zinc-200 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"

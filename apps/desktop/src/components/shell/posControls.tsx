@@ -30,7 +30,8 @@ export const posButtonRadius = "rounded-xl";
 
 export const posButtonSize = {
   sm: "h-9 px-3 text-xs",
-  md: "h-12 px-4 text-sm",
+  /** Matches `--pos-control-md` (2.75rem). Plain `h-11` so Tailwind always emits it. */
+  md: "h-11 px-4 text-sm",
   lg: "h-14 px-5 text-base",
 } as const;
 
@@ -43,9 +44,9 @@ export const posButtonVariant = {
 } as const;
 
 export const posIconButtonSize = {
-  xs: "h-[var(--pos-control-sm)] w-[var(--pos-control-sm)]",
+  xs: "h-8 w-8",
   sm: "h-9 w-9",
-  md: "h-12 w-12",
+  md: "h-11 w-11",
   lg: "h-14 w-14",
 } as const;
 
@@ -98,8 +99,10 @@ export function PosIconButton({
 }
 
 const searchSurface = {
-  surface: "box-border h-8 w-full rounded-lg border border-zinc-300 bg-white pl-8 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500",
-  inverse: "box-border h-9 w-full rounded-xl border border-white/10 bg-white/10 pl-9 pr-3 text-sm text-white placeholder:text-white/40 focus:border-white/30 focus:outline-none [&::-webkit-search-cancel-button]:hidden",
+  surface:
+    "box-border h-11 w-full rounded-xl border border-zinc-300 bg-white py-0 pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500",
+  inverse:
+    "box-border h-11 w-full rounded-xl border border-white/10 bg-white/10 py-0 pl-9 pr-3 text-sm text-white placeholder:text-white/40 focus:border-white/30 focus:outline-none [&::-webkit-search-cancel-button]:hidden",
 } as const;
 
 export function PosSearchInput({

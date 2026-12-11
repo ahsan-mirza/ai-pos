@@ -1,6 +1,12 @@
-import { ItemType, emptyPharmacyDraft } from "@ai-pos/shared-types";
+import {
+  ItemType,
+  emptyPharmacyDraft,
+  isMenuSkuHidden,
+  productFormSections,
+  specsGenerateLabel,
+  skuFromParts,
+} from "@ai-pos/shared-types";
 import { describe, expect, it } from "vitest";
-import { skuFromParts } from "@ai-pos/shared-types";
 import {
   POS_PRODUCT_FIELDS,
   emptyProductForm,
@@ -43,16 +49,51 @@ describe("product form payload", () => {
     expect(errors.category).toBeTruthy();
   });
 
-  it("lets a restaurant or cafe item omit the SKU and still requires one for grocery", () => {
+  it("hides SKU for restaurant and cafe and still requires one for grocery", () => {
+    expect(isMenuSkuHidden("restaurant")).toBe(true);
+    expect(isMenuSkuHidden("cafe")).toBe(true);
+    expect(isMenuSkuHidden("quick_service")).toBe(false);
+    expect(isMenuSkuHidden("grocery")).toBe(false);
+
     const state = ready();
-    state.sku = "";
+    state.sku = "LEGACY";
     state.skuManual = true;
-    const menu = validateProductForm(state, { editing: false, pharmacy: false, dispensingClass: "", skuOptional: true });
+    const menu = validateProductForm(state, { editing: false, pharmacy: false, dispensingClass: "", skuHidden: true });
     expect(menu.sku).toBeUndefined();
-    expect(productCreateBody(state, options).sku).toBe("");
     expect(resolvedSku(state, false, true)).toBe("");
+    expect(productCreateBody(state, { ...options, skuHidden: true }).sku).toBeNull();
     const grocery = validateProductForm(state, { editing: false, pharmacy: false, dispensingClass: "" });
-    expect(grocery.sku).toBeTruthy();
+    expect(grocery.sku).toBeUndefined();
+    state.sku = "";
+    expect(validateProductForm(state, { editing: false, pharmacy: false, dispensingClass: "" }).sku).toBeTruthy();
+  });
+
+  it("shares the same section order for menu and retail forms", () => {
+    expect(productFormSections({ menuRecipe: true }).map((section) => section.id)).toEqual([
+      "product-section-photos",
+      "product-section-catalog",
+      "product-section-specs",
+      "product-section-product",
+      "product-section-pricing",
+      "product-section-recipe",
+      "product-section-stock",
+    ]);
+    expect(productFormSections({ menuRecipe: true, menuModifiers: true }).map((section) => section.id)).toEqual([
+      "product-section-photos",
+      "product-section-catalog",
+      "product-section-specs",
+      "product-section-product",
+      "product-section-pricing",
+      "product-section-recipe",
+      "product-section-modifiers",
+      "product-section-stock",
+    ]);
+    expect(productFormSections({ menuRecipe: false }).map((section) => section.label)).not.toContain("Pricing & Portions");
+    expect(productFormSections({ menuRecipe: false, menuModifiers: true }).map((section) => section.id)).toContain(
+      "product-section-modifiers",
+    );
+    expect(specsGenerateLabel(true)).toBe("Auto-Generate Name from Specs");
+    expect(specsGenerateLabel(false)).toContain("SKU");
   });
 
   it("still requires a category or model for a pharmacy product", () => {
@@ -93,7 +134,7 @@ describe("product form payload", () => {
     draft.generic_name = "Paracetamol";
     const created = productCreateBody(ready(), { ...options, pharmacy: draft });
     expect(created.pharmacy).toMatchObject({ generic_name: "Paracetamol", dispensing_class: "OTC" });
-    const updated = productUpdateBody(ready(), { ...options, pharmacy: draft });
+    const updated = productUpdateBody(ready(), options);
     expect(updated.sku).toBeUndefined();
     expect(updated.barcode).toBeUndefined();
     expect(updated.opening_quantity).toBeUndefined();

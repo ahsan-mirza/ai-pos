@@ -128,7 +128,6 @@ describe("shared catalogue card by business profile", () => {
     );
     const html = show("grocery", allocated);
     expect(html).toContain("--pos-product-image-height");
-    expect(html).toContain("object-contain");
     expect(html).toContain("absolute end-2 top-2");
     expect(html.indexOf("Details for Long grain rice")).toBeLessThan(html.indexOf("Long grain rice with a name"));
     expect(html).toContain("59 Pieces");
@@ -247,11 +246,21 @@ describe("shared catalogue card by business profile", () => {
       is_stock_tracked: false,
     });
     const restaurant = show("restaurant", grill, { modifiers: true });
+    expect(restaurant).toContain('data-catalog-tile="menu"');
     expect(restaurant).toContain("O810 Grill");
+    expect(restaurant).toContain("Mains");
     expect(restaurant).toContain("+ Modifiers");
     expect(restaurant).toContain("18.00");
-    expect(restaurant).toContain("--pos-product-image-height");
-    expect(restaurant).toContain("object-contain");
+    expect(restaurant).toContain('data-menu-photo="thumb"');
+    expect(restaurant).toContain('data-menu-actions="add"');
+    expect(restaurant).toContain('data-menu-card-width="fixed"');
+    expect(restaurant).toContain("max-w-[18.5rem]");
+    expect(restaurant).toContain("h-[6.75rem] w-[6.75rem]");
+    expect(restaurant).toContain("rounded-[1.25rem]");
+    expect(restaurant).toContain('aria-label="Add O810 Grill"');
+    expect(restaurant).toContain('aria-label="Details for O810 Grill"');
+    expect(restaurant.indexOf('aria-label="Details for O810 Grill"')).toBeLessThan(restaurant.indexOf('aria-label="Add O810 Grill"'));
+    expect(restaurant).toContain("absolute end-1.5 top-1.5");
     expect(restaurant).not.toContain("Branch stock");
     expect(restaurant).not.toContain("Find in other branches");
     expect(restaurant).not.toContain("--pos-product-footer-height");
@@ -259,7 +268,9 @@ describe("shared catalogue card by business profile", () => {
     expect(restaurant).not.toContain("This register:");
     badgeBeforePrice(restaurant, "+ Modifiers");
     const plain = show("cafe", product({ name: "House coffee", image_url: null, thumb_url: null, stock_quantity: 0, is_stock_tracked: false, item_type: "MADE_TO_ORDER" }));
+    expect(plain).toContain('data-catalog-tile="menu"');
     expect(plain).toContain("House coffee");
+    expect(plain).toContain('aria-label="Add House coffee"');
     expect(plain).not.toContain("<img");
     expect(plain).not.toContain("Branch stock");
     expect(plain).not.toContain("Out of stock");
@@ -272,7 +283,7 @@ describe("shared catalogue card by business profile", () => {
         { id: "dinner", product_id: "grill", name: "Dinner", price_cents: 1500, is_active: true, position: 1 },
       ],
     });
-    expect(priced).toContain("From");
+    expect(priced).not.toContain("From USD");
     expect(priced).toContain("8.00");
     expect(priced).not.toContain("15.00");
   });
@@ -284,6 +295,13 @@ describe("shared catalogue card by business profile", () => {
     expect(grid).toContain("content-start");
     expect(grid).toContain("h-auto");
     expect(grid).not.toMatch(/\d+px/);
+    const menuGrid = catalogueLayoutClass("grid", { menu: true });
+    expect(menuGrid).toContain("18.5rem");
+    expect(menuGrid).toContain("0.875rem");
+    expect(menuGrid).toContain("content-start");
+    expect(menuGrid).toContain("justify-items-start");
+    expect(menuGrid).toContain("max-w-[18.5rem]");
+    expect(menuGrid).not.toContain(",1fr)");
     const card = show("grocery", product());
     expect(card).toContain("overflow-hidden");
     expect(card).toContain("min-w-0");

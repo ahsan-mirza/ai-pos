@@ -3,7 +3,7 @@ import { Eye, EyeOff, X } from "lucide-react";
 import { useEffect, useId, useState, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
 
 const primaryTone =
-  "rounded-full bg-accent px-8 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:opacity-40 disabled:hover:bg-accent";
+  "box-border inline-flex h-11 items-center justify-center rounded-full bg-accent px-8 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:opacity-40 disabled:hover:bg-accent";
 
 export function PrimaryButton({ className = "", ...props }: BusyButtonProps) {
   return <BusyButton tone={primaryTone} className={className} {...props} />;
@@ -52,7 +52,7 @@ export function Field({
   const isPassword = type === "password";
   const isMultiline = multiline || /\bdescription\b/i.test(label);
   const isDate = type === "date" || type === "datetime-local";
-  const controlClass = `w-full rounded-xl border bg-surface py-3 pl-10 text-sm font-normal text-charcoal transition placeholder:text-charcoal/40 focus:bg-white focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:text-charcoal/50 ${
+  const controlClass = `box-border h-11 w-full rounded-xl border bg-surface py-0 pl-10 text-sm font-normal text-charcoal transition placeholder:text-charcoal/40 focus:bg-white focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:text-charcoal/50 ${
     error ? "border-danger bg-danger/10 focus:border-danger focus:ring-danger" : "border-transparent focus:border-orange-500 focus:ring-orange-500"
   } ${isPassword ? "pr-12" : "pr-4"}`;
   const { defaultValue: rawDefault, ...dateProps } = props;

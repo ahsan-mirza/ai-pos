@@ -148,6 +148,8 @@ class TaxSettingsUpdate(BaseModel):
     # When set, the tax authority follows this country. Omitted leaves the stored country alone.
     country: str | None = None
     location: str | None = Field(default=None, max_length=120)
+    # Optional optimistic lock. When set, must match the revision the caller read.
+    expected_revision: int | None = Field(default=None, ge=1)
 
     @field_validator("trn")
     @classmethod

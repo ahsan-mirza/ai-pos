@@ -1,16 +1,67 @@
-import { RefreshCw } from "lucide-react";
-import type { ReactNode } from "react";
+import { RefreshCw, X } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import { PosButton, PosIconButton, PosSearchInput } from "../../components/shell/posControls";
 import { inventoryTableClass, inventoryTableFrameClass } from "./layout";
 
-export function Banner({ tone, children }: { tone: "info" | "error" | "ok"; children: ReactNode }) {
+function bannerText(node: ReactNode): string {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(bannerText).join("");
+  if (typeof node === "object" && node !== null && "props" in node) {
+    return bannerText((node as { props?: { children?: ReactNode } }).props?.children);
+  }
+  return "";
+}
+
+/** Status / tip / error strip. Dismissible by default so tips and alerts can be cleared on any inventory page. */
+export function Banner({
+  tone,
+  children,
+  dismissible = true,
+  onDismiss,
+}: {
+  tone: "info" | "error" | "ok";
+  children: ReactNode;
+  dismissible?: boolean;
+  onDismiss?: () => void;
+}) {
+  const fingerprint = `${tone}:${bannerText(children)}`;
+  const [hidden, setHidden] = useState(false);
+
+  useEffect(() => {
+    setHidden(false);
+  }, [fingerprint]);
+
+  if (hidden) return null;
+
   const color =
     tone === "error"
       ? "bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-200"
       : tone === "ok"
         ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
         : "bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-100";
-  return <p className={`rounded-xl px-3 py-2 text-sm ${color}`}>{children}</p>;
+
+  return (
+    <div
+      role={tone === "error" ? "alert" : "status"}
+      className={`flex items-start gap-2 rounded-xl px-3 py-2 text-sm ${color}`}
+    >
+      <div className="min-w-0 flex-1 self-center">{children}</div>
+      {dismissible ? (
+        <button
+          type="button"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl opacity-70 transition hover:bg-black/5 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/30 dark:hover:bg-white/10"
+          aria-label="Dismiss message"
+          onClick={() => {
+            setHidden(true);
+            onDismiss?.();
+          }}
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 export function Field({
@@ -45,7 +96,7 @@ export function Field({
 }
 
 export const control =
-  "h-12 w-full rounded-xl border border-zinc-300 bg-white px-3 text-base dark:border-zinc-700 dark:bg-zinc-900";
+  "box-border h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 py-0 text-sm dark:border-zinc-700 dark:bg-zinc-900";
 
 export function FilterSearch({
   value,
@@ -66,8 +117,8 @@ export function FilterSearch({
 export const posSearchToolbarClass = "box-border flex w-full min-w-0 flex-nowrap items-center gap-3";
 export const posSearchToolbarSearchClass = "box-border min-w-[11.25rem] flex-1";
 export const posSearchToolbarStatusClass =
-  "box-border h-8 w-auto min-w-[11.25rem] max-w-[16rem] shrink rounded-lg border border-zinc-300 bg-white bg-[length:1rem_1rem] bg-[position:right_0.75rem_center] bg-no-repeat pl-2.5 pr-8 text-sm text-zinc-900 appearance-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100";
-export const posSearchToolbarRefreshClass = "!h-8 !w-8 shrink-0 rounded-lg";
+  "box-border h-11 w-auto min-w-[11.25rem] max-w-[16rem] shrink rounded-xl border border-zinc-300 bg-white bg-[length:1rem_1rem] bg-[position:right_0.75rem_center] bg-no-repeat pl-2.5 pr-8 text-sm text-zinc-900 appearance-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100";
+export const posSearchToolbarRefreshClass = "!h-11 !w-11 shrink-0 rounded-xl";
 
 const statusChevron =
   "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")";

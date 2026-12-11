@@ -81,9 +81,7 @@ export function ProductImageDropzone({
   };
 
   return (
-    <div className="mb-5">
-      <p className="text-sm font-semibold">Photos</p>
-      <p className="mb-2 text-xs text-charcoal/50">Add several photos. The main one is the picture shown on the register.</p>
+    <div>
       {photos.length > 0 ? (
         <ul className="mb-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
           {photos.map((photo) => {
@@ -143,13 +141,12 @@ export function ProductImageDropzone({
             setDragOver(false);
             add(event.dataTransfer.files);
           }}
-          className={`flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed px-4 py-6 text-center ${
+          className={`flex h-16 w-full items-center justify-center gap-2 rounded-xl border border-dashed px-4 text-center text-sm ${
             dragOver ? "border-accent bg-accent/5" : "border-line bg-surface"
           }`}
         >
-          <ImagePlus size={22} aria-hidden="true" className="text-charcoal/40" />
-          <span className="text-sm font-semibold">{photos.length === 0 ? "Drop photos here, or browse" : "Add more photos"}</span>
-          <span className="text-xs text-charcoal/50">JPEG, PNG or WebP, up to 5 MB each</span>
+          <ImagePlus size={18} aria-hidden="true" className="text-charcoal/40" />
+          <span className="font-semibold">{photos.length === 0 ? "Add photos" : "Add more photos"}</span>
         </button>
       ) : null}
       {error ? <p className="mt-2 text-sm text-danger">{error}</p> : null}

@@ -144,7 +144,7 @@ def update_profile(
 def update_module_settings(
     payload: ModuleSettings,
     db: Annotated[Session, Depends(get_db)],
-    principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE))],
+    principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE, scopes=REGISTER_SCOPES))],
 ) -> BusinessSettingsOut:
     if principal.user is None or principal.store_id is not None:
         raise ApiError(403, "forbidden", "Only a business-wide administrator can change module settings.")
@@ -155,7 +155,7 @@ def update_module_settings(
 def update_pos_policy(
     payload: PosPolicy,
     db: Annotated[Session, Depends(get_db)],
-    principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE))],
+    principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE, scopes=REGISTER_SCOPES))],
 ) -> BusinessSettingsOut:
     if principal.user is None or principal.store_id is not None:
         raise ApiError(403, "forbidden", "Only a business-wide administrator can change the till rules.")
@@ -214,8 +214,9 @@ def update_identity(
 def update_tax(
     payload: TaxSettingsUpdate,
     db: Annotated[Session, Depends(get_db)],
-    principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE))],
+    principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE, scopes=REGISTER_SCOPES))],
 ) -> BusinessSettingsOut:
     if principal.user is None or principal.store_id is not None:
         raise ApiError(403, "forbidden", "Only a business-wide administrator can change VAT settings.")
-    return settings_service.change_tax(db, principal.user, payload)
+    client_device = "desktop" if principal.scope == "pos" else "web"
+    return settings_service.change_tax(db, principal.user, payload, client_device=client_device)

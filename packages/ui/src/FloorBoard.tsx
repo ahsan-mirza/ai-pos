@@ -2,19 +2,20 @@ import { Search, X } from "lucide-react";
 import { useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { floorCounts, matchesFloorFilter, type FloorFilter, type FloorMatch } from "./floorStatus";
 import { useLocale } from "./LocaleSwitch";
+import { Select, type SelectOption } from "./Select";
 
 export const floorTableGridClass = "grid grid-cols-[repeat(auto-fill,minmax(7.25rem,1fr))] gap-1.5";
 
-const FILTERS: { id: FloorFilter; label: string; tone: string; active: string }[] = [
-  { id: "all", label: "All", tone: "var(--primary)", active: "border-transparent bg-primary text-white" },
-  { id: "available", label: "Available", tone: "var(--table-available-line)", active: "border-transparent bg-emerald-600 text-white" },
-  { id: "occupied", label: "Occupied", tone: "var(--table-occupied-line)", active: "border-transparent bg-violet-600 text-white" },
-  { id: "preparing", label: "Preparing", tone: "var(--primary)", active: "border-transparent bg-orange-500 text-white" },
-  { id: "partial", label: "Partially ready", tone: "var(--table-partial-line)", active: "border-transparent bg-[var(--table-partial-line)] text-white" },
-  { id: "ready", label: "Ready", tone: "var(--table-ready-line)", active: "border-transparent bg-[var(--table-ready-line)] text-white" },
-  { id: "served", label: "Served", tone: "var(--table-served-line)", active: "border-transparent bg-[var(--table-served-line)] text-white" },
-  { id: "payment", label: "Payment", tone: "var(--table-payment-line)", active: "border-transparent bg-[var(--table-payment-line)] text-white" },
-  { id: "out", label: "Out of service", tone: "var(--table-out-line)", active: "border-transparent bg-[var(--table-out-line)] text-white" },
+const FILTERS: { id: FloorFilter; label: string; tone: string }[] = [
+  { id: "all", label: "All", tone: "var(--primary)" },
+  { id: "available", label: "Available", tone: "var(--table-available-line)" },
+  { id: "occupied", label: "Occupied", tone: "var(--table-occupied-line)" },
+  { id: "preparing", label: "Preparing", tone: "var(--primary)" },
+  { id: "partial", label: "Partially ready", tone: "var(--table-partial-line)" },
+  { id: "ready", label: "Ready", tone: "var(--table-ready-line)" },
+  { id: "served", label: "Served", tone: "var(--table-served-line)" },
+  { id: "payment", label: "Payment", tone: "var(--table-payment-line)" },
+  { id: "out", label: "Out of service", tone: "var(--table-out-line)" },
 ];
 
 export interface FloorSection {
@@ -39,7 +40,6 @@ export function FloorBoard<T extends FloorMatch>({
 }) {
   const { t } = useLocale();
   const sectionScroll = useDragScroll();
-  const statusScroll = useDragScroll();
   const [sectionId, setSectionId] = useState("all");
   const [filter, setFilter] = useState<FloorFilter>("all");
   const [query, setQuery] = useState("");
@@ -49,6 +49,21 @@ export function FloorBoard<T extends FloorMatch>({
     [items, section],
   );
   const counts = useMemo(() => floorCounts(inSection), [inSection]);
+  const statusOptions = useMemo<SelectOption<FloorFilter>[]>(
+    () =>
+      FILTERS.map((item) => ({
+        value: item.id,
+        label: `${t(item.label)} ${counts[item.id]}`,
+        badge: (
+          <span
+            className="h-1.5 w-1.5 shrink-0 rounded-full"
+            style={{ background: item.tone }}
+            aria-hidden="true"
+          />
+        ),
+      })),
+    [counts, t],
+  );
   const needle = query.trim().toLowerCase();
   const visible = inSection.filter(
     (item) => matchesFloorFilter(filter, item) && (needle === "" || item.search.toLowerCase().includes(needle)),
@@ -74,36 +89,16 @@ export function FloorBoard<T extends FloorMatch>({
             ))}
           </div>
         ) : null}
-        <div
-          role="group"
-          aria-label={t("Table summary")}
-          className={`${scrollClass} flex h-10 min-w-0 flex-1 items-center gap-1 overflow-x-auto touch-pan-x`}
-          {...statusScroll}
-        >
-          {FILTERS.map((item) => {
-            const selected = filter === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={selected}
-                onClick={() => setFilter(item.id)}
-                className={`inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 ${
-                  selected
-                    ? `${item.active} font-semibold`
-                    : "border-[var(--table-card-line)] bg-[var(--table-card-bg)] font-medium text-[var(--table-card-ink)]"
-                }`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${selected ? "bg-white" : ""}`}
-                  style={selected ? undefined : { background: item.tone }}
-                  aria-hidden="true"
-                />
-                {t(item.label)}
-                <span className="tabular-nums">{counts[item.id]}</span>
-              </button>
-            );
-          })}
+        <div className="min-w-[11rem] max-w-[16rem] flex-1 sm:min-w-[13rem]" data-testid="table-status-filter">
+          <Select
+            value={filter}
+            options={statusOptions}
+            onChange={setFilter}
+            aria-label={t("Table summary")}
+            searchable={false}
+            size="sm"
+            className="h-10 [&_button]:h-10 [&_button]:rounded-xl [&_button]:border-[var(--table-card-line)] [&_button]:bg-[var(--table-card-bg)] [&_button]:text-[var(--table-card-ink)] dark:[&_button]:bg-zinc-900"
+          />
         </div>
         <label className="relative ms-auto h-10 w-36 shrink-0 sm:w-44">
           <span className="sr-only">{t("Search table or order...")}</span>

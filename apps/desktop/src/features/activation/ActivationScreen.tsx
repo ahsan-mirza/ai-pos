@@ -35,7 +35,7 @@ function subdomainOf(raw: string): string {
 }
 
 const input =
-  "h-12 w-full rounded-xl border border-zinc-200 bg-white px-4 text-base text-zinc-900 placeholder:text-zinc-400 focus:border-orange-500 focus:outline-none focus:ring-4 focus:ring-orange-500/15 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-100 dark:placeholder:text-zinc-500";
+  "box-border h-11 w-full rounded-xl border border-zinc-200 bg-white px-4 py-0 text-base text-zinc-900 placeholder:text-zinc-400 focus:border-orange-500 focus:outline-none focus:ring-4 focus:ring-orange-500/15 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-100 dark:placeholder:text-zinc-500";
 
 type StageState = "waiting" | "active" | "done" | "failed";
 
@@ -416,7 +416,7 @@ export function ActivationScreen({ onCancel }: { onCancel?: () => void }) {
                     type="button"
                     disabled={busy}
                     onClick={() => void openConnection()}
-                    className="mt-3 flex h-12 w-full items-center justify-center rounded-xl border border-orange-500 text-sm font-semibold text-orange-600 disabled:opacity-60 dark:text-orange-300"
+                    className="mt-3 flex h-11 w-full items-center justify-center rounded-xl border border-orange-500 text-sm font-semibold text-orange-600 disabled:opacity-60 dark:text-orange-300"
                   >
                     Open connection file
                   </button>
@@ -426,7 +426,7 @@ export function ActivationScreen({ onCancel }: { onCancel?: () => void }) {
                 <button
                   type="button"
                   onClick={onCancel}
-                  className="h-12 w-full rounded-xl text-sm font-semibold text-zinc-500 transition hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                  className="box-border flex h-11 w-full items-center justify-center rounded-xl text-sm font-semibold text-zinc-500 transition hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
                 >
                   Back to unlock
                 </button>

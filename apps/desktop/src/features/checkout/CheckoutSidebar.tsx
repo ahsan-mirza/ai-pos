@@ -33,7 +33,7 @@ export function CheckoutSidebar({ open, onDismiss, header, customer, cart, summa
       <aside
         id="current-sale"
         aria-label="Current sale"
-        className={`${open ? "cart-sheet flex" : "hidden"} fixed inset-0 z-40 ${drawerShell} md:left-auto md:w-[min(100%,26.25rem)] md:border-l md:shadow-2xl xl:static xl:z-auto xl:flex xl:w-[25rem] xl:shadow-none 2xl:w-[27.5rem]`}
+        className={`${open ? "cart-sheet flex" : "hidden"} fixed inset-0 z-40 ${drawerShell} md:left-auto md:w-[min(100%,26.25rem)] md:border-l md:shadow-2xl xl:static xl:z-auto xl:flex xl:w-[26rem] xl:shadow-none 2xl:w-[28rem]`}
       >
         {header}
 
@@ -43,7 +43,7 @@ export function CheckoutSidebar({ open, onDismiss, header, customer, cart, summa
 
           <section
             aria-label="Payment"
-            className="custom-scrollbar space-y-2 border-t border-zinc-200 px-4 py-2.5 xl:max-h-[35%] xl:min-h-0 xl:shrink-0 xl:overflow-y-auto dark:border-white/[0.08]"
+            className="custom-scrollbar space-y-2.5 border-t border-zinc-200 px-4 py-3 xl:max-h-[35%] xl:min-h-0 xl:shrink-0 xl:overflow-y-auto dark:border-white/[0.08]"
           >
             {summary(
               <button

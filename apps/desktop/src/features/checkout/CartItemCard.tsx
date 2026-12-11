@@ -19,6 +19,7 @@ import {
   Copy,
   Minus,
   MoreHorizontal,
+  Package,
   PencilLine,
   Percent,
   Plus,
@@ -32,6 +33,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useRegisterLayout } from "../../components/RegisterLayout";
+import { ProductPhoto } from "./ProductPhoto";
 import { lineGross, manualDiscountCents, unitsFor, type CartRow } from "./cart";
 
 export interface CartItemCardProps {
@@ -86,7 +89,7 @@ export function cartItemDetail(product: ProductUpsert): string {
 const actionClass =
   "cart-action inline-flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-40";
 const stepButton =
-  "flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-zinc-700 transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:bg-white disabled:opacity-30 dark:text-white/80 dark:hover:bg-white/10 dark:active:bg-white/15";
+  "flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-700 shadow-sm transition-colors hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:bg-primary/5 disabled:opacity-30 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white/80 dark:hover:border-primary";
 
 function LineAction({
   icon: Icon,
@@ -144,11 +147,13 @@ export function CartItemCard({
   onDuplicate,
 }: CartItemCardProps) {
   const { t } = useLocale();
+  const { showImages } = useRegisterLayout();
   const reduced = useReducedMotion() === true;
   const qtyMotion = useAnimation();
   const [showSerials, setShowSerials] = useState(false);
   const [more, setMore] = useState(false);
   const first = row.lines[0];
+  const thumb = row.product.thumb_url ?? row.product.image_url ?? null;
   useEffect(() => {
     if (!more) return;
     const close = () => setMore(false);
@@ -219,41 +224,127 @@ export function CartItemCard({
       animate={{ opacity: 1, y: 0 }}
       exit={reduced ? { opacity: 0 } : { opacity: 0, y: -4 }}
       transition={{ duration: reduced ? 0 : 0.16, ease: [0.4, 0, 0.2, 1] }}
-      className="cart-item rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-sans tabular-nums dark:border-white/[0.06] dark:bg-[#1A191D]"
+      data-cart-item="true"
+      className="cart-item rounded-2xl border border-zinc-200 bg-white px-3 py-2.5 font-sans tabular-nums shadow-sm dark:border-white/[0.06] dark:bg-[#1A191D]"
     >
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex items-start gap-3">
+        {showImages ? (
+          <span
+            data-cart-thumb="true"
+            className="relative h-14 w-14 shrink-0 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800"
+          >
+            {thumb ? (
+              <ProductPhoto src={thumb} className="absolute inset-0 h-full w-full object-cover object-center" />
+            ) : (
+              <span className="absolute inset-0 flex items-center justify-center text-zinc-400">
+                <Package className="h-5 w-5" aria-hidden="true" />
+              </span>
+            )}
+          </span>
+        ) : null}
         <div className="min-w-0 flex-1">
           {canEditModifiers ? (
             <button
               type="button"
               disabled={disabled}
               onClick={() => onCustomize?.(row)}
-              className="block w-full min-w-0 truncate text-left text-sm font-semibold leading-5"
+              className="block w-full min-w-0 truncate text-left text-[0.9375rem] font-semibold leading-5"
               title={t("Edit modifiers for {name}", { name: row.product.name })}
             >
               {serialized && row.lines.length > 1 ? `${row.lines.length} × ` : ""}
               {row.product.name}
             </button>
           ) : (
-            <p className="min-w-0 truncate text-sm font-semibold leading-5" title={row.product.name}>
+            <p className="min-w-0 truncate text-[0.9375rem] font-semibold leading-5" title={row.product.name}>
               {serialized && row.lines.length > 1 ? `${row.lines.length} × ` : ""}
               {row.product.name}
             </p>
           )}
+          <p className="mt-0.5 truncate text-xs leading-4 text-zinc-500 dark:text-white/50" title={summary}>
+            {formatMoney(first.unitPriceCents, currency)}
+            {weighedLine ? "/kg" : ""}
+            {first.priceOption ? ` · ${first.priceOption.name}` : ""}
+            {discounted ? (
+              <span className="ml-1 line-through">{formatMoney(overridden ? first.listPriceCents : row.product.price_cents, currency)}</span>
+            ) : null}
+          </p>
           {detail ? <p className="truncate font-mono text-[0.6875rem] leading-4 text-zinc-500 dark:text-white/50">{detail}</p> : null}
         </div>
-        <p className="flex shrink-0 items-end gap-1.5 whitespace-nowrap leading-5">
-          {promoCents || manualCents ? (
-            <span className="mb-0.5 text-[0.6875rem] font-normal text-zinc-500 line-through dark:text-white/40">{formatMoney(gross, currency)}</span>
-          ) : null}
-          <CurrencyAmount cents={total} currency={currency} size="line" />
-        </p>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <p className="flex items-end gap-1.5 whitespace-nowrap leading-5">
+            {promoCents || manualCents ? (
+              <span className="mb-0.5 text-[0.6875rem] font-normal text-zinc-500 line-through dark:text-white/40">{formatMoney(gross, currency)}</span>
+            ) : null}
+            <CurrencyAmount cents={total} currency={currency} size="line" />
+          </p>
+          <span className="flex items-center">
+            <span className="cart-overflow relative">
+              <button
+                type="button"
+                aria-label={t("More actions")}
+                aria-expanded={more}
+                aria-haspopup="menu"
+                disabled={disabled}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={() => setMore((open) => !open)}
+                className={actionClass}
+              >
+                <MoreHorizontal size={16} aria-hidden="true" />
+              </button>
+              {more ? (
+                <span
+                  role="menu"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  className="absolute end-0 top-full z-20 mt-1 flex min-w-36 flex-col rounded-lg border border-zinc-200 bg-white p-1 shadow-lg dark:border-white/10 dark:bg-zinc-900"
+                >
+                  {inline.map((action) => (
+                    <button
+                      key={action.key}
+                      type="button"
+                      role="menuitem"
+                      disabled={disabled}
+                      onClick={() => {
+                        setMore(false);
+                        action.onClick();
+                      }}
+                      className="flex h-10 items-center gap-2 rounded-md px-2 text-left text-sm font-medium hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 dark:hover:bg-white/10"
+                    >
+                      <action.icon size={15} aria-hidden="true" />
+                      {action.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={disabled}
+                    onClick={() => {
+                      setMore(false);
+                      onRemove(row);
+                    }}
+                    className="flex h-10 items-center gap-2 rounded-md px-2 text-left text-sm font-medium text-red-600 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 dark:text-red-400 dark:hover:bg-red-500/10"
+                  >
+                    <Trash2 size={15} aria-hidden="true" />
+                    {t("Remove")}
+                  </button>
+                </span>
+              ) : null}
+            </span>
+            <LineAction
+              icon={Trash2}
+              label={t("Remove")}
+              accessible={t("Remove {name}", { name: row.product.name })}
+              disabled={disabled}
+              destructive
+              onClick={() => onRemove(row)}
+            />
+          </span>
+        </div>
       </div>
 
-      <div className="mt-0.5 flex min-w-0 flex-nowrap items-center gap-1">
+      <div className="mt-2 flex min-w-0 flex-nowrap items-center gap-2">
         {showBadge ? (
           <span
-            className={`shrink-0 rounded px-1.5 py-0.5 text-[0.625rem] font-bold uppercase leading-4 tracking-wide ${
+            className={`shrink-0 rounded-full px-2 py-0.5 text-[0.625rem] font-bold uppercase leading-4 tracking-wide ${
               overridden || first.priceSource !== "retail" ? "bg-primary text-white" : "bg-zinc-200/80 text-zinc-600 dark:bg-white/10 dark:text-white/70"
             }`}
           >
@@ -262,7 +353,7 @@ export function CartItemCard({
         ) : null}
 
         {weighedLine ? (
-          <span className="inline-flex h-11 shrink-0 items-center gap-1 rounded-lg bg-zinc-200/70 px-2 text-xs font-semibold dark:bg-[#2D2A32]">
+          <span className="inline-flex h-11 shrink-0 items-center gap-1 rounded-full bg-zinc-100 px-3 text-xs font-semibold dark:bg-[#2D2A32]">
             <Scale size={14} aria-hidden="true" />
             {formatWeight(first.quantity)}
           </span>
@@ -272,14 +363,14 @@ export function CartItemCard({
               type="button"
               aria-expanded={showSerials}
               onClick={() => setShowSerials((value) => !value)}
-              className="inline-flex h-11 shrink-0 items-center gap-1 rounded-lg bg-zinc-200/70 px-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 dark:bg-[#2D2A32]"
+              className="inline-flex h-11 shrink-0 items-center gap-1 rounded-full bg-zinc-100 px-3 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 dark:bg-[#2D2A32]"
             >
               <ChevronDown size={14} aria-hidden="true" className={showSerials ? "rotate-180" : ""} />
               {row.lines.length} {t("IMEIs")}
             </button>
           ) : null
         ) : (
-          <div className="inline-flex h-11 shrink-0 items-center rounded-lg bg-zinc-200/70 dark:bg-[#2D2A32]">
+          <div className="inline-flex h-11 shrink-0 items-center gap-1.5" data-cart-qty="stepper">
             <motion.button
               type="button"
               aria-label={t("One less {unit}", { unit: unitName })}
@@ -288,7 +379,7 @@ export function CartItemCard({
               whileTap={reduced || disabled || packs <= 1 ? undefined : { scale: 0.92 }}
               className={stepButton}
             >
-              <Minus size={16} aria-hidden="true" />
+              <Minus size={18} aria-hidden="true" />
             </motion.button>
             <motion.input
               aria-label={t("Quantity")}
@@ -300,7 +391,7 @@ export function CartItemCard({
                 const value = Number(event.target.value.replace(/\D/g, ""));
                 if (value >= 1) onPacks(first.lineId, value);
               }}
-              className="h-11 w-8 bg-transparent text-center text-sm font-semibold tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="h-11 w-10 rounded-lg bg-transparent text-center text-base font-bold tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             />
             <motion.button
               type="button"
@@ -310,13 +401,13 @@ export function CartItemCard({
               whileTap={reduced || disabled ? undefined : { scale: 0.92 }}
               className={stepButton}
             >
-              <Plus size={16} aria-hidden="true" />
+              <Plus size={18} aria-hidden="true" />
             </motion.button>
           </div>
         )}
 
         {!serialized && !weighedLine && units.length > 1 ? (
-          <div className="inline-flex h-11 shrink-0 items-center rounded-lg bg-zinc-200/70 p-0.5 dark:bg-[#2D2A32]" role="group" aria-label={t("Unit")}>
+          <div className="inline-flex h-11 shrink-0 items-center rounded-full bg-zinc-100 p-0.5 dark:bg-[#2D2A32]" role="group" aria-label={t("Unit")}>
             {units.map((unit) => (
               <button
                 key={unit}
@@ -324,7 +415,7 @@ export function CartItemCard({
                 aria-pressed={first.unitType === unit}
                 disabled={disabled}
                 onClick={() => onUnit(first.lineId, unit)}
-                className={`h-10 rounded-md px-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+                className={`h-10 rounded-full px-2.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
                   first.unitType === unit ? "bg-white text-charcoal shadow-sm" : "text-zinc-600 hover:text-zinc-900 dark:text-white/70 dark:hover:text-white"
                 }`}
               >
@@ -334,65 +425,13 @@ export function CartItemCard({
           </div>
         ) : null}
 
-        <span className="cart-unit-summary min-w-0 flex-1 truncate text-[0.6875rem] leading-4 text-zinc-500 dark:text-white/50" title={summary}>
+        <span className="cart-unit-summary ml-auto min-w-0 truncate text-[0.6875rem] leading-4 text-zinc-500 dark:text-white/50" title={summary}>
           {summary}
-          {discounted ? (
-            <span className="ml-1 line-through">{formatMoney(overridden ? first.listPriceCents : row.product.price_cents, currency)}</span>
-          ) : null}
         </span>
-
-        <span className="ml-auto flex shrink-0 items-center">
-          <span className="cart-inline-actions flex items-center">
-            {inline.map((action) => (
-              <LineAction key={action.key} icon={action.icon} label={action.label} disabled={disabled} onClick={action.onClick} />
-            ))}
-          </span>
-          <span className="cart-overflow relative">
-            <button
-              type="button"
-              aria-label={t("More actions")}
-              aria-expanded={more}
-              aria-haspopup="menu"
-              disabled={disabled}
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={() => setMore((open) => !open)}
-              className={actionClass}
-            >
-              <MoreHorizontal size={16} aria-hidden="true" />
-            </button>
-            {more ? (
-              <span
-                role="menu"
-                onPointerDown={(event) => event.stopPropagation()}
-                className="absolute end-0 top-full z-20 mt-1 flex min-w-36 flex-col rounded-lg border border-zinc-200 bg-white p-1 shadow-lg dark:border-white/10 dark:bg-zinc-900"
-              >
-                {inline.map((action) => (
-                  <button
-                    key={action.key}
-                    type="button"
-                    role="menuitem"
-                    disabled={disabled}
-                    onClick={() => {
-                      setMore(false);
-                      action.onClick();
-                    }}
-                    className="flex h-10 items-center gap-2 rounded-md px-2 text-left text-sm font-medium hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 dark:hover:bg-white/10"
-                  >
-                    <action.icon size={15} aria-hidden="true" />
-                    {action.label}
-                  </button>
-                ))}
-              </span>
-            ) : null}
-          </span>
-          <LineAction
-            icon={Trash2}
-            label={t("Remove")}
-            accessible={t("Remove {name}", { name: row.product.name })}
-            disabled={disabled}
-            destructive
-            onClick={() => onRemove(row)}
-          />
+        <span className="cart-inline-actions flex shrink-0 items-center">
+          {inline.map((action) => (
+            <LineAction key={action.key} icon={action.icon} label={action.label} disabled={disabled} onClick={action.onClick} />
+          ))}
         </span>
       </div>
 

@@ -8,6 +8,9 @@ import {
   ItemType,
   Permission,
   emptyPharmacyDraft,
+  isMenuSkuHidden,
+  productFormSections,
+  specsGenerateLabel,
   specSchemaFor,
   titleFromSpecs,
   type PharmacyDraft,
@@ -28,10 +31,16 @@ import {
   type TaxCategory,
   type VariantDraft,
 } from "@ai-pos/shared-types";
+import {
+  ProductFormSection,
+  ProductModalShell,
+  ProductValidationSummary,
+  buildProductSectionNav,
+  sectionIdForField,
+} from "@ai-pos/ui";
 import { Zap } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { ErrorNote, GhostButton, SelectField, TextField } from "../../components/ui/Field";
-import { Modal } from "../../components/ui/Modal";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ErrorNote, SelectField, TextField } from "../../components/ui/Field";
 import { Toggle } from "../../components/ui/Toggle";
 import { apiGet, apiPut, apiUpload } from "../../lib/api";
 import { cleanCode } from "../../lib/codes";
@@ -157,8 +166,10 @@ export function ProductFormModal({
   const { user, can } = useAuth();
   const catalogAdmin = can(Permission.PortalInventoryManage) && user?.store_id === null;
   const { isFnB, businessType } = useTenant();
-  const menuRecipe = businessType === "restaurant" || businessType === "cafe";
+  const menuRecipe = isMenuSkuHidden(businessType);
+  const skuHidden = menuRecipe;
   const { has, profile } = useCapabilities();
+  const formSections = productFormSections({ menuRecipe });
   const pharmacyOn = has(Capability.PharmacyCatalog);
   const { categories, reload: reloadCategories } = useCategories(pharmacyOn ? { activeOnly: true } : undefined);
   const [pharmacyDraft, setPharmacyDraft] = useState<PharmacyDraft>(() => emptyPharmacyDraft());
@@ -189,8 +200,7 @@ export function ProductFormModal({
     return axes;
   });
   const [variantRows, setVariantRows] = useState<VariantDraft[]>([]);
-  const skuOptional = menuRecipe;
-  const sku = editing || skuManual || skuOptional ? skuTyped : skuFromParts(skuPrefix, name, specs);
+  const sku = skuHidden ? "" : editing || skuManual ? skuTyped : skuFromParts(skuPrefix, name, specs);
   const [price, setPrice] = useState(product ? (product.price_cents / 100).toFixed(2) : "");
   const [active, setActive] = useState(product?.is_active !== false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -234,10 +244,27 @@ export function ProductFormModal({
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [printProduct, setPrintProduct] = useState<Product | null>(null);
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [activeSectionId, setActiveSectionId] = useState("product-section-photos");
   const [persistedId, setPersistedId] = useState<string | null>(product?.id ?? null);
   const [pendingPhotos, setPendingPhotos] = useState<PendingProductPhoto[]>([]);
   const [mainPhotoKey, setMainPhotoKey] = useState<string | null>(null);
   const [photoVersion, setPhotoVersion] = useState(0);
+
+  function markDirty() {
+    setDirty(true);
+  }
+
+  function jump(id: string) {
+    setActiveSectionId(id);
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function requestClose() {
+    if (busy) return;
+    if (dirty && !window.confirm("Discard unsaved changes?")) return;
+    onClose();
+  }
   const { brands, reload: reloadBrands } = useBrands();
   const { models, reload: reloadModels } = useModels(subCategoryId || null, brandId || null);
   const category = categories.find((item) => item.id === categoryId);
@@ -333,6 +360,10 @@ export function ProductFormModal({
   }, [barcode, editing]);
 
   useEffect(() => {
+    if (skuHidden) {
+      setSkuTaken(false);
+      return;
+    }
     const value = sku.replace(/-$/, "").trim();
     if (editing || value === "") {
       setSkuTaken(false);
@@ -344,7 +375,7 @@ export function ProductFormModal({
         .catch(() => setSkuTaken(false));
     }, 280);
     return () => window.clearTimeout(timer);
-  }, [sku, editing]);
+  }, [sku, editing, skuHidden]);
 
   const touch = (key: string) => setTouched((current) => ({ ...current, [key]: true }));
   const reveal = (key: string, text: string) => ((submitted || touched[key]) && text !== "" ? text : undefined);
@@ -372,8 +403,8 @@ export function ProductFormModal({
   };
 
   const skuMessage = () => {
-    if (editing) return "";
-    if (sku.replace(/-$/, "") === "") return skuOptional ? "" : "SKU is required.";
+    if (editing || skuHidden) return "";
+    if (sku.replace(/-$/, "") === "") return "SKU is required.";
     if (skuTaken) return "SKU must be unique.";
     return "";
   };
@@ -572,7 +603,7 @@ export function ProductFormModal({
       setName(title);
       setNameTouched(true);
     }
-    if (!editing) {
+    if (!editing && !skuHidden) {
       setSkuManual(true);
       setSkuTyped(skuFromParts(skuPrefix, title || name, {}));
     }
@@ -824,7 +855,7 @@ export function ProductFormModal({
           }
           nextBarcode = generated;
         }
-        const finalSku = sku.replace(/-$/, "");
+        const finalSku = skuHidden ? null : sku.replace(/-$/, "") || null;
         const created = await inventoryApi.createProduct({
           sku: finalSku,
           barcode: nextBarcode,
@@ -891,44 +922,93 @@ export function ProductFormModal({
     }
   };
 
+  const portionCount =
+    portionMode === "portions" ? priceRows.filter((row) => row.name.trim() !== "" && row.price.trim() !== "").length : 1;
+  const mainPending = pendingPhotos.find((item) => item.key === mainPhotoKey) ?? pendingPhotos[0];
+  const summaryImageKey = mainPending?.key ?? null;
+  const summaryImage = useMemo(() => {
+    if (!mainPending) return null;
+    return URL.createObjectURL(mainPending.file);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- revoke when photo key changes
+  }, [summaryImageKey]);
+  useEffect(() => {
+    if (!summaryImage) return;
+    return () => URL.revokeObjectURL(summaryImage);
+  }, [summaryImage]);
+  const fieldErrorEntries = Object.entries(serverFields).filter(([, value]) => Boolean(value));
+  const validationIssues = fieldErrorEntries.map(([id, messageText]) => ({
+    id,
+    sectionId: sectionIdForField(id),
+    message: String(messageText),
+  }));
+  const navSections = buildProductSectionNav(formSections, {
+    activeId: activeSectionId,
+    errorFields: fieldErrorEntries.map(([id]) => id),
+    completedIds: [
+      pendingPhotos.length > 0 || Boolean(persistedId) ? "product-section-photos" : null,
+      categoryId ? "product-section-catalog" : null,
+      name.trim() && price.trim() ? "product-section-product" : null,
+      portionMode === "portions" && portionCount >= 2 ? "product-section-pricing" : null,
+      sellWithoutRecipe || product?.has_recipe ? "product-section-recipe" : null,
+    ].filter(Boolean) as string[],
+  });
+  const modalTitle = editing
+    ? `Edit ${product.name}`
+    : model
+      ? `New ${model.name} variant`
+      : menuRecipe
+        ? "New menu item"
+        : "New product";
+  const modalSubtitle = editing
+    ? `${product.sku || "No SKU"} · ${product.barcode || "No barcode"}`
+    : menuRecipe
+      ? "One menu item can have a single price or several portions. Portions are not separate products."
+      : "Products are shared by every branch; stock is per branch.";
+  const priceCents = toCents(price);
+
   return (
     <>
-    <Modal
-      title={editing ? `Edit ${product.name}` : model ? `New ${model.name} variant` : menuRecipe ? "Add menu item" : "New product"}
-      subtitle={
-        editing
-          ? `${product.sku || "No SKU"} · ${product.barcode || "No barcode"}`
-          : menuRecipe
-            ? "One menu item can have a single price or several portions. Portions are not separate products."
-            : "Products are shared by every branch; stock is per branch."
-      }
-      onClose={onClose}
-      width="xl"
-      backdropClassName="bg-[#1A191D]/60 backdrop-blur-md"
-      headerExtra={
-        <div className="flex flex-wrap gap-2 pt-3">
-          {[
-            ["product-section-catalog", "Catalog"],
-            ["product-section-specs", "Specifications"],
-            ["product-section-product", "Product"],
-            ["product-section-stock", "Stock"],
-          ].map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                if (id) document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-              }}
-              className="rounded-full bg-gray-50 px-3 py-1 text-xs font-semibold text-charcoal/70 hover:bg-gray-100 dark:bg-[#2D2A32] dark:text-white/70"
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      }
-      footer={
-        <>
-          {editing && confirmDelete ? (
+    <ProductModalShell
+      title={modalTitle}
+      subtitle={modalSubtitle}
+      stateLabel={editing ? (active ? "Active" : "Inactive") : "Draft"}
+      stateTone={editing && active ? "success" : "neutral"}
+      onClose={requestClose}
+      sections={navSections}
+      activeSectionId={activeSectionId}
+      onSectionSelect={jump}
+      summary={{
+        title: name.trim() || (menuRecipe ? "New menu item" : "New product"),
+        category: category?.name ?? null,
+        priceLabel: priceCents == null ? "—" : formatMoney(priceCents, currency),
+        portionCount: menuRecipe && itemType === ItemType.MadeToOrder ? Math.max(portionCount, 1) : null,
+        recipeLabel:
+          menuRecipe && itemType === ItemType.MadeToOrder
+            ? sellWithoutRecipe
+              ? "Optional"
+              : product?.has_recipe
+                ? "Yes"
+                : "Needed"
+            : null,
+        statusLabel: editing ? (active ? "Active" : "Inactive") : "Draft",
+        statusTone: editing && active ? "success" : "neutral",
+        branchLabel: stores.find((store) => store.id === storeId)?.name ?? (user?.store_id ? "This branch" : "All branches"),
+        imageUrl: summaryImage,
+      }}
+      onCancel={() => {
+        if (confirmDelete) {
+          setConfirmDelete(false);
+          return;
+        }
+        requestClose();
+      }}
+      cancelLabel={confirmDelete ? "Keep product" : "Cancel"}
+      submitLabel={busy ? "Saving…" : editing ? "Save changes" : "Create product"}
+      onSubmit={() => void save()}
+      busy={busy}
+      footerLeading={
+        editing ? (
+          confirmDelete ? (
             <button
               type="button"
               disabled={busy}
@@ -944,65 +1024,50 @@ export function ProductFormModal({
                     setBusy(false);
                   });
               }}
-              className="mr-auto text-sm font-semibold text-danger disabled:opacity-40"
+              className="text-sm font-semibold text-danger disabled:opacity-40"
             >
               {busy ? "Deleting…" : "Confirm delete"}
             </button>
-          ) : editing ? (
+          ) : (
             <button
               type="button"
               disabled={busy}
               onClick={() => setConfirmDelete(true)}
-              className="mr-auto text-sm font-semibold text-charcoal/50 hover:text-danger disabled:opacity-40"
+              className="text-sm font-semibold text-charcoal/50 hover:text-danger disabled:opacity-40"
             >
               Delete product
             </button>
-          ) : null}
-          <GhostButton
-            onClick={() => {
-              if (confirmDelete) {
-                setConfirmDelete(false);
-                return;
-              }
-              onClose();
-            }}
-            disabled={busy}
-          >
-            {confirmDelete ? "Keep product" : "Cancel"}
-          </GhostButton>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void save()}
-            className="inline-flex items-center justify-center rounded-xl bg-accent px-6 py-2.5 text-sm font-bold text-white shadow-lg shadow-accent/20 transition-colors hover:bg-accent-hover disabled:opacity-40"
-          >
-            {busy ? "Saving…" : editing ? "Save changes" : "Create product"}
-          </button>
+          )
+        ) : null
+      }
+      bodyTop={
+        <>
+          <ErrorNote message={error} />
+          <ProductValidationSummary issues={validationIssues} onSelect={jump} />
         </>
       }
     >
-      <div ref={formRef}>
+      <div ref={formRef} className="space-y-3" onChange={markDirty}>
+      <ProductFormSection id="product-section-photos" title="Photos" description="JPEG, PNG or WebP, up to 5 MB each.">
       {persistedId && pendingPhotos.length === 0 ? (
-        <div className="mb-5">
           <PhotoGallery
             path={`/api/v1/inventory/products/${persistedId}/images`}
             canManage
             version={photoVersion}
           />
-        </div>
       ) : (
         <ProductImageDropzone
           photos={pendingPhotos}
           mainKey={mainPhotoKey}
           onChange={(photos, main) => {
+            markDirty();
             setPendingPhotos(photos);
             setMainPhotoKey(main);
           }}
         />
       )}
-      <h3 id="product-section-catalog" className="mb-3 scroll-mt-4 text-sm font-semibold">
-        Catalog placement
-      </h3>
+      </ProductFormSection>
+      <ProductFormSection id="product-section-catalog" title="Catalog" description="Category, brand and model placement.">
       <div className="grid gap-4 md:grid-cols-2">
         <SelectField
           label="Category"
@@ -1078,34 +1143,37 @@ export function ProductFormModal({
           }}
         />
       </div>
+      </ProductFormSection>
 
       {pharmacyOn ? (
-        <PharmacyFields productId={persistedId} value={pharmacyDraft} onChange={setPharmacyDraft} />
+        <ProductFormSection id="product-section-specs" title="Pharmacy" description="Medicine identity, packs and registration.">
+          <PharmacyFields productId={persistedId} value={pharmacyDraft} onChange={setPharmacyDraft} />
+        </ProductFormSection>
       ) : null}
       {!pharmacyOn ? (
-      <div id="product-section-specs" className="mt-6 scroll-mt-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold">
-              {schema.id.startsWith("FASHION")
-                ? "Product attributes"
-                : schema.id === "OTHER"
-                  ? "Details"
-                  : schema.id.startsWith("RESTAURANT") || schema.id.startsWith("CAFE")
-                    ? "Menu details"
-                    : "Specifications"}
-            </h3>
-            <p className="text-xs text-charcoal/50">{schema.title}</p>
-          </div>
+      <ProductFormSection
+        id="product-section-specs"
+        title={
+          schema.id.startsWith("FASHION")
+            ? "Product attributes"
+            : schema.id === "OTHER"
+              ? "Details"
+              : schema.id.startsWith("RESTAURANT") || schema.id.startsWith("CAFE")
+                ? "Menu details"
+                : "Specifications"
+        }
+        description={schema.title}
+        action={
           <button
             type="button"
             onClick={generateFromSpecs}
-            className="inline-flex h-9 items-center gap-1 rounded-full bg-charcoal px-3 text-xs font-semibold text-white"
+            className="inline-flex h-11 items-center gap-1 rounded-full bg-charcoal px-3 text-xs font-semibold text-white"
           >
             <Zap size={12} aria-hidden="true" />
-            Auto-Generate Name & SKU from Specs
+            {specsGenerateLabel(skuHidden)}
           </button>
-        </div>
+        }
+      >
         <SpecFields
           schema={schema}
           specs={specs}
@@ -1146,12 +1214,10 @@ export function ProductFormModal({
             onChange={setVariantRows}
           />
         ) : null}
-      </div>
+      </ProductFormSection>
       ) : null}
 
-      <h3 id="product-section-product" className="mb-3 mt-6 scroll-mt-4 text-sm font-semibold">
-        Product
-      </h3>
+      <ProductFormSection id="product-section-product" title="Product" description="Name, identifiers, tax and item options.">
       <div className="grid gap-4 md:grid-cols-2">
         <TextField
           label="Name"
@@ -1203,6 +1269,7 @@ export function ProductFormModal({
           </label>
         </div>
         {menuRecipe && itemType === ItemType.MadeToOrder && !openPrice && !byWeight && !(editing ? product.is_serialized : serialized) ? (
+          <div id="product-section-pricing" className="scroll-mt-4 md:col-span-2">
           <PricingPortionsFields
             mode={portionMode}
             rows={priceRows}
@@ -1214,7 +1281,9 @@ export function ProductFormModal({
               setPortionErrors([]);
             }}
           />
+          </div>
         ) : null}
+        {skuHidden ? null : (
         <div>
           <label className="block text-sm font-medium" htmlFor="product-sku">
             SKU
@@ -1223,7 +1292,7 @@ export function ProductFormModal({
                 id="product-sku"
                 value={sku}
                 disabled={editing}
-                placeholder={skuOptional ? "Optional" : "Generated from the name"}
+                placeholder="Generated from the name"
                 maxLength={64}
                 spellCheck={false}
                 autoComplete="off"
@@ -1263,9 +1332,7 @@ export function ProductFormModal({
             <span className="mt-1.5 block text-xs text-charcoal/50">
               {editing
                 ? "SKUs are fixed once a product exists."
-                : skuOptional
-                  ? "Optional. The product record identifies the item when this is blank."
-                  : "Letters, digits and dashes. Follows the name and variant until you edit it."}
+                : "Letters, digits and dashes. Follows the name and variant until you edit it."}
             </span>
           )}
           {editing ? null : (
@@ -1281,6 +1348,7 @@ export function ProductFormModal({
             </label>
           )}
         </div>
+        )}
         <div>
           <label className="block text-sm font-medium" htmlFor="product-barcode">
             Barcode / UPC / EAN
@@ -1457,7 +1525,7 @@ export function ProductFormModal({
             }}
           />
           {menuRecipe && itemType === ItemType.MadeToOrder ? (
-            <div className="mt-4">
+            <div id="product-section-recipe" className="mt-4 scroll-mt-4">
               <h3 className="text-sm font-medium">Ingredient & Recipe Settings</h3>
               <Toggle
                 label="Sell without recipe / ingredient consumption"
@@ -1520,15 +1588,17 @@ export function ProductFormModal({
           </div>
         </fieldset>
       ) : null}
+      </ProductFormSection>
+
       {itemType !== ItemType.MadeToOrder && (!editing || variantRows.some((row) => row.included && !row.existingId)) ? (
-        <div id="product-section-stock" className="mt-4 scroll-mt-4 space-y-4">
+        <ProductFormSection id="product-section-stock" title="Stock" description="Opening quantity and reorder level for one branch.">
           <Toggle
             label="Track IMEI / serial numbers"
             description="Serialized stock is added by receiving IMEIs on a purchase order."
             checked={serialized}
             onChange={setSerialized}
           />
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="mt-3 grid gap-4 md:grid-cols-2">
             <SelectField
               label="Opening stock at"
               value={storeId}
@@ -1566,10 +1636,10 @@ export function ProductFormModal({
               </>
             )}
           </div>
-        </div>
+        </ProductFormSection>
       ) : null}
       {editing ? (
-        <div className="mt-4">
+        <div className="mt-1">
           <Toggle
             label="Active"
             description="Inactive products stay in the catalog and in past sales. The register does not show or sell them."
@@ -1578,9 +1648,8 @@ export function ProductFormModal({
           />
         </div>
       ) : null}
-      <ErrorNote message={error} />
       </div>
-    </Modal>
+    </ProductModalShell>
     {printProduct ? <BarcodePrintFlow product={printProduct} onDone={onSaved} /> : null}
     </>
   );

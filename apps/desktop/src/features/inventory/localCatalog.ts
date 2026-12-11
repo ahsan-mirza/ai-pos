@@ -23,8 +23,16 @@ export function localMenuRows(products: readonly ProductUpsert[], query: string)
       name: product.name,
       barcode: product.barcode || null,
       price_cents: product.price_cents,
+      currency: product.currency,
       is_active: product.is_active !== false,
       category: product.category,
+      sub_category: product.sub_category,
+      brand: product.brand,
       stock_quantity: product.stock_quantity,
+      has_recipe: product.has_recipe,
+      price_options: product.price_options,
+      thumb_url: product.thumb_url,
+      image_url: product.image_url,
+      item_type: product.item_type,
     }));
 }

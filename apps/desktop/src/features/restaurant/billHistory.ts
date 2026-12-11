@@ -102,7 +102,7 @@ export const EMPTY_FILTERS: BillFilters = {
 };
 
 const BADGE_LABEL: Record<BillBadge, string> = {
-  paid: "Paid",
+  paid: "Completed",
   partial: "Partially Paid",
   unpaid: "Unpaid",
   returned: "Returned",
@@ -117,8 +117,27 @@ export function methodLabel(method: string): string {
   return paymentLabels[method as keyof typeof paymentLabels] ?? method.replaceAll("_", " ");
 }
 
+/** Human label from the sale's saved channel / sale type — never invents a restaurant channel for retail-only tenants. */
 export function channelLabel(saleType: string | undefined): string {
-  return saleType === "WHOLESALE" ? "Wholesale" : "Sales";
+  switch ((saleType ?? "").trim().toUpperCase()) {
+    case "WHOLESALE":
+      return "Wholesale";
+    case "RETAIL":
+      return "Retail";
+    case "DINE_IN":
+    case "DINE-IN":
+      return "Dine-In";
+    case "TAKEAWAY":
+      return "Takeaway";
+    case "DELIVERY":
+      return "Delivery";
+    case "LAUNDRY":
+      return "Laundry";
+    case "":
+      return "Sales";
+    default:
+      return saleType!.trim();
+  }
 }
 
 /** Status shown on the bill. Sale state wins over the payment flag. */

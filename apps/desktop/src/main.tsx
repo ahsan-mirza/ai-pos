@@ -4,9 +4,11 @@ import { createRoot } from "react-dom/client";
 import { RegisterLayoutProvider } from "./components/RegisterLayout";
 import { ScreenModeProvider } from "./components/shell/ScreenToggle";
 import { loadTerminal } from "./config/terminal";
+import { initPrimaryColor } from "./lib/theme";
 import "./index.css";
 
 applyDocumentLocale(readLocale());
+initPrimaryColor();
 
 const root = document.getElementById("root");
 if (root === null) {

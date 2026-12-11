@@ -171,6 +171,10 @@ def change_identity(client, token: str, body: dict):
     return client.put("/api/v1/settings/identity", headers=bearer(token), json=body)
 
 
+def change_tax(client, token: str, body: dict):
+    return client.put("/api/v1/settings/tax", headers=bearer(token), json=body)
+
+
 def test_pos_and_portal_update_the_same_business_identity(client, session: Session) -> None:
     current = client.get("/api/v1/settings", headers=device()).json()
     revision = current["entitlement_revision"]
@@ -286,3 +290,86 @@ def test_identity_rejects_bad_values_and_the_wrong_actor(client, session: Sessio
         "location": "Deira",
         "expected_revision": revision,
     }).status_code == 401
+
+def test_pos_and_portal_update_the_same_tax_settings(client, session: Session) -> None:
+    current = client.get("/api/v1/settings", headers=device()).json()
+    revision = current["entitlement_revision"]
+    pin = client.post("/api/v1/auth/login-pin", json={"username": "admin", "pin": "2468"}, headers=device())
+    assert pin.status_code == 200, pin.text
+    pos = pin.json()["access_token"]
+    payload = {
+        "vat_registered": True,
+        "trn": "100123456700003",
+        "legal_name": current.get("legal_name") or "Axiz Tax LLC",
+        "legal_name_ar": current.get("legal_name_ar"),
+        "prices_include_vat": True,
+        "standard_rate_bps": 500,
+        "tax_authority": "fta",
+        "country": "AE",
+        "location": "Bayrut",
+        "expected_revision": revision,
+    }
+    saved = change_tax(client, pos, payload)
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    assert body["trn"] == "100123456700003"
+    assert body["prices_include_vat"] is True
+    assert body["standard_rate_bps"] == 500
+    assert body["tax_authority"] == "fta"
+    assert body["country"] == "AE"
+    assert body["location"] == "Bayrut"
+    assert body["entitlement_revision"] == revision + 1
+    assert body["updated_by_name"] == "Root Admin"
+
+    exclusive = {**payload, "prices_include_vat": False, "expected_revision": revision + 1}
+    flipped = change_tax(client, pos, exclusive)
+    assert flipped.status_code == 200, flipped.text
+    assert flipped.json()["prices_include_vat"] is False
+    assert flipped.json()["entitlement_revision"] == revision + 2
+
+    replay = change_tax(client, pos, exclusive)
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["entitlement_revision"] == revision + 2
+
+    stale = change_tax(client, pos, {**exclusive, "location": "Karama"})
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "stale_settings"
+    assert stale.json()["error"]["details"]["entitlement_revision"] == revision + 2
+
+    portal = admin_token(client)
+    saudi = {
+        "vat_registered": True,
+        "trn": "300000000000003",
+        "legal_name": payload["legal_name"],
+        "legal_name_ar": payload["legal_name_ar"],
+        "prices_include_vat": False,
+        "standard_rate_bps": 1500,
+        "tax_authority": "zatca",
+        "country": "SA",
+        "location": "Riyadh",
+        "expected_revision": revision + 2,
+    }
+    moved = change_tax(client, portal, saudi)
+    assert moved.status_code == 200, moved.text
+    moved_body = moved.json()
+    assert moved_body["country"] == "SA"
+    assert moved_body["tax_authority"] == "zatca"
+    assert moved_body["standard_rate_bps"] == 1500
+    assert moved_body["trn"] == "300000000000003"
+    assert moved_body["entitlement_revision"] == revision + 3
+    assert client.get("/api/v1/settings", headers=device()).json()["country"] == "SA"
+
+    cashier = client.post(
+        "/api/v1/auth/login-pin", json={"username": "cashier", "pin": "1357"}, headers=device()
+    ).json()["access_token"]
+    denied = change_tax(client, cashier, {**saudi, "expected_revision": revision + 3, "location": "Jeddah"})
+    assert denied.status_code == 403
+
+    session.expire_all()
+    logs = list(session.scalars(select(AuditLog).where(AuditLog.action == "settings.tax")))
+    by_source = {log.details["source"]: log for log in logs}
+    assert set(by_source) == {"pos", "business_pro"}
+    assert by_source["pos"].client_device == "desktop"
+    assert by_source["pos"].new_values["prices_include_vat"] is False
+    assert by_source["business_pro"].client_device == "web"
+    assert by_source["business_pro"].new_values["country"] == "SA"

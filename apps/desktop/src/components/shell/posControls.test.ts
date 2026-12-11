@@ -22,9 +22,10 @@ describe("POS search and buttons", () => {
       expect(variant).not.toContain("rounded-full");
       expect(variant).not.toContain("rounded-xl");
     }
-    expect(posButtonSize.md).toContain("h-12");
+    expect(posButtonSize.md).toContain("h-11");
     expect(posButtonSize.sm).toContain("h-9");
     expect(posButtonSize.lg).toContain("h-14");
-    expect(posIconButtonSize.xs).toContain("--pos-control-sm");
+    expect(posIconButtonSize.md).toContain("h-11");
+    expect(posIconButtonSize.xs).toContain("h-8");
   });
 });

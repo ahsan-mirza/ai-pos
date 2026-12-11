@@ -573,6 +573,27 @@ export {
 } from "./inventory.js";
 export { allSpecKeys, specKey, specSchemaFor, specSummary, titleFromSpecs } from "./specifications.js";
 export { barcodeError, cleanCode, ean13, isEan13, randomCode128, randomEan13, skuFromParts } from "./productCodes.js";
+export {
+  MENU_SKU_HIDDEN_PROFILES,
+  POS_PRODUCT_FIELDS,
+  PRODUCT_FORM_SECTIONS,
+  centsFromPrice,
+  emptyProductForm,
+  isMenuSkuHidden,
+  pharmacyBody,
+  productCreateBody,
+  productFormSections,
+  productUpdateBody,
+  resolvedSku,
+  specsGenerateLabel,
+  validateProductForm,
+} from "./productForm.js";
+export type {
+  MenuSkuHiddenProfile,
+  ProductBodyOptions,
+  ProductFormSectionId,
+  ProductFormState,
+} from "./productForm.js";
 export type { SpecField, SpecSchema } from "./specifications.js";
 export type { ProductAttribute } from "./attributes.js";
 export type {

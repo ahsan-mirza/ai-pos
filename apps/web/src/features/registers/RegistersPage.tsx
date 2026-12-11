@@ -124,7 +124,7 @@ export function RegistersPage() {
           <div className="flex flex-wrap gap-2">
             <Link
               to="/downloads"
-              className={`inline-flex items-center justify-center rounded-full border border-gray-200 bg-white px-6 py-2.5 text-sm font-medium text-black ${actionHoverClass("neutral")}`}
+              className={`box-border inline-flex h-11 items-center justify-center rounded-full border border-gray-200 bg-white px-6 text-sm font-medium text-black ${actionHoverClass("neutral")}`}
             >
               <Download size={16} aria-hidden="true" className="-ml-2 mr-1.5" />
               Download POS app

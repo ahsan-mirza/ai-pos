@@ -498,7 +498,7 @@ export function RepairsPage({ session }: { session: CashierSession }) {
                     setProductId(null);
                     setDeviceNote(null);
                   }}
-                  className={`h-12 rounded-xl border text-sm font-medium ${
+                  className={`box-border inline-flex h-11 items-center justify-center rounded-xl border px-3 py-0 text-sm font-medium ${
                     ownership === value ? "border-zinc-900 bg-zinc-900 text-white" : ui.border
                   }`}
                 >

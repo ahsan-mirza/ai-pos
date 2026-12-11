@@ -67,11 +67,27 @@ export interface AppUpdate {
   notes: string | null;
   sha256: string;
   url: string;
+  pubDate?: string | null;
+}
+
+export type UpdateCheckStatus = "up_to_date" | "available" | "offline" | "not_activated" | "error" | string;
+
+export interface UpdateCheckReport {
+  status: UpdateCheckStatus;
+  currentVersion: string;
+  update: AppUpdate | null;
+  message: string;
+  checkedAt: number;
 }
 
 /** Null when this version is current, or when the till cannot reach the server. */
 export function checkAppUpdate(): Promise<AppUpdate | null> {
   return invoke<AppUpdate | null>("check_app_update");
+}
+
+/** Structured check for Settings → Updates (up to date vs offline vs available). */
+export function checkAppUpdateStatus(): Promise<UpdateCheckReport> {
+  return invoke<UpdateCheckReport>("check_app_update_status");
 }
 
 /** Downloads the published installer, runs it silently, then the installer restarts the register. */
@@ -717,6 +733,25 @@ export interface ConnectivityStatus {
 
 export function connectivityStatus(): Promise<ConnectivityStatus> {
   return invoke<ConnectivityStatus>("connectivity_status");
+}
+
+export interface StorageStats {
+  databaseBytes: number;
+  databaseBudgetBytes: number;
+  availableBytes: number;
+  cacheBytes: number;
+}
+
+export function storageStats(): Promise<StorageStats> {
+  return invoke<StorageStats>("storage_stats");
+}
+
+export function clearDisposableCache(): Promise<{ removed: number; message: string }> {
+  return invoke<{ removed: number; message: string }>("clear_disposable_cache");
+}
+
+export function exportRegisterDiagnostics(): Promise<{ path: string }> {
+  return invoke<{ path: string }>("export_register_diagnostics");
 }
 
 export interface LocalExpenseRow {
