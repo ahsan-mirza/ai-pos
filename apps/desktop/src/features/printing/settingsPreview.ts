@@ -19,18 +19,24 @@ export function previewKicksDrawer(): false {
   return false;
 }
 
-/** Dots passed to the shared receipt renderer. 58 mm and 80 mm are different layouts, not one image scaled. */
-export function layoutWidth(dots: number): 384 | 576 {
+export type ReceiptPaperDots = 384 | 512 | 576;
+
+/** Dots passed to the shared receipt renderer. Legacy 544 (old 72 mm) maps to 512. */
+export function layoutWidth(dots: number): ReceiptPaperDots {
+  if (dots === 512 || dots === 544) return 512;
   return dots <= 384 ? 384 : 576;
 }
 
-export function paperLabel(dots: number): "58 mm" | "80 mm" {
-  return layoutWidth(dots) === 384 ? "58 mm" : "80 mm";
+export function paperLabel(dots: number): "58 mm" | "70 mm" | "80 mm" {
+  const width = layoutWidth(dots);
+  if (width === 512) return "70 mm";
+  return width === 384 ? "58 mm" : "80 mm";
 }
 
-/** Width sent to the printer. A saved 384 or 576 wins over a stale caller. */
-export function printWidth(savedDots: number | null | undefined, requested: number): 384 | 576 {
-  if (savedDots === 384 || savedDots === 576) return savedDots;
+/** Width sent to the printer. A saved exact roll width wins over a stale caller. */
+export function printWidth(savedDots: number | null | undefined, requested: number): ReceiptPaperDots {
+  if (savedDots === 384 || savedDots === 512 || savedDots === 576) return savedDots;
+  if (savedDots === 544) return 512;
   return layoutWidth(requested);
 }
 

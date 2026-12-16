@@ -35,13 +35,24 @@ describe("receipt paper width", () => {
     expect(paperDots(400)).toBe(576);
     expect(textColumns(384)).toBe(32);
     expect(textColumns(576)).toBe(48);
-    const row = (columns: 32 | 48) =>
+    const row = (columns: 32 | 42 | 48) =>
       receiptPlainText(slip(), columns)
         .split("\r\n")
         .find((line) => line.includes("×"));
     expect(row(32)).toHaveLength(32);
     expect(row(48)).toHaveLength(48);
     expect(row(48)?.trimEnd().endsWith("10.00")).toBe(true);
+  });
+
+  it("maps 70 mm and legacy 72 mm to 512 printable dots", () => {
+    expect(paperDots(512)).toBe(512);
+    expect(paperDots(544)).toBe(512);
+    expect(textColumns(512)).toBe(42);
+    expect(textColumns(544)).toBe(42);
+    expect(printWidth(512, 576)).toBe(512);
+    expect(printWidth(544, 384)).toBe(512);
+    expect(printWidth(undefined, 512)).toBe(512);
+    expect(printWidth(undefined, 544)).toBe(512);
   });
 
   it("prints the saved paper width after the settings modal is saved", () => {

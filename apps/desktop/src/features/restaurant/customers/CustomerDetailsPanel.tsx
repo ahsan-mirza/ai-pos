@@ -1,5 +1,5 @@
 import type { Customer, CustomerStatement } from "@ai-pos/shared-types";
-import { RefreshCw } from "lucide-react";
+import { Plus, RefreshCw } from "lucide-react";
 import { canClearBalance } from "../balanceSettlement";
 import { CustomerFinancialSummary } from "./CustomerFinancialSummary";
 import { CustomerLedger } from "./CustomerLedger";
@@ -12,6 +12,7 @@ export function CustomerDetailsPanel({
   busy,
   notice,
   onClearBalance,
+  onAddPriorCredit,
 }: {
   selected: Customer;
   statement: CustomerStatement;
@@ -19,6 +20,7 @@ export function CustomerDetailsPanel({
   busy?: boolean;
   notice?: string | null;
   onClearBalance: () => void;
+  onAddPriorCredit: () => void;
 }) {
   const outstanding = statement.customer.current_balance_cents;
   const typeLabel = statement.customer.customer_type === "WHOLESALE" ? "Wholesale" : "Retail";
@@ -39,16 +41,28 @@ export function CustomerDetailsPanel({
             {statement.customer.is_active ? "" : " · Inactive"}
           </p>
         </div>
-        <button
-          type="button"
-          disabled={!canClearBalance(outstanding) || busy}
-          onClick={onClearBalance}
-          className="box-border inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-800 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-          title="Record an authorized payment against the outstanding balance"
-        >
-          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-          Clear balance
-        </button>
+        <div className="flex shrink-0 flex-col items-stretch gap-1.5">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onAddPriorCredit}
+            className="box-border inline-flex h-10 items-center justify-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3 text-xs font-semibold text-primary disabled:opacity-40"
+            title="Record forgotten credit from a previous date"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Prior credit
+          </button>
+          <button
+            type="button"
+            disabled={!canClearBalance(outstanding) || busy}
+            onClick={onClearBalance}
+            className="box-border inline-flex h-10 items-center justify-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-800 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+            title="Record an authorized payment against the outstanding balance"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Clear balance
+          </button>
+        </div>
       </div>
       <div className="mx-4 mt-3">
         <CustomerFinancialSummary statement={statement} currency={currency} />

@@ -617,8 +617,8 @@ pub fn printer_settings(state: tauri::State<AppState>) -> Result<printer::Printe
 }
 
 #[tauri::command]
-pub fn save_printer_settings(
-    state: tauri::State<AppState>,
+pub async fn save_printer_settings(
+    state: tauri::State<'_, AppState>,
     settings: printer::PrinterSettings,
 ) -> Result<printer::PrinterSettings, String> {
     let session = require_session(&state)?;
@@ -629,47 +629,54 @@ pub fn save_printer_settings(
             &state.config.store_id,
         ));
     }
-    let previous = printer::load(&state.db)?;
-    let saved = printer::save(&state.db, &settings)?;
-    let _ = crate::audit::record(
-        &state.db,
-        &session,
-        &state.config.store_id,
-        crate::audit::AuditInput {
-            action_type: "REGISTER_SETTINGS".into(),
-            action: "register.printer_settings".into(),
-            target_entity: "RegisterSettings".into(),
-            target_entity_id: None,
-            reason_notes: None,
-            approver_id: None,
-            old_values: Some(serde_json::json!({
-                "transport": previous.transport,
-                "address": previous.address,
-                "paper_dots": previous.paper_dots,
-                "drawer_kick": previous.drawer_kick,
-                "auto_print": previous.auto_print,
-                "copies": previous.copies,
-                "drawer_pin": previous.drawer_pin,
-                "auto_discover": previous.auto_discover,
-            })),
-            new_values: Some(serde_json::json!({
-                "transport": saved.transport,
-                "address": saved.address,
-                "paper_dots": saved.paper_dots,
-                "drawer_kick": saved.drawer_kick,
-                "auto_print": saved.auto_print,
-                "copies": saved.copies,
-                "drawer_pin": saved.drawer_pin,
-                "auto_discover": saved.auto_discover,
-                "outcome": "saved",
-            })),
-            details: Some(serde_json::json!({
-                "source": "desktop",
-                "register_id": state.config.device_id,
-            })),
-        },
-    );
-    Ok(saved)
+    let db = state.db.clone();
+    let store_id = state.config.store_id.clone();
+    let device_id = state.config.device_id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let previous = printer::load(&db)?;
+        let saved = printer::save(&db, &settings)?;
+        let _ = crate::audit::record(
+            &db,
+            &session,
+            &store_id,
+            crate::audit::AuditInput {
+                action_type: "REGISTER_SETTINGS".into(),
+                action: "register.printer_settings".into(),
+                target_entity: "RegisterSettings".into(),
+                target_entity_id: None,
+                reason_notes: None,
+                approver_id: None,
+                old_values: Some(serde_json::json!({
+                    "transport": previous.transport,
+                    "address": previous.address,
+                    "paper_dots": previous.paper_dots,
+                    "drawer_kick": previous.drawer_kick,
+                    "auto_print": previous.auto_print,
+                    "copies": previous.copies,
+                    "drawer_pin": previous.drawer_pin,
+                    "auto_discover": previous.auto_discover,
+                })),
+                new_values: Some(serde_json::json!({
+                    "transport": saved.transport,
+                    "address": saved.address,
+                    "paper_dots": saved.paper_dots,
+                    "drawer_kick": saved.drawer_kick,
+                    "auto_print": saved.auto_print,
+                    "copies": saved.copies,
+                    "drawer_pin": saved.drawer_pin,
+                    "auto_discover": saved.auto_discover,
+                    "outcome": "saved",
+                })),
+                details: Some(serde_json::json!({
+                    "source": "desktop",
+                    "register_id": device_id,
+                })),
+            },
+        );
+        Ok(saved)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]

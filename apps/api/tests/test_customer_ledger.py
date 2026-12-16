@@ -7,6 +7,7 @@ from app.models.customer import CustomerLedgerEntry
 from app.models.loyalty import LoyaltyEntry
 from app.models.product import Product
 from app.models.sale import Sale
+from app.services import ledger_service
 from wholesale_support import CABLE, CASHIER_ID, STORE, admin, create_customer, device, event, line, push, sale, seed
 
 
@@ -330,3 +331,60 @@ def test_customer_sync_is_available_to_registers(client) -> None:
     response = client.get("/api/v1/customers/sync", headers=device())
     assert response.status_code == 200, response.text
     assert response.json()[0]["price_tier"] == "TIER_1"
+
+
+def test_prior_credit_adjustment_books_on_the_chosen_date(client, session) -> None:
+    """Cashiers can add forgotten prior-day credit without the B2B module."""
+    seed(client)
+    headers, _ = admin(client)
+    switched = change_profile(client, headers, "cafe")
+    assert switched.status_code == 200, switched.text
+    customer = create_customer(
+        client, headers, name="Prior Guest", customer_type="RETAIL", credit_limit_cents=0, payment_terms="DUE_ON_RECEIPT"
+    )
+    when = (datetime.now(UTC) - timedelta(days=3)).replace(hour=12, minute=0, second=0, microsecond=0)
+    response = client.post(
+        f"/api/v1/customers/{customer['id']}/adjustments",
+        headers=headers,
+        json={
+            "amount_cents": 2500,
+            "note": "Missed credit sale from three days ago",
+            "effective_at": when.isoformat().replace("+00:00", "Z"),
+        },
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["current_balance_cents"] == 2500
+    from sqlalchemy import select
+
+    entry = session.scalars(
+        select(CustomerLedgerEntry).where(CustomerLedgerEntry.customer_id == uuid.UUID(customer["id"]))
+    ).one()
+    assert entry.entry_type == "ADJUSTMENT"
+    assert entry.amount_cents == 2500
+    assert ledger_service.as_utc(entry.created_at) == when
+
+
+def test_prior_credit_rejects_future_and_ancient_dates(client) -> None:
+    seed(client)
+    headers, _ = admin(client)
+    customer = create_customer(client, headers)
+    future = client.post(
+        f"/api/v1/customers/{customer['id']}/adjustments",
+        headers=headers,
+        json={
+            "amount_cents": 1000,
+            "note": "Future credit is not allowed",
+            "effective_at": (datetime.now(UTC) + timedelta(days=2)).isoformat().replace("+00:00", "Z"),
+        },
+    )
+    assert future.status_code == 422
+    ancient = client.post(
+        f"/api/v1/customers/{customer['id']}/adjustments",
+        headers=headers,
+        json={
+            "amount_cents": 1000,
+            "note": "Too old to backdate here",
+            "effective_at": (datetime.now(UTC) - timedelta(days=120)).isoformat().replace("+00:00", "Z"),
+        },
+    )
+    assert ancient.status_code == 422

@@ -458,10 +458,41 @@ def receive_payment(db: Session, customer_id: uuid.UUID, data: PaymentCreate, us
     return out
 
 
+def resolve_adjustment_at(effective_at: datetime | None, *, max_age_days: int) -> datetime:
+    """Wall-clock now, or a prior day within the allowed lookback. Future dates are refused."""
+    now = datetime.now(UTC)
+    if effective_at is None:
+        return now
+    at = ledger_service.as_utc(effective_at)
+    if at > now:
+        raise ApiError(422, "effective_at", "Prior credit date cannot be in the future.")
+    age_days = (now.date() - at.date()).days
+    if age_days > max_age_days:
+        raise ApiError(
+            422,
+            "effective_at",
+            f"Prior credit cannot be older than {max_age_days} days. Enter a more recent date.",
+        )
+    return at
+
+
 def adjust_balance(
-    db: Session, customer_id: uuid.UUID, data: LedgerAdjustment, user_id: uuid.UUID | None
+    db: Session,
+    customer_id: uuid.UUID,
+    data: LedgerAdjustment,
+    user_id: uuid.UUID | None,
+    *,
+    max_age_days: int = 30,
 ) -> CustomerOut:
     customer = get_customer(db, customer_id)
-    ledger_service.adjust(db, customer, amount_cents=data.amount_cents, note=data.note.strip(), user_id=user_id)
+    created_at = resolve_adjustment_at(data.effective_at, max_age_days=max_age_days)
+    ledger_service.adjust(
+        db,
+        customer,
+        amount_cents=data.amount_cents,
+        note=data.note.strip(),
+        user_id=user_id,
+        created_at=created_at,
+    )
     _commit(db)
     return customer_detail(db, customer.id)

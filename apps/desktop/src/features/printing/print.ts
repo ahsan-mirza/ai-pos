@@ -8,6 +8,7 @@ export const BROWSER_PRINTER: PrinterSettings = {
   transport: "none",
   address: "",
   paper_dots: 576,
+  print_mode: "raster",
   drawer_kick: false,
   auto_print: false,
   copies: 1,
@@ -24,7 +25,8 @@ export async function loadPrinter(): Promise<PrinterSettings> {
 
 /** Opens the system print dialog with the rendered slip, for registers without a thermal printer. */
 function printInBrowser(canvas: HTMLCanvasElement, width: number): void {
-  const paper = width <= 384 ? "58mm" : "80mm";
+  const paper =
+    width === 512 ? "70mm" : width === 544 ? "72mm" : width <= 384 ? "58mm" : "80mm";
   const frame = document.createElement("iframe");
   frame.setAttribute("aria-hidden", "true");
   frame.style.cssText = "position:fixed;width:0;height:0;border:0;opacity:0";
@@ -32,7 +34,11 @@ function printInBrowser(canvas: HTMLCanvasElement, width: number): void {
   const page = frame.contentDocument!;
   page.open();
   page.write(
-    `<!doctype html><html><head><style>@page{margin:0}body{margin:0}img{width:${paper};height:auto}</style></head><body><img src="${canvas.toDataURL("image/png")}"></body></html>`,
+    `<!doctype html><html><head><style>
+@page{size:${paper} auto;margin:0}
+html,body{margin:0;padding:0;width:${paper};max-width:${paper};box-sizing:border-box}
+img{display:block;width:100%;max-width:100%;height:auto;box-sizing:border-box}
+</style></head><body><img src="${canvas.toDataURL("image/png")}"></body></html>`,
   );
   page.close();
   const image = page.querySelector("img")!;
@@ -88,7 +94,7 @@ export function shouldKickDrawer(
  * Prints the receipt already shown in Receipt Preview. The document and width are not rewritten,
  * and the drawer is not kicked. This does not create a sale.
  */
-export async function printExactReceipt(doc: ReceiptDoc, width: 384 | 576): Promise<PrintOutcome> {
+export async function printExactReceipt(doc: ReceiptDoc, width: 384 | 512 | 576): Promise<PrintOutcome> {
   const settings = await loadPrinter();
   try {
     const dots = inTauri() ? printWidth(settings.paper_dots, width) : paperDots(width);

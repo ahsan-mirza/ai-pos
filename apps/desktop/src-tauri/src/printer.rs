@@ -163,7 +163,18 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         "drawer_controller_protocol",
         "TEXT NOT NULL DEFAULT ''",
     )?;
+    add_column(
+        conn,
+        "printer_settings",
+        "print_mode",
+        "TEXT NOT NULL DEFAULT 'raster'",
+    )?;
     add_column(conn, "printer_status", "last_kick_attempt_at", "INTEGER")?;
+    // Legacy 72 mm (544 dots) collapses to the shared 70 mm printable width (512).
+    let _ = conn.execute(
+        "UPDATE printer_settings SET paper_dots = 512 WHERE paper_dots = 544",
+        [],
+    );
     conn.execute_batch(
         "
         CREATE TABLE IF NOT EXISTS printer_jobs (
@@ -227,8 +238,11 @@ pub struct PrinterSettings {
     /// "none", "tcp" (host[:port], default 9100) or "windows" (spooler printer name).
     pub transport: String,
     pub address: String,
-    /// 576 dots for 80 mm paper, 384 for 58 mm.
+    /// 576 dots for 80 mm, 512 for 70/72 mm, 384 for 58 mm.
     pub paper_dots: u32,
+    /// "raster" (GS v 0 visual, default) or "text" (plain ESC/POS fallback).
+    #[serde(default = "default_print_mode")]
+    pub print_mode: String,
     pub drawer_kick: bool,
     pub auto_print: bool,
     pub copies: u32,
@@ -303,12 +317,17 @@ fn default_drawer_off() -> u8 {
     250
 }
 
+fn default_print_mode() -> String {
+    "raster".into()
+}
+
 impl Default for PrinterSettings {
     fn default() -> Self {
         Self {
             transport: "none".into(),
             address: String::new(),
             paper_dots: 576,
+            print_mode: default_print_mode(),
             drawer_kick: true,
             auto_print: true,
             copies: 1,
@@ -343,14 +362,21 @@ pub fn load(db: &Db) -> Result<PrinterSettings, String> {
             "SELECT transport, address, paper_dots, drawer_kick, auto_print, copies, drawer_pin, drawer_on, drawer_off,
                     auto_discover, previous_address, saved_driver, saved_port, saved_model, user_selected, saved_identity,
                     connection_kind, protocol, bluetooth_identity, verification, drawer_profile, host_voltage, open_on_non_cash,
-                    drawer_connection, drawer_controller_kind, drawer_controller_address, drawer_controller_protocol
+                    drawer_connection, drawer_controller_kind, drawer_controller_address, drawer_controller_protocol, print_mode
              FROM printer_settings WHERE id = 1",
             [],
             |row| {
+                let paper_dots: u32 = row.get(2)?;
+                let print_mode: String = row.get(27).unwrap_or_else(|_| "raster".into());
                 Ok(PrinterSettings {
                     transport: row.get(0)?,
                     address: row.get(1)?,
-                    paper_dots: row.get(2)?,
+                    paper_dots: if paper_dots == 544 { 512 } else { paper_dots },
+                    print_mode: if print_mode == "text" {
+                        "text".into()
+                    } else {
+                        "raster".into()
+                    },
                     drawer_kick: row.get::<_, i64>(3)? != 0,
                     auto_print: row.get::<_, i64>(4)? != 0,
                     copies: row.get(5)?,
@@ -432,8 +458,11 @@ pub fn prepare_settings(settings: &PrinterSettings) -> Result<PrinterSettings, S
             "Choose Windows, USB, Network / Wi-Fi, Bluetooth, Serial / COM, or None.".into(),
         );
     }
-    if !matches!(settings.paper_dots, 384 | 576) {
-        return Err("Paper width must be 58 mm (384 dots) or 80 mm (576 dots).".into());
+    if !matches!(settings.paper_dots, 384 | 512 | 544 | 576) {
+        return Err("Paper width must be 58 mm (384), 70 mm (512), or 80 mm (576) dots.".into());
+    }
+    if !matches!(settings.print_mode.as_str(), "raster" | "text" | "") {
+        return Err("Print mode must be Raster / Design or Text ESC/POS.".into());
     }
     if !(1..=3).contains(&settings.copies) {
         return Err("Copies per sale must be 1, 2, or 3.".into());
@@ -442,6 +471,12 @@ pub fn prepare_settings(settings: &PrinterSettings) -> Result<PrinterSettings, S
     crate::cash_drawer::validate(&settings.drawer_profile, &settings.host_voltage)?;
     crate::drawer_manager::validate_connection(settings)?;
     let mut next = settings.clone();
+    next.paper_dots = canonical_paper_dots(settings.paper_dots);
+    next.print_mode = if settings.print_mode.trim() == "text" {
+        "text".into()
+    } else {
+        "raster".into()
+    };
     next.address = settings.address.trim().to_string();
     next.previous_address = settings.previous_address.trim().to_string();
     next.bluetooth_identity = settings.bluetooth_identity.trim().to_string();
@@ -575,8 +610,8 @@ pub fn save(db: &Db, settings: &PrinterSettings) -> Result<PrinterSettings, Stri
                 id, transport, address, paper_dots, drawer_kick, auto_print, copies, drawer_pin, drawer_on, drawer_off,
                 auto_discover, previous_address, saved_driver, saved_port, saved_model, user_selected, saved_identity,
                 connection_kind, protocol, bluetooth_identity, verification, drawer_profile, host_voltage, open_on_non_cash,
-                drawer_connection, drawer_controller_kind, drawer_controller_address, drawer_controller_protocol
-             ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)
+                drawer_connection, drawer_controller_kind, drawer_controller_address, drawer_controller_protocol, print_mode
+             ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)
              ON CONFLICT(id) DO UPDATE SET transport = excluded.transport, address = excluded.address,
                 paper_dots = excluded.paper_dots, drawer_kick = excluded.drawer_kick,
                 auto_print = excluded.auto_print, copies = excluded.copies,
@@ -590,7 +625,8 @@ pub fn save(db: &Db, settings: &PrinterSettings) -> Result<PrinterSettings, Stri
                 host_voltage = excluded.host_voltage, open_on_non_cash = excluded.open_on_non_cash,
                 drawer_connection = excluded.drawer_connection, drawer_controller_kind = excluded.drawer_controller_kind,
                 drawer_controller_address = excluded.drawer_controller_address,
-                drawer_controller_protocol = excluded.drawer_controller_protocol",
+                drawer_controller_protocol = excluded.drawer_controller_protocol,
+                print_mode = excluded.print_mode",
             params![
                 settings.transport,
                 settings.address.trim(),
@@ -619,6 +655,7 @@ pub fn save(db: &Db, settings: &PrinterSettings) -> Result<PrinterSettings, Stri
                 settings.drawer_controller_kind.trim(),
                 settings.drawer_controller_address.trim(),
                 settings.drawer_controller_protocol.trim(),
+                settings.print_mode.trim(),
             ],
         )
         .map_err(|err| err.to_string())?;
@@ -1717,21 +1754,21 @@ pub fn escpos_raster(job: &RasterJob, copies: u32, kick: &[u8]) -> Result<Vec<u8
     Ok(out)
 }
 
-/// 58 mm is 384 dots and 32 columns. 80 mm is 576 dots and 48 columns.
+/// Exact mid-width (70/72 mm) stays 512. Legacy 544 maps to 512. Existing 58/80 mapping is unchanged.
 pub fn canonical_paper_dots(dots: u32) -> u32 {
-    if dots <= 384 {
-        384
-    } else {
-        576
+    match dots {
+        512 | 544 => 512,
+        d if d <= 384 => 384,
+        _ => 576,
     }
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn paper_columns(paper_dots: u32) -> u32 {
-    if canonical_paper_dots(paper_dots) == 384 {
-        32
-    } else {
-        48
+    match canonical_paper_dots(paper_dots) {
+        384 => 32,
+        512 => 42,
+        _ => 48,
     }
 }
 
@@ -2870,19 +2907,18 @@ pub fn print_raster(db: &Db, job: &RasterJob) -> Result<(), String> {
     PRINTING.store(true, Ordering::Relaxed);
     let result = match resolved.transport {
         crate::printer_discovery::PrintTransport::EscPos => {
-            let payload_type = if plain_text_has_ascii(&printable.plain_text) {
-                "escpos-hybrid"
-            } else {
-                "escpos"
-            };
-            let built = if payload_type == "escpos" {
-                escpos_raster(&printable, settings.copies, kick)
-            } else {
+            // Raster / Design (default): full visual GS v 0. Text mode: hybrid ASCII body when available.
+            let text_mode = settings.print_mode.trim().eq_ignore_ascii_case("text");
+            let use_hybrid = text_mode && plain_text_has_ascii(&printable.plain_text);
+            let payload_type = if use_hybrid { "escpos-hybrid" } else { "escpos" };
+            let built = if use_hybrid {
                 escpos_hybrid_receipt(
                     &printable,
                     settings.copies,
                     if kicking { kick } else { &[] },
                 )
+            } else {
+                escpos_raster(&printable, settings.copies, kick)
             };
             match built {
                 Ok(bytes) => {
@@ -3268,16 +3304,22 @@ mod tests {
     fn paper_width_stays_384_or_576_and_does_not_shrink_80mm() {
         assert_eq!(canonical_paper_dots(384), 384);
         assert_eq!(canonical_paper_dots(576), 576);
+        assert_eq!(canonical_paper_dots(512), 512);
+        assert_eq!(canonical_paper_dots(544), 512);
         assert_eq!(resolved_print_width(576, 576), 576);
         assert_eq!(resolved_print_width(384, 384), 384);
         assert_eq!(resolved_print_width(384, 576), 576);
         assert_eq!(resolved_print_width(640, 576), 576);
         assert_eq!(resolved_print_width(576, 384), 384);
+        assert_eq!(resolved_print_width(512, 512), 512);
+        assert_eq!(resolved_print_width(544, 544), 512);
         assert_eq!(fitted_print_height(640, 800, 576), 800 * 576 / 640);
         assert_eq!(fitted_print_height(384, 800, 576), 800 * 576 / 384);
         assert_eq!(fitted_print_height(576, 900, 576), 900);
         assert_eq!(fitted_print_height(576, 400, 384), 400 * 384 / 576);
         assert_eq!(paper_columns(384), 32);
+        assert_eq!(paper_columns(512), 42);
+        assert_eq!(paper_columns(544), 42);
         assert_eq!(paper_columns(576), 48);
         let _ = current_diagnostic().map(|item| item.width);
         let mut narrow = vec![0u8; 48];

@@ -197,17 +197,27 @@ def credit_return(
     db.flush()
 
 
-def adjust(db: Session, customer: Customer, *, amount_cents: int, note: str, user_id: uuid.UUID | None) -> None:
-    _append(
+def adjust(
+    db: Session,
+    customer: Customer,
+    *,
+    amount_cents: int,
+    note: str,
+    user_id: uuid.UUID | None,
+    created_at: datetime | None = None,
+) -> CustomerLedgerEntry:
+    """Manual ledger change. Pass created_at to book a forgotten prior-day credit on that date."""
+    entry = _append(
         db,
         customer,
         entry_type="ADJUSTMENT",
         amount_cents=amount_cents,
-        created_at=datetime.now(UTC),
+        created_at=as_utc(created_at) if created_at is not None else datetime.now(UTC),
         note=note,
         user_id=user_id,
     )
     db.flush()
+    return entry
 
 
 def entries(db: Session, customer_id: uuid.UUID, limit: int = 500) -> list[CustomerLedgerEntry]:

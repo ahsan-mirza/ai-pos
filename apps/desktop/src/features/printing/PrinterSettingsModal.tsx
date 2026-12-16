@@ -32,7 +32,6 @@ import {
   inkBytes,
   networkAddressError,
   printerDetail,
-  queueOperational,
   REGISTER_VIEW_ONLY,
   saveFeedback,
   selectionWarning,
@@ -59,7 +58,7 @@ import {
   settingsForConnection,
   type ConnectionChoice,
 } from "./printerConnections";
-import { layoutWidth, settingsPreviewReceipt } from "./settingsPreview";
+import { layoutWidth, paperLabel, settingsPreviewReceipt } from "./settingsPreview";
 import { businessCurrency } from "../checkout/currency";
 
 interface PrinterSettingsModalProps {
@@ -245,7 +244,12 @@ export function PrinterSettingsModal({
       return null;
     }
     try {
-      const saved = await savePrinterSettings(draft);
+      // Local register DB only — must succeed offline and online. Normalize paper width so a
+      // stale draft value cannot hang the Save button on a validation reject.
+      const saved = await savePrinterSettings({
+        ...draft,
+        paper_dots: layoutWidth(draft.paper_dots),
+      });
       setDraft(saved);
       setPersisted(saved.address);
       return saved;
@@ -259,26 +263,22 @@ export function PrinterSettingsModal({
     if (saving.current || busy) return false;
     saving.current = true;
     setBusy(true);
-    const saved = await persist();
-    if (!saved) {
-      saving.current = false;
+    setError(null);
+    try {
+      const saved = await persist();
+      if (!saved) return false;
+      // Settings are stored on this register. Do not wait on printer reachability or discovery —
+      // that blocked Save on offline/unverified queues and left the button stuck on "Saving…".
+      onSaved(saveFeedback(saved, queues));
+      onClose();
+      return true;
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
       return false;
+    } finally {
+      saving.current = false;
+      setBusy(false);
     }
-    let message = saveFeedback(saved, queues);
-    const selected = queues.find((queue) => queue.name === saved.address.trim());
-    if (saved.transport === "windows" && queueOperational(selected)) {
-      try {
-        const probe = await probePrinter();
-        if (connectionMessage(probe) === CONNECTED) message = CONNECTED;
-      } catch {
-        // The configuration is already stored. A later status check can report the printer.
-      }
-    }
-    setBusy(false);
-    saving.current = false;
-    onSaved(message);
-    onClose();
-    return true;
   };
 
   const selectedQueue = () => queues.find((queue) => queue.name === draft.address.trim());
@@ -719,21 +719,22 @@ export function PrinterSettingsModal({
 
           <fieldset>
             <legend className="text-sm font-medium">Paper width</legend>
-            <div className="mt-2 flex gap-2">
+            <div className="mt-2 flex flex-wrap gap-2">
               {(
                 [
                   [576, "80 mm"],
+                  [512, "70 mm"],
                   [384, "58 mm"],
                 ] as const
               ).map(([dots, label]) => (
                 <button
                   key={dots}
                   type="button"
-                  aria-pressed={draft.paper_dots === dots}
+                  aria-pressed={layoutWidth(draft.paper_dots) === dots}
                   disabled={!canSave || busy}
                   onClick={() => patch({ paper_dots: dots })}
                   className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
-                    draft.paper_dots === dots ? "bg-charcoal text-white dark:bg-zinc-100 dark:text-zinc-900" : "bg-surface dark:bg-zinc-800/60 text-charcoal dark:text-zinc-100 hover:bg-charcoal/10 dark:hover:bg-white/10"
+                    layoutWidth(draft.paper_dots) === dots ? "bg-charcoal text-white dark:bg-zinc-100 dark:text-zinc-900" : "bg-surface dark:bg-zinc-800/60 text-charcoal dark:text-zinc-100 hover:bg-charcoal/10 dark:hover:bg-white/10"
                   }`}
                 >
                   {label}
@@ -741,6 +742,40 @@ export function PrinterSettingsModal({
               ))}
             </div>
             {mtp3 ? <p className="mt-2 text-sm text-charcoal/60 dark:text-zinc-400">{MTP3_LABEL}</p> : null}
+          </fieldset>
+
+          <fieldset>
+            <legend className="text-sm font-medium">Print style</legend>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {(
+                [
+                  ["raster", "Raster / Design"],
+                  ["text", "Text ESC/POS"],
+                ] as const
+              ).map(([mode, label]) => {
+                const active = (draft.print_mode || "raster") === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={!canSave || busy}
+                    onClick={() => patch({ print_mode: mode })}
+                    className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
+                      active
+                        ? "bg-charcoal text-white dark:bg-zinc-100 dark:text-zinc-900"
+                        : "bg-surface dark:bg-zinc-800/60 text-charcoal dark:text-zinc-100 hover:bg-charcoal/10 dark:hover:bg-white/10"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-sm text-charcoal/60 dark:text-zinc-400">
+              Raster / Design sends the preview slip as ESC/POS graphics (GS v 0). Text ESC/POS is a plain fallback for
+              older drivers.
+            </p>
           </fieldset>
 
           <div className="space-y-2 rounded-2xl bg-surface dark:bg-zinc-800/60 p-3">
@@ -955,7 +990,7 @@ export function PrinterSettingsModal({
           <ReceiptPreview
             url={previewUrl}
             zoom={zoomPreview}
-            paper={draft.paper_dots === 384 ? "58 mm" : "80 mm"}
+            paper={paperLabel(draft.paper_dots)}
             onZoom={togglePreviewZoom}
           />
           </div>

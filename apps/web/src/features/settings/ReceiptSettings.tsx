@@ -25,6 +25,7 @@ type Paper = keyof typeof PAPER_DOTS;
 
 const PAPER_OPTIONS = [
   { value: "80mm" as const, label: "80 mm (standard)" },
+  { value: "70mm" as const, label: "70 mm" },
   { value: "58mm" as const, label: "58 mm (compact)" },
 ];
 
@@ -304,7 +305,7 @@ export function ReceiptSettingsCard() {
                 <p className="text-xs text-charcoal/50">
                   {form.logo_png
                     ? `Black and white, ${Math.ceil(logoBytes(form.logo_png) / 1024)} KB. Thermal printers have no grey.`
-                    : "PNG or JPEG. It is converted to black and white and sized for 58 and 80 mm paper."}
+                    : "PNG or JPEG. It is converted to black and white and sized for 58, 70, 72, and 80 mm paper."}
                 </p>
               </div>
             </div>
@@ -569,14 +570,21 @@ function ReceiptPreview({
             src={image}
             alt="How the receipt prints"
             className="bg-white shadow-[0_8px_24px_rgba(0,0,0,0.12)] [image-rendering:pixelated]"
-            style={{ width: paper === "80mm" ? 288 : 192 }}
+            style={{
+              width: paper === "80mm" ? 288 : paper === "70mm" || paper === "72mm" ? 256 : 192,
+              maxWidth: "100%",
+              height: "auto",
+              boxSizing: "border-box",
+            }}
           />
         ) : (
           <p className="py-10 text-sm text-charcoal/50">{failed ?? "Drawing…"}</p>
         )}
       </div>
       <p className="mt-3 text-center text-[11px] text-charcoal/50">
-        Sample sale, drawn dot for dot as the {paper === "80mm" ? "80" : "58"} mm printer receives it.
+        Sample sale, drawn dot for dot as the{" "}
+        {paper === "80mm" ? "80" : paper === "70mm" || paper === "72mm" ? "70" : "58"} mm printer receives
+        it.
       </p>
     </aside>
   );

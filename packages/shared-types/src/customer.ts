@@ -187,4 +187,6 @@ export interface PaymentResult {
 export interface LedgerAdjustment {
   amount_cents: number;
   note: string;
+  /** ISO datetime for a forgotten prior-day credit. Omit to post at the current time. */
+  effective_at?: string | null;
 }

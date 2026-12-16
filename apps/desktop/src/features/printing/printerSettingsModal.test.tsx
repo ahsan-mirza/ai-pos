@@ -65,6 +65,7 @@ function settings(patch: Partial<PrinterSettings> = {}): PrinterSettings {
     transport: "windows",
     address: "Epson TM-T20",
     paper_dots: 576,
+    print_mode: "raster",
     drawer_kick: true,
     auto_print: true,
     copies: 1,
@@ -266,6 +267,8 @@ describe("Windows printer dropdown", () => {
     expect(controlDisabled(denied, "Print test receipt")).toBe(true);
     expect(printableDots("80 mm")).toBe(PAPER_DOTS["80mm"]);
     expect(printableDots("58 mm")).toBe(384);
+    expect(printableDots("70 mm")).toBe(PAPER_DOTS["70mm"]);
+    expect(printableDots("72 mm")).toBe(PAPER_DOTS["70mm"]);
     expect(testReceiptPrompt("Front")).toContain("does not create a sale");
     expect(testReceiptPrompt("Front")).toContain("cash drawer");
     expect(controlDisabled(denied, "Save")).toBe(true);
@@ -388,6 +391,7 @@ describe("Windows printer dropdown", () => {
       saved_port: toshiba.port,
       drawer_pin: 1,
       paper_dots: 576,
+    print_mode: "raster",
     });
     const html = modal(draft, [toshiba, pdf]);
     const notice = candidateMessage(toshiba);

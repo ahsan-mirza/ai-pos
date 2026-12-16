@@ -183,6 +183,19 @@ def credit_hold(
     return customer_service.customer_detail(db, customer.id)
 
 
-@router.post("/{customer_id}/adjustments", response_model=CustomerOut, status_code=201, dependencies=[CreditModule])
-def adjust_balance(customer_id: uuid.UUID, payload: LedgerAdjustment, db: Db, principal: CanManage) -> CustomerOut:
-    return customer_service.adjust_balance(db, customer_id, payload, _user_id(principal))
+@router.post("/{customer_id}/adjustments", response_model=CustomerOut, status_code=201)
+def adjust_balance(
+    customer_id: uuid.UUID,
+    payload: LedgerAdjustment,
+    db: Db,
+    principal: CanManage,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> CustomerOut:
+    """Manual ledger change for cashiers who forgot a prior credit sale. customers:manage only."""
+    return customer_service.adjust_balance(
+        db,
+        customer_id,
+        payload,
+        _user_id(principal),
+        max_age_days=settings.sale_max_age_days,
+    )

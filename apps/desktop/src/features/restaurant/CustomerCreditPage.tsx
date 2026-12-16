@@ -4,6 +4,7 @@ import {
   type Customer,
   type CustomerStatement,
   type ExpenseSupplier,
+  type LedgerAdjustment,
   type PayablesSummary,
   type PaymentResult,
 } from "@ai-pos/shared-types";
@@ -25,6 +26,7 @@ import {
   settlementReceipt,
   type SettlementDraft,
 } from "./balanceSettlement";
+import { AddPriorCreditModal, priorCreditEffectiveAt, type PriorCreditDraft } from "./AddPriorCreditModal";
 import { ClearBalanceModal } from "./ClearBalanceModal";
 import { CustomerFormModal, SupplierFormModal } from "./DirectoryForms";
 import { clearPendingCustomer, pendingCustomerId } from "./pendingCustomer";
@@ -96,6 +98,7 @@ export function CustomersPage() {
   const [selected, setSelected] = useState<Customer | null>(null);
   const [statement, setStatement] = useState<CustomerStatement | null>(null);
   const [settleOpen, setSettleOpen] = useState(false);
+  const [priorCreditOpen, setPriorCreditOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [statementSend, setStatementSend] = useState<{ queued: number; skipped: number } | null>(null);
@@ -210,11 +213,39 @@ export function CustomersPage() {
     setSelected(customer);
     setStatement(null);
     setSettleOpen(false);
+    setPriorCreditOpen(false);
     setNotice(null);
     try {
       setStatement(await readStatement(customer.id));
     } catch (caught) {
       setCustomerError(problem(caught, "The statement could not be loaded."));
+    }
+  }
+
+  async function addPriorCredit(draft: PriorCreditDraft) {
+    if (!selected || !statement || busy) return;
+    setBusy(true);
+    setNotice(null);
+    const moneyCurrency = statement.currency || currency;
+    const body: LedgerAdjustment = {
+      amount_cents: draft.amountCents,
+      note: draft.note,
+      effective_at: priorCreditEffectiveAt(draft.creditDate),
+    };
+    try {
+      const updated = await retailCall<Customer>("POST", `/api/v1/customers/${selected.id}/adjustments`, body);
+      const remote = await readStatement(selected.id);
+      setStatement(remote);
+      setSelected(updated);
+      setCustomers((rows) => rows?.map((row) => (row.id === updated.id ? updated : row)) ?? rows);
+      setPriorCreditOpen(false);
+      setNotice(
+        `Added ${formatMoney(draft.amountCents, moneyCurrency)} prior credit dated ${draft.creditDate} on the ledger.`,
+      );
+    } catch (caught) {
+      setNotice(problem(caught, "Prior credit could not be saved."));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -369,7 +400,13 @@ export function CustomersPage() {
         notice={notice}
         onClearBalance={() => {
           setNotice(null);
+          setPriorCreditOpen(false);
           setSettleOpen(true);
+        }}
+        onAddPriorCredit={() => {
+          setNotice(null);
+          setSettleOpen(false);
+          setPriorCreditOpen(true);
         }}
       />
     ) : null;
@@ -543,6 +580,16 @@ export function CustomersPage() {
           error={notice}
           onClose={() => setSettleOpen(false)}
           onSubmit={(draft) => void clearBalance(draft)}
+        />
+      ) : null}
+      {priorCreditOpen && selected ? (
+        <AddPriorCreditModal
+          customer={selected}
+          currency={statementCurrency}
+          busy={busy}
+          error={notice}
+          onClose={() => setPriorCreditOpen(false)}
+          onSubmit={(draft) => void addPriorCredit(draft)}
         />
       ) : null}
     </PageFrame>

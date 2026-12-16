@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { paperLabel } from "./settingsPreview";
 
 /** Sample slip for Printer & Drawer only. Checkout must not mount this panel. */
-export function ReceiptPreviewPanel({ doc, width }: { doc: ReceiptDoc; width: 384 | 576 }) {
+export function ReceiptPreviewPanel({ doc, width }: { doc: ReceiptDoc; width: 384 | 512 | 576 }) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);

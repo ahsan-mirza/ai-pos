@@ -269,7 +269,7 @@ describe("receipt", () => {
     for (const x of [0, 9]) pixels.set([0, 0, 0, 255], x * 4);
     expect(packBits(pixels, width, 1)).toEqual([0b10000000, 0b01000000]);
     const fringe = new Uint8ClampedArray(4);
-    fringe.set([180, 180, 180, 255], 0);
+    fringe.set([179, 179, 179, 255], 0);
     expect(packBits(fringe, 1, 1, INK_THRESHOLD)).toEqual([0b10000000]);
     const paper = new Uint8ClampedArray([250, 250, 250, 255]);
     expect(packBits(paper, 1, 1, INK_THRESHOLD)).toEqual([0]);

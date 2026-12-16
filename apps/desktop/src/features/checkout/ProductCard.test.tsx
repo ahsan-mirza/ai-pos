@@ -97,20 +97,19 @@ describe("restaurant and cafe CatalogTile", () => {
     memory.clear();
   });
 
-  it("keeps Info on the photo and a solid Add control so the card stays narrow", () => {
+  it("keeps Info on the photo and a solid Add control on a compact fluid card", () => {
     const html = show(dish());
     expect(html).toContain('data-catalog-tile="menu"');
     expect(html).toContain('data-menu-photo="thumb"');
     expect(html).toContain('data-menu-actions="add"');
-    expect(html).toContain('data-menu-card-width="fixed"');
-    expect(html).toContain("max-w-[18.5rem]");
+    expect(html).toContain('data-menu-card-width="fluid"');
     expect(html).toContain('aria-label="Details for Daal Channa"');
     expect(html).toContain('aria-label="Add Daal Channa"');
     expect(html.indexOf('aria-label="Details for Daal Channa"')).toBeLessThan(html.indexOf('aria-label="Add Daal Channa"'));
-    expect(html).toContain("absolute end-1.5 top-1.5");
-    expect(html).toContain("h-[6.75rem] w-[6.75rem]");
-    expect(html).toContain("rounded-[1.25rem]");
-    expect(html).toContain("h-12 w-12");
+    expect(html).toContain("absolute end-1 top-1");
+    expect(html).toContain("h-[4.75rem] w-[4.75rem]");
+    expect(html).toContain("rounded-xl");
+    expect(html).toContain("h-10 w-10");
   });
 
   it("shows a single price for one-price dishes", () => {
@@ -119,7 +118,7 @@ describe("restaurant and cafe CatalogTile", () => {
     expect(html).toContain("Main Dish");
     expect(html).not.toContain("From AED");
     expect(html).toContain("5.00");
-    expect(html).toContain("rounded-2xl bg-primary/10");
+    expect(html).toContain("rounded-lg bg-primary/10");
   });
 
   it("shows the lowest portion price for multi-portion dishes without From", () => {

@@ -298,14 +298,18 @@ export function receiptOps(doc: ReceiptDoc): ReceiptOp[] {
   return ops;
 }
 
-/** Font A columns: 32 across 58 mm (384 dots), 48 across 80 mm (576 dots). */
-export function textColumns(paperDots: number): 32 | 48 {
+/**
+ * Font A columns at 12 dots per character:
+ * 32 across 58 mm (384), 42 across 70/72 mm (512), 48 across 80 mm (576).
+ */
+export function textColumns(paperDots: number): 32 | 42 | 48 {
+  if (paperDots === 512 || paperDots === 544) return 42;
   return paperDots <= 384 ? 32 : 48;
 }
 
 /** A monospaced slip for text-only Windows drivers, which drop pictures and still report success. */
 export function receiptPlainText(doc: ReceiptDoc, columns = 48): string {
-  const width = textColumns(columns <= 36 ? 384 : 576);
+  const width = columns === 42 ? columns : textColumns(columns <= 36 ? 384 : 576);
   const clip = (value: string) => {
     const text = value.replace(/\s+/g, " ").trim();
     return text.length <= width ? text : text.slice(0, width);
@@ -339,10 +343,10 @@ function formatIssued(value: Date): string {
 }
 
 /**
- * Luminance below this becomes a black dot. Antialiased strokes sit around 180–210;
- * a lower cut drops those pixels and the printed letters break apart.
+ * Luminance below this becomes a black dot (`alpha < 128` stays white).
+ * 180 keeps logos and inverted bars sharp for GS v 0 without dither washout.
  */
-export const INK_THRESHOLD = 208;
+export const INK_THRESHOLD = 180;
 
 /** Drops blank rows outside a 10-dot margin. Ink rows are kept, including the first and last. */
 export function trimVerticalMargin(

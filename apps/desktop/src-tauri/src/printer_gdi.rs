@@ -7,9 +7,27 @@
 
 use crate::printer_discovery::{self, RENDER_FAILED, TRANSMIT_FAILED};
 
-/// Packed 1-bit rows are 203 dots per inch. 384 dots is 58 mm paper and 576 dots is 80 mm paper.
+/// Packed 1-bit rows are 203 dots per inch.
+/// 384 → 58 mm, 512 (and legacy 544) → 70 mm, 576 → 80 mm.
+pub fn paper_width_tenths_mm(width_dots: u32) -> i16 {
+    match width_dots {
+        0..=384 => 580,
+        512 | 544 => 700,
+        _ => 800,
+    }
+}
+
+/// Canonical printable dots for GDI roll sizing. Legacy 544 maps to 512.
+pub fn roll_paper_dots(paper_dots: u32) -> u32 {
+    match paper_dots {
+        0..=384 => 384,
+        512 | 544 => 512,
+        _ => 576,
+    }
+}
+
 pub fn paper_size_tenths(width_dots: u32, height_dots: u32) -> (i16, i16) {
-    let width = if width_dots <= 384 { 580 } else { 800 };
+    let width = paper_width_tenths_mm(width_dots);
     // Content plus one line. A page shorter than the roll is wide is rotated and prints blank,
     // so a short slip is at least 10 mm longer than the paper is wide.
     let content = (height_dots.max(1) as i64 + i64::from(LINE_GAP)) * 254 / 203;
@@ -125,7 +143,7 @@ pub const LINE_GAP: u32 = 10;
 
 /// Paper for one band, in tenths of a millimetre, with no extra tail. A tail is a white cut through the next line.
 pub fn band_paper_tenths(width_dots: u32, height_dots: u32) -> (i16, i16) {
-    let width = if width_dots <= 384 { 580 } else { 800 };
+    let width = paper_width_tenths_mm(width_dots);
     let length = ((height_dots.max(1) as i64) * 254 / 203).clamp(1, 32_000);
     (width, length as i16)
 }
@@ -135,7 +153,7 @@ pub fn band_paper_tenths(width_dots: u32, height_dots: u32) -> (i16, i16) {
 /// as the whole receipt keeps only its bottom.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn feed_rows(width_dots: u32) -> u32 {
-    let width_tenths: i64 = if width_dots <= 384 { 580 } else { 800 };
+    let width_tenths: i64 = i64::from(paper_width_tenths_mm(width_dots));
     let minimum = width_tenths + 100;
     let mut rows = ((minimum * 203) / 254).max(1) as u32;
     while i64::from(band_paper_tenths(width_dots, rows).1) < minimum {
@@ -155,9 +173,9 @@ pub const SIDE_INSET: i32 = 36;
 
 /// Device pixels the selected roll should occupy.
 /// A page about the same width as the roll is filled. A letter page keeps the physical roll
-/// (576 dots at 203 dpi for 80 mm, 384 for 58 mm) so the slip is not a narrow column and is not stretched off the paper.
+/// so the slip is not a narrow column and is not stretched off the paper.
 pub fn roll_span_px(paper_dots: u32, reported_page_px: i32, dpi: i32) -> i32 {
-    let paper: i64 = if paper_dots <= 384 { 384 } else { 576 };
+    let paper = i64::from(roll_paper_dots(paper_dots));
     let dpi = if dpi <= 0 { 203 } else { dpi };
     let roll = ((paper * i64::from(dpi) + 101) / 203).max(1) as i32;
     let reported = reported_page_px.max(0);
@@ -187,8 +205,12 @@ pub fn text_band_origin(page_h: i32, line_count: i32, line_h: i32) -> i32 {
 
 /// Page height in 203 dpi dots: one character cell per line, plus 10 dots above and below.
 pub fn slip_page_dots(line_count: u32, paper_dots: u32) -> u32 {
-    let paper = if paper_dots <= 384 { 384 } else { 576 };
-    let columns = if paper <= 384 { 32 } else { 48 };
+    let paper = roll_paper_dots(paper_dots);
+    let columns = match paper {
+        384 => 32,
+        512 => 42,
+        _ => 48,
+    };
     let char_w = ((paper - 20) / columns).max(1);
     let char_h = (char_w * 5 / 3).clamp(8, 48) as u32;
     line_count
@@ -1550,7 +1572,7 @@ pub fn print_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> R
                 GetLastError()
             ));
         }
-        let paper = if paper_dots <= 384 { 384 } else { 576 };
+        let paper = roll_paper_dots(paper_dots);
         let height_dots = slip_page_dots(lines.len() as u32, paper);
         let devmode = prepare_devmode(handle, printer.as_ptr(), paper, height_dots, true);
         let devmode_ptr = devmode
@@ -1600,7 +1622,11 @@ pub fn print_gdi_text(name: &str, text: &str, copies: u32, paper_dots: u32) -> R
             let dpi_x = GetDeviceCaps(hdc, LOGPIXELSX as i32).max(96);
             let reported = GetDeviceCaps(hdc, HORZRES as i32);
             let span = roll_span_px(paper, reported, dpi_x);
-            let columns = if paper <= 384 { 32 } else { 48 };
+            let columns = match paper {
+                384 => 32,
+                512 => 42,
+                _ => 48,
+            };
             let mut char_w = fitted_char_px(span, columns);
             let mut char_h = (char_w * 5 / 3).clamp(8, 48);
             let mut font = CreateFontW(
@@ -1785,7 +1811,15 @@ mod tests {
     #[test]
     fn custom_roll_size_uses_full_receipt_height() {
         assert_eq!(paper_size_tenths(384, 400).0, 580);
+        assert_eq!(paper_size_tenths(512, 800).0, 700);
+        assert_eq!(paper_size_tenths(544, 800).0, 700);
         assert_eq!(paper_size_tenths(576, 800).0, 800);
+        assert_eq!(band_paper_tenths(512, 900).0, 700);
+        assert_eq!(band_paper_tenths(544, 900).0, 700);
+        assert_eq!(roll_paper_dots(512), 512);
+        assert_eq!(roll_paper_dots(544), 512);
+        assert_eq!(roll_span_px(512, 0, 203), 512);
+        assert_eq!(roll_span_px(544, 0, 203), 512);
         let eighty = placed_destination(640, 2_000, 576, 800, 203);
         let fifty = placed_destination(420, 2_000, 384, 800, 203);
         assert!(eighty.2 > fifty.2);

@@ -44,7 +44,7 @@ export function ReceiptHardwareCard({
   refreshToken?: number;
   initialProbe?: PrinterProbe | null;
   initialQueues?: InstalledPrinter[];
-  initialPaperDots?: 384 | 576;
+  initialPaperDots?: 384 | 512 | 576;
   canConfigure?: boolean;
   canManageReceiptLanguage?: boolean;
 }) {
@@ -57,7 +57,7 @@ export function ReceiptHardwareCard({
   const [confirmKick, setConfirmKick] = useState(false);
   const [busy, setBusy] = useState(false);
   const [languageBusy, setLanguageBusy] = useState(false);
-  const [paperDots, setPaperDots] = useState<384 | 576>(layoutWidth(initialPaperDots));
+  const [paperDots, setPaperDots] = useState<384 | 512 | 576>(layoutWidth(initialPaperDots ?? 576));
   const [stored, setStored] = useState<PrinterSettings | null>(null);
   const [previewKey, setPreviewKey] = useState(0);
   void _sample;
@@ -77,7 +77,11 @@ export function ReceiptHardwareCard({
     void printerSettings()
       .then((loaded) => {
         setStored(loaded);
-        if (loaded.paper_dots === 384 || loaded.paper_dots === 576) setPaperDots(loaded.paper_dots);
+        if (loaded.paper_dots === 384 || loaded.paper_dots === 512 || loaded.paper_dots === 576) {
+          setPaperDots(loaded.paper_dots);
+        } else if (loaded.paper_dots === 544) {
+          setPaperDots(512);
+        }
       })
       .catch(() => undefined);
   }, [desktop, refreshToken]);
@@ -128,14 +132,15 @@ export function ReceiptHardwareCard({
                   ? "Cash drawer kicks are turned off for this register."
                   : "";
 
-  const choosePaper = async (dots: 384 | 576) => {
-    setPaperDots(dots);
+  const choosePaper = async (dots: 384 | 512 | 576) => {
+    const width = layoutWidth(dots);
+    setPaperDots(width);
     setPreviewKey((key) => key + 1);
     if (!desktop || !canConfigure || !stored) return;
     try {
-      const saved = await savePrinterSettings({ ...stored, paper_dots: dots });
+      const saved = await savePrinterSettings({ ...stored, paper_dots: width });
       setStored(saved);
-      setNotice(`Paper width saved at ${paperLabel(dots)}. The preview uses that layout. Nothing was printed.`);
+      setNotice(`Paper width saved at ${paperLabel(width)}. The preview uses that layout. Nothing was printed.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     }
@@ -339,7 +344,7 @@ export function ReceiptHardwareCard({
             <p className="text-sm text-zinc-500">Previous configured printer: {probe.previousAddress}</p>
           ) : null}
           <div className="flex flex-wrap gap-2" role="group" aria-label="Paper width">
-            {([576, 384] as const).map((dots) => (
+            {([576, 512, 384] as const).map((dots) => (
               <button
                 key={dots}
                 type="button"

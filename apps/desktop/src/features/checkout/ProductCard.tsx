@@ -110,13 +110,13 @@ export function CatalogTile({
   if (variant === "menu") {
     return (
       <li
-        className={`group flex h-auto min-h-0 w-full max-w-[18.5rem] min-w-0 items-stretch gap-3 overflow-hidden rounded-[1.25rem] border p-3 shadow-sm transition-colors ${frame} ${disabled ? "opacity-50" : ""}`}
+        className={`group flex h-auto min-h-0 w-full min-w-0 items-stretch gap-2 overflow-hidden rounded-xl border p-2 shadow-sm transition-colors ${frame} ${disabled ? "opacity-50" : ""}`}
         data-catalog-tile="menu"
-        data-menu-card-width="fixed"
+        data-menu-card-width="fluid"
       >
         <div
           data-menu-photo="thumb"
-          className={`relative h-[6.75rem] w-[6.75rem] shrink-0 overflow-hidden rounded-[1rem] bg-zinc-100 dark:bg-zinc-900 ${imageDimmed ? "opacity-60" : ""}`}
+          className={`relative h-[4.75rem] w-[4.75rem] shrink-0 overflow-hidden rounded-lg bg-zinc-100 dark:bg-zinc-900 ${imageDimmed ? "opacity-60" : ""}`}
         >
           <button
             type="button"
@@ -137,9 +137,9 @@ export function CatalogTile({
               event.stopPropagation();
               onInfo?.();
             }}
-            className="absolute end-1.5 top-1.5 z-[2] box-border inline-flex h-9 w-9 items-center justify-center rounded-full border border-zinc-200/90 bg-white/95 text-zinc-500 shadow-sm transition-colors hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-300"
+            className="absolute end-1 top-1 z-[2] box-border inline-flex h-7 w-7 items-center justify-center rounded-full border border-zinc-200/90 bg-white/95 text-zinc-500 shadow-sm transition-colors hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-300"
           >
-            <Info className="h-4 w-4" aria-hidden="true" />
+            <Info className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
 
@@ -147,20 +147,20 @@ export function CatalogTile({
           type="button"
           disabled={disabled}
           onClick={onSelect}
-          className={`${selectClass} flex min-h-0 min-w-0 flex-1 flex-col items-start justify-center gap-1 py-0.5`}
+          className={`${selectClass} flex min-h-0 min-w-0 flex-1 flex-col items-start justify-center gap-0.5 py-0`}
         >
-          <span title={title} className={`min-w-0 truncate text-[1.0625rem] font-bold leading-6 tracking-tight ${titleClass}`}>
+          <span title={title} className={`min-w-0 truncate text-sm font-bold leading-5 tracking-tight ${titleClass}`}>
             {title}
           </span>
           {menuKind ? (
-            <span className="flex min-w-0 max-w-full items-center gap-1.5">
-              <UtensilsCrossed className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
-              <span className="min-w-0 truncate text-[0.8125rem] font-medium text-zinc-500 dark:text-zinc-400">{menuKind}</span>
-              {marker ? <span className="flex h-5 shrink-0 items-center">{marker}</span> : null}
+            <span className="flex min-w-0 max-w-full items-center gap-1">
+              <UtensilsCrossed className="h-3 w-3 shrink-0 text-zinc-400" aria-hidden="true" />
+              <span className="min-w-0 truncate text-[0.75rem] font-medium text-zinc-500 dark:text-zinc-400">{menuKind}</span>
+              {marker ? <span className="flex h-4 shrink-0 items-center">{marker}</span> : null}
             </span>
           ) : null}
           {(badge || footnote) && (
-            <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+            <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
               {badge ? (
                 <motion.span
                   className="inline-flex max-w-full"
@@ -171,18 +171,18 @@ export function CatalogTile({
                   {badge}
                 </motion.span>
               ) : null}
-              {footnote ? <span className="min-w-0 truncate text-[0.6875rem] leading-4 text-zinc-500 dark:text-white/50">{footnote}</span> : null}
+              {footnote ? <span className="min-w-0 truncate text-[0.625rem] leading-3 text-zinc-500 dark:text-white/50">{footnote}</span> : null}
             </span>
           )}
-          <span className="mt-auto inline-flex max-w-full min-w-0 items-baseline gap-1.5 rounded-2xl bg-primary/10 px-2.5 py-1.5">
+          <span className="mt-auto inline-flex max-w-full min-w-0 items-baseline gap-1 rounded-lg bg-primary/10 px-2 py-1">
             {priceNote ? (
-              <span className="whitespace-nowrap text-[0.75rem] tabular-nums leading-4 text-zinc-500 line-through dark:text-white/40">{priceNote}</span>
+              <span className="whitespace-nowrap text-[0.6875rem] tabular-nums leading-3 text-zinc-500 line-through dark:text-white/40">{priceNote}</span>
             ) : null}
-            <span className="inline-flex min-w-0 max-w-full items-baseline overflow-hidden">{price}</span>
+            <span className="inline-flex min-w-0 max-w-full items-baseline overflow-hidden text-sm">{price}</span>
           </span>
         </button>
 
-        <div className="flex shrink-0 flex-col items-center justify-end self-stretch pb-0.5" data-menu-actions="add">
+        <div className="flex shrink-0 flex-col items-center justify-end self-stretch pb-0" data-menu-actions="add">
           <button
             type="button"
             disabled={disabled}
@@ -192,9 +192,9 @@ export function CatalogTile({
               event.stopPropagation();
               onSelect();
             }}
-            className="box-border inline-flex h-12 w-12 items-center justify-center rounded-full bg-primary text-white shadow-md shadow-primary/30 transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:ring-offset-2 disabled:opacity-40"
+            className="box-border inline-flex h-10 w-10 items-center justify-center rounded-full bg-primary text-white shadow-md shadow-primary/30 transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:ring-offset-2 disabled:opacity-40"
           >
-            <Plus className="h-6 w-6" strokeWidth={2.75} aria-hidden="true" />
+            <Plus className="h-5 w-5" strokeWidth={2.75} aria-hidden="true" />
           </button>
         </div>
       </li>

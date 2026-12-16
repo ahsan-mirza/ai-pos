@@ -307,6 +307,8 @@ class CreditHoldWrite(ApiModel):
 class LedgerAdjustment(ApiModel):
     amount_cents: int = Field(ge=-10_000_000_000, le=10_000_000_000)
     note: str = Field(min_length=3, max_length=255)
+    # Books the row on that day so a forgotten prior credit sorts correctly on the statement.
+    effective_at: datetime | None = None
 
     @field_validator("amount_cents")
     @classmethod

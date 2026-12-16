@@ -19,17 +19,16 @@ export function CatalogSkeleton({
         {Array.from({ length: 8 }, (_, index) => (
           <li
             key={index}
-            className="flex h-auto w-full max-w-[18.5rem] min-w-0 items-stretch gap-3 overflow-hidden rounded-[1.25rem] border border-zinc-200 bg-white p-3 shadow-sm dark:border-zinc-800 dark:bg-zinc-800/40"
+            className="flex h-auto w-full min-w-0 items-stretch gap-2 overflow-hidden rounded-xl border border-zinc-200 bg-white p-2 shadow-sm dark:border-zinc-800 dark:bg-zinc-800/40"
           >
-            <span className="block h-[6.25rem] w-[6.25rem] shrink-0 animate-pulse rounded-[1rem] bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
-            <span className="flex min-w-0 flex-1 flex-col justify-center gap-1.5 py-0.5">
-              <span className="block h-4 w-3/4 animate-pulse rounded bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
-              <span className="block h-3 w-1/2 animate-pulse rounded bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
-              <span className="mt-auto block h-8 w-24 animate-pulse rounded-2xl bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
+            <span className="block h-[4.75rem] w-[4.75rem] shrink-0 animate-pulse rounded-lg bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
+            <span className="flex min-w-0 flex-1 flex-col justify-center gap-1 py-0">
+              <span className="block h-3.5 w-3/4 animate-pulse rounded bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
+              <span className="block h-2.5 w-1/2 animate-pulse rounded bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
+              <span className="mt-auto block h-6 w-20 animate-pulse rounded-lg bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
             </span>
-            <span className="flex w-10 shrink-0 flex-col justify-between gap-2">
-              <span className="h-10 w-10 animate-pulse rounded-[0.75rem] bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
-              <span className="h-10 w-10 animate-pulse rounded-[0.75rem] bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
+            <span className="flex shrink-0 flex-col justify-end">
+              <span className="h-10 w-10 animate-pulse rounded-full bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
             </span>
           </li>
         ))}

@@ -269,9 +269,11 @@ export function connectionMessage(
   return probe.reachError || QUEUE_CLOSED;
 }
 
-/** ESC/POS 80 mm rolls use 576 printable dots at 203 dpi. 58 mm rolls use 384. A Windows driver DPI is not this width. */
-export function printableDots(paper: "58 mm" | "80 mm"): 384 | 576 {
-  return paper === "58 mm" ? 384 : 576;
+/** ESC/POS printable dots at 203 dpi. A Windows driver DPI is not this width. */
+export function printableDots(paper: "58 mm" | "70 mm" | "72 mm" | "80 mm"): 384 | 512 | 576 {
+  if (paper === "58 mm") return 384;
+  if (paper === "70 mm" || paper === "72 mm") return 512;
+  return 576;
 }
 
 export function testReceiptPrompt(printer: string): string {

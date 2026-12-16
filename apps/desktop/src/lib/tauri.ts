@@ -569,7 +569,9 @@ export function nextDocumentNumber(docType: "INV" | "CN" | "Z"): Promise<string 
 export interface PrinterSettings {
   transport: "none" | "tcp" | "windows" | "serial" | "ble";
   address: string;
-  paper_dots: 384 | 576;
+  paper_dots: 384 | 512 | 576;
+  /** Visual GS v 0 raster (default) or plain-text ESC/POS fallback. */
+  print_mode?: "raster" | "text";
   drawer_kick: boolean;
   auto_print: boolean;
   copies: number;

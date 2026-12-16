@@ -123,8 +123,12 @@ describe("register settings receipt preview", () => {
     expect(text).toContain("100000000000003");
     expect(layoutWidth(384)).toBe(384);
     expect(layoutWidth(576)).toBe(576);
+    expect(layoutWidth(512)).toBe(512);
+    expect(layoutWidth(544)).toBe(512);
     expect(paperLabel(384)).toBe("58 mm");
     expect(paperLabel(576)).toBe("80 mm");
+    expect(paperLabel(512)).toBe("70 mm");
+    expect(paperLabel(544)).toBe("70 mm");
   });
 
   it("guides a candidate without activating an unsupported printer", () => {

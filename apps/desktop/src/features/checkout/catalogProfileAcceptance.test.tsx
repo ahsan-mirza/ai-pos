@@ -253,14 +253,13 @@ describe("shared catalogue card by business profile", () => {
     expect(restaurant).toContain("18.00");
     expect(restaurant).toContain('data-menu-photo="thumb"');
     expect(restaurant).toContain('data-menu-actions="add"');
-    expect(restaurant).toContain('data-menu-card-width="fixed"');
-    expect(restaurant).toContain("max-w-[18.5rem]");
-    expect(restaurant).toContain("h-[6.75rem] w-[6.75rem]");
-    expect(restaurant).toContain("rounded-[1.25rem]");
+    expect(restaurant).toContain('data-menu-card-width="fluid"');
+    expect(restaurant).toContain("h-[4.75rem] w-[4.75rem]");
+    expect(restaurant).toContain("rounded-xl");
     expect(restaurant).toContain('aria-label="Add O810 Grill"');
     expect(restaurant).toContain('aria-label="Details for O810 Grill"');
     expect(restaurant.indexOf('aria-label="Details for O810 Grill"')).toBeLessThan(restaurant.indexOf('aria-label="Add O810 Grill"'));
-    expect(restaurant).toContain("absolute end-1.5 top-1.5");
+    expect(restaurant).toContain("absolute end-1 top-1");
     expect(restaurant).not.toContain("Branch stock");
     expect(restaurant).not.toContain("Find in other branches");
     expect(restaurant).not.toContain("--pos-product-footer-height");
@@ -288,7 +287,7 @@ describe("shared catalogue card by business profile", () => {
     expect(priced).not.toContain("15.00");
   });
 
-  it("keeps the catalogue grid in rem and the card from stretching to the pane", () => {
+  it("keeps retail grid tracks and packs menu cards three-across with flex", () => {
     const grid = catalogueLayoutClass("grid");
     expect(grid).toContain("13.125rem");
     expect(grid).toContain("0.875rem");
@@ -296,11 +295,11 @@ describe("shared catalogue card by business profile", () => {
     expect(grid).toContain("h-auto");
     expect(grid).not.toMatch(/\d+px/);
     const menuGrid = catalogueLayoutClass("grid", { menu: true });
-    expect(menuGrid).toContain("18.5rem");
-    expect(menuGrid).toContain("0.875rem");
+    expect(menuGrid).toContain("flex-wrap");
+    expect(menuGrid).toContain("gap-2.5");
     expect(menuGrid).toContain("content-start");
-    expect(menuGrid).toContain("justify-items-start");
-    expect(menuGrid).toContain("max-w-[18.5rem]");
+    expect(menuGrid).toContain("lg:[&>li]:basis-[calc((100%-1.25rem)/3)]");
+    expect(menuGrid).toContain("sm:[&>li]:basis-[calc((100%-0.625rem)/2)]");
     expect(menuGrid).not.toContain(",1fr)");
     const card = show("grocery", product());
     expect(card).toContain("overflow-hidden");

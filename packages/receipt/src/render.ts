@@ -6,11 +6,23 @@ const ARABIC_FONT = "'Noto Naskh Arabic', Tahoma, sans-serif";
 const PADDING = 36;
 const PAD_Y = 10;
 
-/** Printable dots across the paper: 576 for 80 mm, 384 for 58 mm. */
-export const PAPER_DOTS = { "80mm": 576, "58mm": 384 } as const;
+/**
+ * Printable dots across the paper at 203 dpi.
+ * 58 mm → 384, 70/72 mm → 512, 80 mm → 576.
+ * Exact mid-width selections keep 512. Arbitrary values still map as before (≤384 → 58 mm, else → 80 mm).
+ */
+export const PAPER_DOTS = {
+  "80mm": 576,
+  "72mm": 512,
+  "70mm": 512,
+  "58mm": 384,
+} as const;
 
-/** 58 mm stays 384 dots. Every wider selection, including 80 mm, is 576 dots. */
-export function paperDots(width: number): 384 | 576 {
+export type PaperDots = 384 | 512 | 576;
+
+/** Exact 70/72 mm (including legacy saved 544) stay mid-width. Existing 58/80 mapping is unchanged. */
+export function paperDots(width: number): PaperDots {
+  if (width === 512 || width === 544 || width === PAPER_DOTS["70mm"]) return PAPER_DOTS["70mm"];
   return width <= PAPER_DOTS["58mm"] ? PAPER_DOTS["58mm"] : PAPER_DOTS["80mm"];
 }
 
