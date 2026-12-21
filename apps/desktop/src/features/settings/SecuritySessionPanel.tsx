@@ -48,8 +48,8 @@ import {
   SettingsFormGrid,
   SettingsOwnershipBadge,
   SettingsStatus,
-  SettingsSwitch,
   SettingsTextInput,
+  SettingsToggleField,
 } from "./settingsUi";
 
 function PolicyRow({
@@ -66,17 +66,13 @@ function PolicyRow({
   children?: ReactNode;
 }) {
   return (
-    <div className="rounded-xl border border-zinc-100 bg-zinc-50 px-3 py-2.5">
-      <div className="flex min-w-0 items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-zinc-900">{label}</p>
-          {hint ? <p className="mt-0.5 text-[0.6875rem] leading-snug text-zinc-500">{hint}</p> : null}
-          {unavailable ? (
-            <p className="mt-0.5 text-[0.6875rem] font-semibold text-amber-800">Unavailable on this register</p>
-          ) : null}
-        </div>
-        <SettingsSwitch label={label} checked={checked} disabled onChange={() => undefined} />
-      </div>
+    <div className="min-w-0">
+      <SettingsToggleField
+        label={label}
+        checked={checked}
+        disabled
+        hint={unavailable ? "Unavailable on this register" : hint}
+      />
       {children && checked ? <div className="mt-3 border-t border-zinc-100 pt-3">{children}</div> : null}
     </div>
   );
@@ -667,12 +663,13 @@ export function SecuritySessionPanel({
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
+                aria-label="Refresh"
+                title="Refresh"
                 disabled={offline || eventsState === "loading" || !canAudit}
                 onClick={() => loadEvents()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${eventsState === "loading" ? "animate-spin" : ""}`} aria-hidden="true" />
-                Refresh
               </button>
               <button
                 type="button"

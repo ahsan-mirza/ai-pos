@@ -36,6 +36,9 @@ class Customer(TenantScoped, TimestampMixin, Base):
     current_balance_cents: Mapped[int] = mapped_column(Integer, default=0)
     payment_terms: Mapped[str] = mapped_column(String(16), default="DUE_ON_RECEIPT")
     address: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    state: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    country: Mapped[str | None] = mapped_column(String(120), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     # Practice customer loaded at signup; Go live deletes it.
     is_sample: Mapped[bool] = mapped_column(Boolean, default=False)

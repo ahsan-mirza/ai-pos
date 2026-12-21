@@ -570,8 +570,27 @@ def _balance_row(supplier: Supplier, totals: dict[str, int]) -> SupplierBalance:
         supplier_id=supplier.id,
         name=supplier.name,
         code=supplier.code,
+        entity_type=supplier.entity_type or "COMPANY",  # type: ignore[arg-type]
+        trading_name=supplier.trading_name,
         trn=supplier.trn,
+        vat_registered=bool(supplier.vat_registered),
         payment_terms_days=supplier.payment_terms_days or 0,
+        credit_limit_cents=supplier.credit_limit_cents or 0,
+        contact_name=supplier.contact_name,
+        contact_position=supplier.contact_position,
+        phone=supplier.phone,
+        email=supplier.email,
+        website=supplier.website,
+        address=supplier.address,
+        city=supplier.city,
+        state=supplier.state,
+        country=supplier.country,
+        category=supplier.category,
+        notes=supplier.notes,
+        is_active=supplier.is_active,
+        lead_time_days=supplier.lead_time_days or 0,
+        moq=supplier.moq or 1,
+        pack_size=supplier.pack_size or 1,
         open_bills=totals.get("open_bills", 0),
         outstanding_cents=totals.get("outstanding", 0),
         overdue_cents=totals.get("overdue", 0),
@@ -600,8 +619,58 @@ def summary(db: Session) -> PayablesSummary:
 
 def set_terms(db: Session, supplier_id: uuid.UUID, data: SupplierTerms) -> SupplierBalance:
     supplier = _supplier(db, supplier_id)
+    if "name" in data.model_fields_set and data.name:
+        clash = db.scalar(
+            select(Supplier.id).where(
+                func.lower(Supplier.name) == data.name.lower(),
+                Supplier.id != supplier.id,
+            )
+        )
+        if clash is not None:
+            raise ApiError(409, "conflict", "A supplier with this name already exists.")
+        supplier.name = data.name
     supplier.payment_terms_days = data.payment_terms_days
     supplier.trn = data.trn
+    if "entity_type" in data.model_fields_set and data.entity_type is not None:
+        supplier.entity_type = data.entity_type
+    if "trading_name" in data.model_fields_set:
+        supplier.trading_name = data.trading_name
+    if "contact_name" in data.model_fields_set:
+        supplier.contact_name = data.contact_name
+    if "contact_position" in data.model_fields_set:
+        supplier.contact_position = data.contact_position
+    if "phone" in data.model_fields_set:
+        supplier.phone = data.phone
+    if "email" in data.model_fields_set:
+        supplier.email = data.email
+    if "website" in data.model_fields_set:
+        supplier.website = data.website
+    if "address" in data.model_fields_set:
+        supplier.address = data.address
+    if "city" in data.model_fields_set:
+        supplier.city = data.city
+    if "state" in data.model_fields_set:
+        supplier.state = data.state
+    if "country" in data.model_fields_set:
+        supplier.country = data.country
+    if "category" in data.model_fields_set:
+        supplier.category = data.category
+    if "notes" in data.model_fields_set:
+        supplier.notes = data.notes
+    if "credit_limit_cents" in data.model_fields_set and data.credit_limit_cents is not None:
+        supplier.credit_limit_cents = data.credit_limit_cents
+    if "vat_registered" in data.model_fields_set and data.vat_registered is not None:
+        supplier.vat_registered = data.vat_registered
+    elif "trn" in data.model_fields_set:
+        supplier.vat_registered = bool(data.trn)
+    if "is_active" in data.model_fields_set and data.is_active is not None:
+        supplier.is_active = data.is_active
+    if "lead_time_days" in data.model_fields_set and data.lead_time_days is not None:
+        supplier.lead_time_days = data.lead_time_days
+    if "moq" in data.model_fields_set and data.moq is not None:
+        supplier.moq = data.moq
+    if "pack_size" in data.model_fields_set and data.pack_size is not None:
+        supplier.pack_size = data.pack_size
     db.commit()
     return _balance_row(supplier, _balances(db).get(supplier.id, {}))
 

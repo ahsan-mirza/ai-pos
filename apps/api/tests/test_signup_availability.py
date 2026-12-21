@@ -94,26 +94,24 @@ def _business(client: TestClient, started: dict) -> None:
     assert chosen.status_code == 200, chosen.text
 
 
-def test_email_and_phone_availability_follow_signup_normalization(signup: TestClient, monkeypatch) -> None:
-    sent: list[str] = []
-
-    def capture(*_args, **_kwargs) -> str:
-        sent.append("sent")
-        return "sent"
-
-    monkeypatch.setattr(signup_service.messaging_providers, "deliver", capture)
+def test_email_and_phone_availability_follow_signup_normalization(signup: TestClient) -> None:
     _start(signup)
-    sent.clear()
-    email = signup.post("/api/v1/signup/availability/email", json={"email": " Sara@AlNoor.ae "})
-    phone = signup.post("/api/v1/signup/availability/phone", json={"phone": "0501234567"})
+    # PENDING_OTP is not a finished registration — email and phone stay available.
+    pending_email = signup.post("/api/v1/signup/availability/email", json={"email": " Sara@AlNoor.ae "})
+    pending_phone = signup.post("/api/v1/signup/availability/phone", json={"phone": "0501234567"})
+    assert pending_email.json() == {"available": True, "code": "available"}
+    assert pending_phone.json() == {"available": True, "code": "available"}
+
+    _verified(signup, email="taken@alnoor.ae", phone="+971 50 999 0001")
+    email = signup.post("/api/v1/signup/availability/email", json={"email": " Taken@AlNoor.ae "})
+    phone = signup.post("/api/v1/signup/availability/phone", json={"phone": "0509990001"})
     fresh = signup.post("/api/v1/signup/availability/email", json={"email": "other@alnoor.ae"})
     assert email.status_code == 200, email.text
     assert email.json() == {"available": False, "code": "taken"}
     assert phone.json() == {"available": False, "code": "taken"}
     assert fresh.json() == {"available": True, "code": "available"}
     assert "Unique Person" not in email.text
-    assert "sara@" not in email.text
-    assert sent == []
+    assert "taken@" not in email.text
 
 
 def test_invalid_identifiers_are_rejected_before_a_lookup(signup: TestClient) -> None:
@@ -178,7 +176,7 @@ def test_a_stale_or_unreachable_filter_uses_the_database(signup: TestClient, mon
 
 
 def test_an_oversized_filter_does_not_answer_by_itself(signup: TestClient) -> None:
-    _start(signup, email="full@alnoor.ae", phone="+971501234002")
+    _verified(signup, email="full@alnoor.ae", phone="+971501234002")
     bloom_filter.mark_over("email")
     availability.reset_stats()
     result = signup.post("/api/v1/signup/availability/email", json={"email": "full@alnoor.ae"})
@@ -196,8 +194,9 @@ def test_registration_adds_the_identifier_to_a_healthy_filter(signup: TestClient
 
 
 def test_unique_constraints_report_the_field_when_the_precheck_misses(signup: TestClient, monkeypatch) -> None:
-    _start(signup)
-    monkeypatch.setattr(signup_service, "_existing", lambda *_args, **_kwargs: None)
+    _verified(signup, email="sara@alnoor.ae", phone="+971501234567")
+    monkeypatch.setattr(signup_service, "_blocking_signup", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(signup_service, "_discard_pending", lambda *_args, **_kwargs: None)
     duplicate = signup.post(
         "/api/v1/signup/start",
         json={"email": "sara@alnoor.ae", "phone": "+971509990000", "full_name": "Other", "password": PASSWORD},

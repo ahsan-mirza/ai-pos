@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
-from app.core.deps import Principal, authorize
+from app.core.deps import REGISTER_SCOPES, Principal, authorize
 from app.core.errors import ApiError
 from app.core.permissions import Permission
 from app.schemas.channels import (
@@ -30,7 +30,7 @@ Db = Annotated[Session, Depends(get_db)]
 AppSettings = Annotated[Settings, Depends(get_settings)]
 # Registers call these as the device on behalf of the signed-in cashier (user_id in the body).
 CanOrder = Annotated[Principal, Depends(authorize(Permission.POS_ORDERS, allow_device=True, scopes=("portal", "pos")))]
-CanManage = Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE))]
+CanManage = Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE, scopes=REGISTER_SCOPES))]
 CanReport = Annotated[Principal, Depends(authorize(Permission.PORTAL_REPORTS_READ))]
 
 

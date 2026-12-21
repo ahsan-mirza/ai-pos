@@ -31,6 +31,10 @@ export interface SupplierMoneyRow {
   code: string;
   trn: string | null;
   payment_terms_days: number;
+  contact_name?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
   open_bills: number;
   outstanding_cents: number;
   overdue_cents: number;
@@ -44,6 +48,8 @@ export interface ListedSupplier {
   code: string;
   phone: string | null;
   email: string | null;
+  address: string | null;
+  contact_name: string | null;
   trn: string | null;
   is_active: boolean;
   payment_terms_days: number | null;
@@ -99,6 +105,8 @@ export function mergeSuppliers(directory: readonly SupplierDirectoryRow[], balan
       code: row.code,
       phone: row.phone,
       email: row.email,
+      address: null,
+      contact_name: null,
       trn: null,
       is_active: row.is_active,
       payment_terms_days: null,
@@ -115,8 +123,10 @@ export function mergeSuppliers(directory: readonly SupplierDirectoryRow[], balan
       id: row.supplier_id,
       name: existing?.name ?? row.name,
       code: existing?.code ?? row.code,
-      phone: existing?.phone ?? null,
-      email: existing?.email ?? null,
+      phone: existing?.phone ?? row.phone ?? null,
+      email: existing?.email ?? row.email ?? null,
+      address: existing?.address ?? row.address ?? null,
+      contact_name: existing?.contact_name ?? row.contact_name ?? null,
       trn: row.trn,
       is_active: existing?.is_active ?? true,
       payment_terms_days: row.payment_terms_days,

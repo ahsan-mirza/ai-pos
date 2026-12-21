@@ -31,10 +31,12 @@ export function SaleHistoryHeader({
         {actions}
         <button
           type="button"
-          className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-4 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+          aria-label="Refresh"
+          title="Refresh"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
           onClick={onRefresh}
         >
-          <RefreshCw size={15} aria-hidden="true" className={refreshing ? "animate-spin" : ""} /> Refresh
+          <RefreshCw size={16} aria-hidden="true" className={refreshing ? "animate-spin" : ""} />
         </button>
         <button
           type="button"

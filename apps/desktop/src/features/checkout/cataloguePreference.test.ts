@@ -203,11 +203,12 @@ describe("catalogue presentation", () => {
     expect(catalogueLayoutClass("list")).toContain("flex-col");
     expect(catalogueLayoutClass("list")).not.toContain("auto-fill");
     expect(catalogueLayoutClass("grid", { menu: true })).toContain("flex-wrap");
-    expect(catalogueLayoutClass("grid", { menu: true })).toContain("lg:[&>li]:basis-[calc((100%-1.25rem)/3)]");
-    expect(catalogueLayoutClass("grid", { menu: true })).toContain("sm:[&>li]:basis-[calc((100%-0.625rem)/2)]");
+    expect(catalogueLayoutClass("grid", { menu: true })).toContain("[&>li]:w-max");
+    expect(catalogueLayoutClass("grid", { menu: true })).toContain("[&>li]:basis-auto");
     expect(catalogueLayoutClass("grid", { menu: true })).not.toContain(",1fr)");
-    expect(catalogueLayoutClass("list", { menu: true })).toContain("flex-wrap");
-    expect(catalogueLayoutClass("list", { menu: true })).not.toContain("flex-col");
+    expect(catalogueLayoutClass("list", { menu: true })).toContain("flex-col");
+    expect(catalogueLayoutClass("list", { menu: true })).toContain("[&>li]:w-max");
+    expect(catalogueLayoutClass("list", { menu: true })).not.toContain("flex-wrap");
   });
 
   it("shows only the sku, barcode, and category the product already has", () => {

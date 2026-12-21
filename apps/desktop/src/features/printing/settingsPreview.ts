@@ -55,6 +55,8 @@ export function settingsPreviewReceipt(identity: ReceiptIdentity, currency: stri
   const branding = {
     logo_png: identity.branding?.logo_png ?? null,
     language: identity.branding?.language ?? "store",
+    business_name: identity.branding?.business_name ?? null,
+    business_name_ar: identity.branding?.business_name_ar ?? null,
     header_text: header,
     header_text_ar: identity.branding?.header_text_ar ?? null,
     footer_text: identity.branding?.footer_text ?? null,

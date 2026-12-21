@@ -13,7 +13,8 @@ describe("settings routes", () => {
   it("opens the overview and keeps old bookmarks on the new section", () => {
     expect(settingsSection("#/settings")).toBe("overview");
     expect(settingsSection("#/settings/currency")).toBe("currency");
-    expect(settingsSection("#/settings/receipts")).toBe("connectivity");
+    expect(settingsSection("#/settings/receipts")).toBe("receipts");
+    expect(settingsSection("#/settings/receipt-layout")).toBe("receipts");
     expect(settingsSection("#/settings/hardware")).toBe("connectivity");
     expect(settingsSection("#/settings/sync")).toBe("connectivity");
     expect(settingsSection("#/settings/diagnostics")).toBe("connectivity");
@@ -26,7 +27,6 @@ describe("settings routes", () => {
 
   it("maps legacy hardware and sync hashes onto Connectivity tabs", () => {
     expect(connectivityTab("#/settings/hardware")).toBe("printer");
-    expect(connectivityTab("#/settings/receipts")).toBe("printer");
     expect(connectivityTab("#/settings/sync")).toBe("sync");
     expect(connectivityTab("#/settings/diagnostics")).toBe("data");
     expect(connectivityTab("#/settings/connectivity")).toBe("overview");
@@ -35,6 +35,7 @@ describe("settings routes", () => {
     expect(settingsLocation("hardware")).toBe("#/settings/connectivity?tab=printer");
     expect(settingsLocation("sync")).toBe("#/settings/connectivity?tab=sync");
     expect(settingsLocation("connectivity", "data")).toBe("#/settings/connectivity?tab=data");
+    expect(settingsLocation("receipts")).toBe("#/settings/receipts");
   });
 
   it("hides laundry and staff items unless that profile can use them", () => {
@@ -42,6 +43,7 @@ describe("settings routes", () => {
     expect(grocery).not.toContain("laundry-services");
     expect(grocery).not.toContain("staff");
     expect(grocery).toContain("currency");
+    expect(grocery).toContain("receipts");
     expect(grocery).toContain("connectivity");
     expect(grocery).not.toContain("hardware");
     expect(grocery).not.toContain("sync");
@@ -55,17 +57,20 @@ describe("settings routes", () => {
 
   it("searches visible labels and keeps business currency out of register settings", () => {
     const routes = visibleSettings("laundry", false);
-    expect(searchSettings(routes, "printer").map((item) => item.id)).toEqual(["connectivity"]);
+    expect(searchSettings(routes, "printer").map((item) => item.id)).toEqual(
+      expect.arrayContaining(["connectivity", "receipts"]),
+    );
     expect(searchSettings(routes, "operations").map((item) => item.id)).toContain("workflows");
     expect(routes.find((item) => item.id === "workflows")?.short).toBe("Workflows");
     expect(routes.find((item) => item.id === "workflows")?.label).toBe("Workflows & operations");
     expect(searchSettings(routes, "exchange").map((item) => item.id)).toEqual(["currency"]);
+    expect(searchSettings(routes, "receipt layout").map((item) => item.id)).toEqual(["receipts"]);
     expect(searchSettings(routes, "").length).toBe(0);
     const currency = routes.find((item) => item.id === "currency");
     expect(currency?.group).toBe("business");
     expect(currency?.scope).toBe("business");
     expect(scopeLabel("register", false)).toBe("Register-specific");
-    expect(scopeLabel("business", true)).toBe("Managed in Business Pro");
+    expect(scopeLabel("business", true)).toBe("Read-only on register");
   });
 
   it("enables save only for a different supported currency the user may change", () => {

@@ -217,7 +217,7 @@ export function IntegrationsPanel({
     <div className="flex min-w-0 flex-col gap-4" data-settings-integrations>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SettingsOwnershipBadge>
-          Managed in Business Pro. This register shows accepted connection status and does not store API secrets.
+          Connection status is shared with Business Pro. API secrets stay masked on this register.
         </SettingsOwnershipBadge>
         <SettingsStatus tone={syncTone}>{syncLabel}</SettingsStatus>
       </div>

@@ -3,7 +3,7 @@ import { CheckCircle2, Clock3, RefreshCw, Trash2, TriangleAlert, X } from "lucid
 import { useCallback, useEffect, useId, useState } from "react";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { PosButton, PosIconButton } from "../../components/shell/posControls";
-import { flushSync, listBatches, resolveBatch, type QueuedBatch } from "../../lib/tauri";
+import { flushSync, inTauri, listBatches, resolveBatch, type QueuedBatch } from "../../lib/tauri";
 import type { CashierSession } from "../auth/session";
 
 type Filter = "rejected" | "pending" | "synced";
@@ -34,12 +34,18 @@ export function SyncCenterModal({ session, onClose }: { session: CashierSession;
   const [notice, setNotice] = useState<string | null>(null);
   const manager = session.user.permissions.includes(Permission.PosShiftManage);
   const confirm = useConfirm();
+  const desktop = inTauri();
 
   const load = useCallback(() => {
+    if (!desktop) {
+      setRows([]);
+      setError(null);
+      return;
+    }
     void listBatches(filter, 100)
       .then(setRows)
-      .catch((caught: unknown) => setError(String(caught)));
-  }, [filter]);
+      .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : String(caught)));
+  }, [desktop, filter]);
   useEffect(load, [load]);
 
   useEffect(() => {
@@ -78,7 +84,8 @@ export function SyncCenterModal({ session, onClose }: { session: CashierSession;
           </div>
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || !desktop}
+            title={desktop ? "Flush the local sync queue" : "Sync runs on the desktop register shell"}
             onClick={() =>
               void act(async () => {
                 const report = await flushSync();
@@ -121,7 +128,11 @@ export function SyncCenterModal({ session, onClose }: { session: CashierSession;
         </div>
 
         <ul className="mt-4 max-h-[50vh] space-y-2 overflow-y-auto">
-          {rows.length === 0 ? (
+          {!desktop ? (
+            <li className="rounded-2xl border border-dashed border-line dark:border-zinc-800 p-6 text-center text-sm text-charcoal/60 dark:text-zinc-400">
+              The offline sync queue lives on the AxizPOS desktop register. Open the Windows app to review waiting or refused batches.
+            </li>
+          ) : rows.length === 0 ? (
             <li className="rounded-2xl border border-dashed border-line dark:border-zinc-800 p-6 text-center text-sm text-charcoal/60 dark:text-zinc-400">
               {filter === "rejected" ? "Nothing needs attention." : filter === "pending" ? "Everything has been sent." : "Nothing sent yet."}
             </li>

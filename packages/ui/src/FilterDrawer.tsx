@@ -85,7 +85,7 @@ export function TableToolbar({ search, filters = [], actions, extra, onFiltersCo
   const showFilters = filters.length > 0 || extra != null;
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <div className="flex min-w-0 flex-wrap items-end gap-2">
       {search ? (
         <label htmlFor={searchId} className="relative min-w-0 flex-1 basis-[12rem]">
           <span className="sr-only">{search.label ?? t("Search")}</span>
@@ -133,7 +133,7 @@ export function TableToolbar({ search, filters = [], actions, extra, onFiltersCo
           ) : null}
         </button>
       ) : null}
-      {actions ? <div className="flex min-w-0 flex-wrap items-center gap-2">{actions}</div> : null}
+      {actions ? <div className="flex min-w-0 flex-wrap items-end gap-2">{actions}</div> : null}
       {open ? (
         <FilterDrawer
           filters={filters}

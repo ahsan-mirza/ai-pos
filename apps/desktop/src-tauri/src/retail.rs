@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-const PREFIXES: [&str; 39] = [
+  const PREFIXES: [&str; 43] = [
     "/api/v1/gift-cards",
     "/api/v1/customers",
     "/api/v1/quotes",
@@ -45,6 +45,14 @@ const PREFIXES: [&str; 39] = [
     "/api/v1/expenses",
     "/api/v1/payables",
     "/api/v1/settings",
+    // Roles & permission matrices (POS parity with Business Pro).
+    "/api/v1/roles",
+    // Loyalty rules edited from Customers & loyalty settings.
+    "/api/v1/loyalty",
+    // Delivery / messaging channels for Alerts settings.
+    "/api/v1/channels",
+    // Foreign currency board for Finance & currency.
+    "/api/v1/currencies",
     // Business Pro audit trail (read + export). Writes still go through audit::flush → /sync.
     "/api/v1/audit-logs",
     // Cancellation / void report for the Void & waste register screen.

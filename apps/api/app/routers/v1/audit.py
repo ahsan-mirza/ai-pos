@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
-from app.core.deps import Principal, authorize, require_api_key
+from app.core.deps import REGISTER_SCOPES, Principal, authorize, require_api_key
 from app.core.errors import ApiError
 from app.core.pagination import Offset, set_total
 from app.core.permissions import Permission
@@ -24,7 +24,7 @@ from app.services.audit_query import AuditFilters
 
 router = APIRouter()
 
-Reader = Annotated[Principal, Depends(authorize(Permission.AUDIT_READ))]
+Reader = Annotated[Principal, Depends(authorize(Permission.AUDIT_READ, scopes=REGISTER_SCOPES))]
 Db = Annotated[Session, Depends(get_db)]
 
 

@@ -11,7 +11,7 @@ import { useEffect, useMemo, useState } from "react";
 import { DataTable, type DataTableColumn } from "../../components/DataTable";
 import { useShell } from "../../components/shell/ShellContext";
 import { useCapabilities } from "../../lib/capabilities";
-import { retailCall } from "../../lib/retailClient";
+import { RetailRequestError, retailCall } from "../../lib/retailClient";
 import { loadLoyaltyRules, type LoyaltyRules, type LoyaltyTier } from "../checkout/loyalty";
 import { settingsAuditSummary } from "./settingsAudit";
 import {
@@ -19,22 +19,27 @@ import {
   SettingsField,
   SettingsFormGrid,
   SettingsOwnershipBadge,
+  SettingsSaveBar,
   SettingsSelect,
   SettingsStatus,
-  SettingsSwitch,
   SettingsTextInput,
+  SettingsToggleField,
 } from "./settingsUi";
 
-function RuleSwitch({ label, checked, hint }: { label: string; checked: boolean; hint?: string }) {
-  return (
-    <div className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-zinc-100 bg-zinc-50 px-3 py-2.5">
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-zinc-900">{label}</p>
-        {hint ? <p className="mt-0.5 text-[0.6875rem] leading-snug text-zinc-500">{hint}</p> : null}
-      </div>
-      <SettingsSwitch label={label} checked={checked} disabled onChange={() => undefined} />
-    </div>
-  );
+function RuleSwitch({
+  label,
+  checked,
+  hint,
+  disabled = true,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  hint?: string;
+  disabled?: boolean;
+  onChange?: (next: boolean) => void;
+}) {
+  return <SettingsToggleField label={label} checked={checked} hint={hint} disabled={disabled} onChange={onChange} />;
 }
 
 function multiplierLabel(pct: number): string {
@@ -47,11 +52,15 @@ export function CustomersLoyaltyPanel({
   currency,
   permissions,
   offline,
+  canManage = false,
+  restrictedReason = "Only a business-wide administrator can change loyalty settings.",
 }: {
   settings: BusinessSettings | null;
   currency: string;
   permissions: readonly string[];
   offline: boolean;
+  canManage?: boolean;
+  restrictedReason?: string;
 }) {
   const { navigate } = useShell();
   const { profile, enabled, foodAndBeverage, available } = useCapabilities();
@@ -63,9 +72,15 @@ export function CustomersLoyaltyPanel({
   const canCreditSale = permissions.includes(Permission.PosCreditSale);
   const showB2b = b2bOn && !foodAndBeverage;
   const [rules, setRules] = useState<LoyaltyRules | null>(null);
+  const [baseline, setBaseline] = useState<string>("");
   const [groups, setGroups] = useState<CustomerGroup[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const spec = profileSpec(profile);
+  const editable = canManage && !offline && loyaltyOn && rules != null;
+  const dirty = rules != null && JSON.stringify(rules) !== baseline;
   const syncTone = offline ? "warn" : available || settings ? "ok" : "neutral";
   const syncLabel = offline ? "Offline snapshot" : available || settings ? "Synced with Business Pro" : "Waiting";
 
@@ -77,15 +92,46 @@ export function CustomersLoyaltyPanel({
     }
     void loadLoyaltyRules()
       .then((next) => {
-        if (!cancelled) setRules(next);
+        if (!cancelled) {
+          setRules(next);
+          setBaseline(JSON.stringify(next));
+        }
       })
       .catch(() => {
-        if (!cancelled) setRules({ enabled: false, earn_per_unit: 0, redeem_cents: 1, min_redeem: 1, expiry_months: 0, tiers: [] });
+        if (!cancelled) {
+          const off = { enabled: false, earn_per_unit: 0, redeem_cents: 1, min_redeem: 1, expiry_months: 0, tiers: [] };
+          setRules(off);
+          setBaseline(JSON.stringify(off));
+        }
       });
     return () => {
       cancelled = true;
     };
   }, [loyaltyOn]);
+
+  const saveLoyalty = async () => {
+    if (!rules || !editable) return;
+    setBusy(true);
+    setSaveError(null);
+    setNotice(null);
+    try {
+      const saved = await retailCall<LoyaltyRules>("PUT", "/api/v1/loyalty/settings", {
+        enabled: rules.enabled,
+        earn_per_unit: rules.earn_per_unit,
+        redeem_cents: rules.redeem_cents,
+        min_redeem: rules.min_redeem,
+        expiry_months: rules.expiry_months ?? 0,
+        tiers: rules.tiers ?? [],
+      });
+      setRules(saved);
+      setBaseline(JSON.stringify(saved));
+      setNotice("Loyalty settings saved.");
+    } catch (caught) {
+      setSaveError(caught instanceof RetailRequestError ? caught.message : caught instanceof Error ? caught.message : "Could not save loyalty settings.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -163,14 +209,13 @@ export function CustomersLoyaltyPanel({
     [],
   );
 
-  const pointValue = rules ? formatMoney(rules.redeem_cents, currency) : "—";
   const earnEvery = rules ? formatMoney(100, currency) : "—";
 
   return (
     <div className="flex min-w-0 flex-col gap-4" data-settings-customers-loyalty>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SettingsOwnershipBadge>
-          Managed in Business Pro. Changes sync across all registers and branches after the server accepts them.
+          Business-wide loyalty settings. Editable on this register when online with settings permission.
         </SettingsOwnershipBadge>
         <SettingsStatus tone={syncTone}>{syncLabel}</SettingsStatus>
       </div>
@@ -235,12 +280,16 @@ export function CustomersLoyaltyPanel({
             title="Credit & accounts"
             description={
               foodAndBeverage
-                ? "Restaurant and cafe do not use the B2B credit ledger. Unpaid bills and split payments stay on the order."
+                ? "Restaurant and cafe do not use wholesale B2B accounts. Prior credit and balance clearing stay on Customers; unpaid dine-in bills stay on the order."
                 : "B2B credit is not enabled for this business."
             }
           >
             <SettingsFormGrid>
-              <RuleSwitch label="B2B credit ledger" checked={false} hint={foodAndBeverage ? "Blocked for this profile." : "Module off."} />
+              <RuleSwitch
+                label="B2B credit ledger"
+                checked={false}
+                hint={foodAndBeverage ? "Wholesale module blocked for this profile." : "Module off."}
+              />
               <RuleSwitch label="Guest / customer lookup" checked hint="Named customers stay available for history and loyalty." />
               <SettingsField label="Profile">
                 <SettingsTextInput value={spec.shortLabel} readOnly />
@@ -265,31 +314,71 @@ export function CustomersLoyaltyPanel({
           description={loyaltyOn ? "Points, rewards and member benefits from the shared loyalty settings." : "Loyalty is not enabled for this business."}
         >
           {!loyaltyOn ? (
-            <p className="text-sm text-zinc-500">Turn on the Loyalty module in Business Pro to configure earn and redeem rules.</p>
+            <p className="text-sm text-zinc-500">Turn on the Loyalty module to configure earn and redeem rules.</p>
           ) : rules === null ? (
             <p className="text-sm text-zinc-500">Loading loyalty settings…</p>
           ) : (
-            <SettingsFormGrid>
-              <RuleSwitch label="Enable loyalty program" checked={rules.enabled} />
-              <SettingsField label="Earning rule">
-                <SettingsTextInput value="Per amount paid (cash tenders)" readOnly />
-              </SettingsField>
-              <SettingsField label="Earn points for every" hint={`Points per ${earnEvery} paid × tier multiplier.`}>
-                <SettingsTextInput value={String(rules.earn_per_unit)} readOnly />
-              </SettingsField>
-              <SettingsField label="Point value" hint={`Minimum redeem ${rules.min_redeem} points.`}>
-                <SettingsTextInput value={pointValue} readOnly />
-              </SettingsField>
-              <SettingsField label="Points expiry">
-                <SettingsTextInput
-                  value={!rules.expiry_months ? "Never expires" : `${rules.expiry_months} months`}
-                  readOnly
+            <>
+              {!canManage ? <p className="mb-3 text-sm text-zinc-600">{restrictedReason}</p> : null}
+              {canManage && offline ? <p className="mb-3 text-sm text-amber-800">Loyalty settings cannot be saved while offline.</p> : null}
+              <SettingsFormGrid>
+                <RuleSwitch
+                  label="Enable loyalty program"
+                  checked={rules.enabled}
+                  disabled={!editable}
+                  onChange={(next) => setRules({ ...rules, enabled: next })}
                 />
-              </SettingsField>
-              <SettingsField label="Redemption">
-                <SettingsTextInput value="Points tender at checkout" readOnly />
-              </SettingsField>
-            </SettingsFormGrid>
+                <SettingsField label="Earning rule">
+                  <SettingsTextInput value="Per amount paid (cash tenders)" readOnly />
+                </SettingsField>
+                <SettingsField label="Earn points for every" hint={`Points per ${earnEvery} paid × tier multiplier.`}>
+                  <SettingsTextInput
+                    value={String(rules.earn_per_unit)}
+                    readOnly={!editable}
+                    onChange={(value) => setRules({ ...rules, earn_per_unit: Math.max(0, Number(value.replace(/\D/g, "")) || 0) })}
+                  />
+                </SettingsField>
+                <SettingsField label="Point value (minor units)" hint={`Minimum redeem ${rules.min_redeem} points.`}>
+                  <SettingsTextInput
+                    value={String(rules.redeem_cents)}
+                    readOnly={!editable}
+                    onChange={(value) => setRules({ ...rules, redeem_cents: Math.max(1, Number(value.replace(/\D/g, "")) || 1) })}
+                  />
+                </SettingsField>
+                <SettingsField label="Minimum redeem points">
+                  <SettingsTextInput
+                    value={String(rules.min_redeem)}
+                    readOnly={!editable}
+                    onChange={(value) => setRules({ ...rules, min_redeem: Math.max(1, Number(value.replace(/\D/g, "")) || 1) })}
+                  />
+                </SettingsField>
+                <SettingsField label="Points expiry (months)" hint="0 means never expires.">
+                  <SettingsTextInput
+                    value={String(rules.expiry_months ?? 0)}
+                    readOnly={!editable}
+                    onChange={(value) => setRules({ ...rules, expiry_months: Math.max(0, Number(value.replace(/\D/g, "")) || 0) })}
+                  />
+                </SettingsField>
+                <SettingsField label="Redemption">
+                  <SettingsTextInput value="Points tender at checkout" readOnly />
+                </SettingsField>
+              </SettingsFormGrid>
+              {notice ? <p className="mt-3 text-sm text-emerald-700">{notice}</p> : null}
+              {saveError ? <p className="mt-3 text-sm text-rose-600">{saveError}</p> : null}
+              {canManage ? (
+                <SettingsSaveBar
+                  dirty={dirty}
+                  busy={busy}
+                  canSave={editable && dirty}
+                  onDiscard={() => {
+                    if (baseline) setRules(JSON.parse(baseline) as LoyaltyRules);
+                    setSaveError(null);
+                    setNotice(null);
+                  }}
+                  onSave={() => void saveLoyalty()}
+                />
+              ) : null}
+            </>
           )}
         </SettingsCard>
 
@@ -373,7 +462,7 @@ export function CustomersLoyaltyPanel({
       <p className="inline-flex items-start gap-2 text-xs text-zinc-500 sm:text-sm">
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>
-          Managed in Business Pro. Loyalty, credit and group changes never rewrite historical sales or previously earned points
+          Shared with Business Pro. Loyalty, credit and group changes never rewrite historical sales or previously earned points
           beyond the shared ledger rules.
         </span>
       </p>

@@ -120,6 +120,8 @@ describe("AuditTrailPanel", () => {
     );
     expect(allowed).toContain("Total Events");
     expect(allowed).toContain("12");
+    expect(allowed).toContain('data-audit-metrics="row"');
+    expect(allowed).toContain("w-max max-w-full");
     expect(allowed).toContain("Business Pro Authoritative");
     expect(allowed).toContain("Export CSV");
     expect(allowed).toContain("Export PDF");

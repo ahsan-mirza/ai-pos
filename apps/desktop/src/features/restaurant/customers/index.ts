@@ -16,3 +16,5 @@ export { CustomerTypeBadge } from "./CustomerTypeBadge";
 export { CustomersDataTable } from "./CustomersDataTable";
 export { CustomersPageHeader } from "./CustomersPageHeader";
 export { CustomersToolbar } from "./CustomersToolbar";
+export { SupplierDetailsPanel } from "./SupplierDetailsPanel";
+export { SupplierPayModal, type SupplierPayDraft } from "./SupplierPayModal";

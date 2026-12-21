@@ -354,10 +354,9 @@ def render_sale_invoice(db: Session, settings: Settings, sale_id: uuid.UUID, sto
         authority, country = adapter.code, adapter.country
     full = invoice_kind(db, sale.total_cents, customer) == "FULL"
     einvoice = einvoice_for(db, "sale", sale.id)
-    simplified_title = adapter.code == "zatca" and not full
     return _document(
-        title_en="Simplified Tax Invoice" if simplified_title else "Tax Invoice",
-        title_ar="فاتورة ضريبية مبسطة" if simplified_title else "فاتورة ضريبية",
+        title_en="Tax Invoice",
+        title_ar="فاتورة ضريبية",
         number=sale.invoice_number or sale.client_sale_id[:8].upper(),
         issued=f"{as_utc(sale.created_at):%d %b %Y %H:%M}",
         reference=None,

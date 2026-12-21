@@ -6,6 +6,7 @@ import {
   roleAccessScope,
   roleKeyFunctions,
   roleRegisterAccess,
+  grantableRoleNames,
   rolesActorMayGrant,
   seatLabel,
   staffActiveLabel,
@@ -41,6 +42,13 @@ describe("staff access", () => {
     expect(rolesActorMayGrant("Store Manager")).toEqual(["Cashier"]);
     expect(rolesActorMayGrant("Super Admin")).toEqual(["Cashier", "Store Manager"]);
     expect(rolesActorMayGrant("Cashier")).toEqual([]);
+    expect(
+      grantableRoleNames("Super Admin", ["pos:access", "pos:discount"], [
+        { name: "Cashier", permissions: ["pos:access"] },
+        { name: "Floor Lead", permissions: ["pos:access", "pos:discount"] },
+        { name: "Super Admin", permissions: ["pos:access"] },
+      ]),
+    ).toEqual(["Cashier", "Floor Lead"]);
     expect(pinIsAcceptable("1357")).toBe(true);
     expect(pinIsAcceptable("12")).toBe(false);
     expect(staffInitials("Amina Malik")).toBe("AM");

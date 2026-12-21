@@ -123,7 +123,7 @@ describe("Settings Modules & Add-ons Screen 10", () => {
     expect(visibleSettings("cafe", false, false).some((item) => item.id === "modules")).toBe(true);
   });
 
-  it("renders compact read-only module cards without inventing Install or Save", () => {
+  it("renders compact module cards without inventing Install when the role cannot manage settings", () => {
     const html = renderToStaticMarkup(
       <ModulesAddonsPanel settings={settings()} offline={false} onNavigate={() => undefined} />,
     );
@@ -143,6 +143,15 @@ describe("Settings Modules & Add-ons Screen 10", () => {
     expect(html).not.toContain(">Install<");
     expect(html).not.toContain("Manage Subscription");
     expect(html).not.toContain("Manage Plan");
+  });
+
+  it("lets a business-wide administrator edit and save business modules", () => {
+    const html = renderToStaticMarkup(
+      <ModulesAddonsPanel settings={settings()} offline={false} canManage onNavigate={() => undefined} />,
+    );
+    expect(html).toContain("Save changes");
+    expect(html).toContain("Module changes sync with Business Pro");
+    expect(html).not.toContain(">Install<");
   });
 
   it("refuses stale entitlement revisions the same way as other settings screens", () => {

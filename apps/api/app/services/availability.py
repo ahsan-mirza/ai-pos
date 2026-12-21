@@ -72,11 +72,27 @@ def note_slug_released() -> None:
 
 
 def email_is_taken(db: Session, email: str) -> bool:
-    return db.scalar(select(SignupRequest.id).where(SignupRequest.email == email).limit(1)) is not None
+    """True only after OTP verification. A PENDING_OTP row is not a finished registration."""
+    return (
+        db.scalar(
+            select(SignupRequest.id)
+            .where(SignupRequest.email == email, SignupRequest.status != "PENDING_OTP")
+            .limit(1)
+        )
+        is not None
+    )
 
 
 def phone_is_taken(db: Session, phone: str) -> bool:
-    return db.scalar(select(SignupRequest.id).where(SignupRequest.phone == phone).limit(1)) is not None
+    """True only after OTP verification. A PENDING_OTP row is not a finished registration."""
+    return (
+        db.scalar(
+            select(SignupRequest.id)
+            .where(SignupRequest.phone == phone, SignupRequest.status != "PENDING_OTP")
+            .limit(1)
+        )
+        is not None
+    )
 
 
 def _result(available: bool) -> AvailabilityResult:
@@ -104,11 +120,15 @@ def _phone(raw: str) -> str:
 
 
 def _emails(db: Session) -> list[str]:
-    return list(db.scalars(select(SignupRequest.email)))
+    return list(
+        db.scalars(select(SignupRequest.email).where(SignupRequest.status != "PENDING_OTP"))
+    )
 
 
 def _phones(db: Session) -> list[str]:
-    return list(db.scalars(select(SignupRequest.phone)))
+    return list(
+        db.scalars(select(SignupRequest.phone).where(SignupRequest.status != "PENDING_OTP"))
+    )
 
 
 def _slugs(db: Session) -> list[str]:

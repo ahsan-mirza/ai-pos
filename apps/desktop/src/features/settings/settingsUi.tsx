@@ -20,6 +20,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plug,
+  Printer,
   Puzzle,
   Receipt,
   Settings,
@@ -44,6 +45,7 @@ const ICONS: Record<string, LucideIcon> = {
   "business-profile": Building2,
   currency: Wallet,
   tax: Receipt,
+  receipts: Printer,
   sales: ShoppingCart,
   catalogue: Package,
   customers: Users,
@@ -142,7 +144,7 @@ export function SettingsSwitch({
 }
 
 export function SettingsFormGrid({ children }: { children: ReactNode }) {
-  return <div className="grid min-w-0 gap-3 sm:grid-cols-2 sm:gap-x-4 sm:gap-y-3">{children}</div>;
+  return <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2 sm:gap-x-4 sm:gap-y-3">{children}</div>;
 }
 
 export function SettingsField({
@@ -180,6 +182,32 @@ export function SettingsField({
         <span className="mt-1 block text-xs text-zinc-500">{hint}</span>
       ) : null}
     </label>
+  );
+}
+
+/** Toggle that shares SettingsField vertical rhythm so mixed grids align (label → h-11 control → hint). */
+export function SettingsToggleField({
+  label,
+  checked,
+  onChange,
+  disabled,
+  hint,
+}: {
+  label: string;
+  checked: boolean;
+  onChange?: (checked: boolean) => void;
+  disabled?: boolean;
+  hint?: string | null;
+}) {
+  const locked = disabled === true || onChange == null;
+  return (
+    <div className="block min-w-0 text-sm">
+      <span className="font-medium text-zinc-800">{label}</span>
+      <div className="mt-1.5 flex h-11 min-w-0 items-center justify-end rounded-xl border border-zinc-200 bg-white px-3 dark:border-zinc-700 dark:bg-zinc-900">
+        <SettingsSwitch label={label} checked={checked} disabled={locked} onChange={onChange ?? (() => undefined)} />
+      </div>
+      {hint ? <span className="mt-1 block text-xs text-zinc-500">{hint}</span> : null}
+    </div>
   );
 }
 
@@ -332,11 +360,11 @@ export function SettingsSaveBar({
 }) {
   return (
     <div className="flex flex-col gap-3 border-t border-zinc-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
-      <p className="inline-flex min-w-0 items-start gap-2 text-xs text-zinc-500 sm:text-sm">
+      <p className="inline-flex min-w-0 flex-1 items-start gap-2 text-xs text-zinc-500 sm:text-sm">
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
         <span className="min-w-0">{message ?? "Changes sync with Business Pro and other registers."}</span>
       </p>
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      <div className="flex shrink-0 flex-row flex-nowrap items-center justify-end gap-2">
         <PosButton variant="secondary" size="sm" disabled={!dirty || busy} onClick={onDiscard}>
           {discardLabel}
         </PosButton>

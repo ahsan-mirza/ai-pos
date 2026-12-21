@@ -1,3 +1,4 @@
+import { Permission } from "@ai-pos/shared-types";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { settingsSection, visibleSettings } from "./settingsRoutes";
@@ -11,6 +12,11 @@ vi.mock("../../lib/tauri", () => ({
   resetRegisterStaffPin: vi.fn(),
   disableRegisterStaff: vi.fn(),
   submitStaffProvisioning: vi.fn(),
+}));
+
+vi.mock("../../lib/retailClient", () => ({
+  RetailRequestError: class extends Error {},
+  retailCall: vi.fn(async () => []),
 }));
 
 vi.mock("../../components/DataTable", async () => {
@@ -44,6 +50,7 @@ vi.stubGlobal("localStorage", storage);
 vi.stubGlobal("window", {
   localStorage: storage,
   matchMedia: () => ({ matches: true }),
+  confirm: () => true,
 });
 
 describe("Settings Staff & Permissions Screen 09", () => {
@@ -58,28 +65,28 @@ describe("Settings Staff & Permissions Screen 09", () => {
     expect(visibleSettings("cafe", false, false).some((item) => item.id === "staff")).toBe(false);
   });
 
-  it("renders compact staff cards matching Screen 09 without inventing writable policies", () => {
+  it("renders staff cards with an on-register role editor", () => {
     const html = renderToStaticMarkup(
-      <StaffAccessPanel actorRole="Store Manager" offline={false} settingsUpdatedAt="2026-12-08T14:32:00Z" />,
+      <StaffAccessPanel
+        actorRole="Super Admin"
+        actorPermissions={[Permission.RolesManage, Permission.UsersCreate, Permission.PosAccess]}
+        offline={false}
+        settingsUpdatedAt="2026-12-08T14:32:00Z"
+      />,
     );
-    expect(html).toContain('data-settings-staff-permissions');
+    expect(html).toContain("data-settings-staff-permissions");
+    expect(html).toContain("data-settings-role-editor");
     expect(html).toContain("Staff");
     expect(html).toContain("Roles &amp; Permissions");
     expect(html).toContain("POS Access &amp; Registers");
     expect(html).toContain("Security &amp; Policies");
     expect(html).toContain("Synchronization &amp; Ownership");
-    expect(html).toContain("Add Role");
-    expect(html).toContain('title="Role creation stays in Business Pro"');
     expect(html).toContain("PIN policy");
     expect(html).toContain("Argon2id");
-    expect(html).toContain("Not implemented on the register");
-    expect(html).toContain("Selected Registers");
-    expect(html).toContain("Business Pro (Authoritative)");
+    expect(html).toContain("Shared with Business Pro");
     expect(html).toContain("xl:grid-cols-2");
     expect(html).toContain("Open the AxizPOS window");
-    expect(html).not.toContain("Save changes");
-    expect(html).not.toContain("Discard changes");
-    expect(html).not.toContain("Require password change every");
-    expect(html).not.toContain("Open in Business Pro");
+    expect(html).not.toContain("Role creation stays in Business Pro");
+    expect(html).not.toContain("Edit in Business Pro");
   });
 });

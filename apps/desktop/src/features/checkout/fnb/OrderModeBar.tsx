@@ -492,10 +492,10 @@ export function OrderModeBar({
   const drivers = driver && !staff.some((member) => member.full_name === driver) ? [driver, ...staff.map((member) => member.full_name)] : staff.map((member) => member.full_name);
 
   return (
-    <section className="min-w-0 rounded-xl border border-zinc-200 bg-white p-1.5 dark:border-zinc-800 dark:bg-zinc-900">
+    <section className="min-w-0 rounded-xl border border-zinc-200 bg-white p-1 dark:border-zinc-800 dark:bg-zinc-900">
       {choosing ? (
         <div
-          className="grid grid-cols-3 gap-2 max-[30rem]:flex max-[30rem]:snap-x max-[30rem]:overflow-x-auto"
+          className="grid grid-cols-3 gap-1.5 max-[30rem]:flex max-[30rem]:snap-x max-[30rem]:overflow-x-auto"
           role="group"
           aria-label="Order type"
         >
@@ -508,13 +508,13 @@ export function OrderModeBar({
                 type="button"
                 aria-pressed={selected}
                 onClick={() => pickMode(item.id)}
-                className={`box-border flex min-h-14 min-w-0 items-center justify-center gap-2.5 rounded-2xl border px-3 text-sm font-semibold shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-1 active:scale-[0.99] max-[30rem]:min-w-32 max-[30rem]:shrink-0 max-[30rem]:snap-start ${
+                className={`box-border flex h-10 min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2 text-sm font-semibold shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-1 active:scale-[0.99] max-[30rem]:min-w-28 max-[30rem]:shrink-0 max-[30rem]:snap-start ${
                   selected
                     ? "border-primary-500 bg-primary-500/10 text-zinc-950 ring-1 ring-primary-500/30 dark:bg-primary-500/15 dark:text-white"
                     : "border-zinc-300 bg-white text-zinc-900 hover:border-primary-500 hover:bg-primary-500/5 dark:border-zinc-600 dark:bg-zinc-950 dark:text-white dark:hover:border-primary-500"
                 }`}
               >
-                <Icon size={20} aria-hidden="true" className="shrink-0 text-primary-500" />
+                <Icon size={16} aria-hidden="true" className="shrink-0 text-primary-500" />
                 <span className="truncate">{item.label}</span>
               </button>
             );

@@ -145,8 +145,11 @@ const offline = queue({
 });
 
 function controlDisabled(html: string, label: string): boolean {
-  const tag = html.match(new RegExp(`<button[^>]*>${label}</button>`))?.[0] ?? "";
-  return tag.replace(/class="[^"]*"/g, "").includes("disabled");
+  const tag =
+    [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)]
+      .map((match) => match[0])
+      .find((button) => button.includes(label)) ?? "";
+  return Boolean(tag) && /\sdisabled(?:=|>|\s)/.test(tag.replace(/class="[^"]*"/g, ""));
 }
 
 function modal(draft: PrinterSettings, queues: InstalledPrinter[], loading = false): string {
@@ -335,9 +338,9 @@ describe("Windows printer dropdown", () => {
       />,
     );
     expect(blocked).toContain(OFFLINE);
-    expect(blocked).toMatch(/Test drawer kick/);
-    expect(controlDisabled(blocked, "Test drawer kick")).toBe(true);
-    expect(controlDisabled(blocked, "Print test receipt")).toBe(true);
+    expect(blocked).toMatch(/Test drawer/);
+    expect(controlDisabled(blocked, "Test drawer")).toBe(true);
+    expect(controlDisabled(blocked, "Test receipt")).toBe(true);
     expect(canTestDrawerFromProbe(probe({ printerStatus: "offline", reachable: false }))).toBe(false);
     expect(canTestPrintFromProbe(probe({ printerStatus: "offline", reachable: false }))).toBe(false);
 
@@ -364,10 +367,10 @@ describe("Windows printer dropdown", () => {
       <ReceiptHardwareCard sample={sample} onChangePrinter={() => undefined} initialProbe={probe()} initialQueues={[epson]} />,
     );
     expect(ready).toContain("Epson TM-T20");
-    expect(ready).toContain("Not reported");
+    expect(ready).toContain("Receipt printer DK port");
     expect(canTestDrawerFromProbe(probe())).toBe(true);
     expect(canTestPrintFromProbe(probe())).toBe(true);
-    expect(controlDisabled(ready, "Test drawer kick")).toBe(false);
+    expect(controlDisabled(ready, "Test drawer")).toBe(false);
   });
 
   it("keeps the Toshiba queue as a candidate and does not call it unsupported", () => {

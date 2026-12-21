@@ -242,6 +242,7 @@ export {
   profileSpec,
   resolveCapabilities,
 } from "./capabilities.js";
+export { filterPermissionGroupsForProfile } from "./rolePermissionScope.js";
 export {
   DISPENSING_CLASS_LABELS,
   DISPENSING_CLASSES,
@@ -679,6 +680,8 @@ export type {
   RollbackResult,
   Supplier,
   SupplierCreate,
+  SupplierEntityType,
+  SupplierUpdate,
 } from "./batches.js";
 export { AUDIT_ACTION_LABELS, AuditActionType, SENSITIVE_AUDIT_ACTIONS, diffAuditValues } from "./audit.js";
 export type {

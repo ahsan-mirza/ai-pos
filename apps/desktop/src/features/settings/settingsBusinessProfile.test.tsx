@@ -121,7 +121,7 @@ describe("Settings Business Profile Screen 02", () => {
     );
     expect(html).toContain('data-settings-business-profile');
     expect(html).toContain("Business type &amp; profile");
-    expect(html).toContain("Platform managed. Profile is shared with Business Pro.");
+    expect(html).toContain("Only a business-wide administrator can change identity and modules.");
     expect(html).toContain("Cafe");
     expect(html).toContain("bayrut");
     expect(html).toContain("Enabled modules");

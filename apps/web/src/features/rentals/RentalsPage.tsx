@@ -1,4 +1,5 @@
 import { formatMoney, type ProductSearchHit } from "@ai-pos/shared-types";
+import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ErrorNote, GhostButton, PrimaryButton, TextField } from "../../components/ui/Field";
 import { apiGet, apiPost, apiPut } from "../../lib/api";
@@ -166,7 +167,9 @@ export function RentalsPage() {
         <div className="flex flex-wrap items-end gap-3">
           <TextField label="From" type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
           <TextField label="To" type="date" value={to} onChange={(event) => setTo(event.target.value)} />
-          <GhostButton type="button" onClick={() => void load()}>Refresh</GhostButton>
+          <GhostButton type="button" aria-label="Refresh" title="Refresh" onClick={() => void load()}>
+            <RefreshCw size={16} aria-hidden="true" />
+          </GhostButton>
         </div>
       </header>
       <div className="flex flex-wrap gap-2">

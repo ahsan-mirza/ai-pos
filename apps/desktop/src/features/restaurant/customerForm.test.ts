@@ -32,6 +32,8 @@ describe("directory forms", () => {
   it("requires a supplier name of at least two characters", () => {
     expect(supplierFieldErrors({ name: "A", phone: "", email: "" }).name).toBeTruthy();
     expect(supplierFieldErrors({ name: "Mill", phone: "", email: "not-an-email" }).email).toBe("Please enter a valid email address.");
+    expect(supplierFieldErrors({ name: "Mill", phone: "", email: "", trn: "123" }).trn).toBe("TRN must be 15 digits.");
+    expect(supplierFieldErrors({ name: "Mill", phone: "", email: "", trn: "100000000000003" }).trn).toBeUndefined();
   });
 
   it("maps a refused credit limit onto the limit field", () => {

@@ -44,7 +44,14 @@ export function customerFieldErrors(draft: CustomerDraft): FieldErrors {
   return next;
 }
 
-export function supplierFieldErrors(draft: { name: string; phone: string; email: string }): FieldErrors {
+export function supplierFieldErrors(draft: {
+  name: string;
+  phone: string;
+  email: string;
+  address?: string;
+  trn?: string;
+  contactName?: string;
+}): FieldErrors {
   const next: FieldErrors = {};
   const nameProblem = lengthError(draft.name, "Name", 2, 120);
   if (nameProblem) next.name = draft.name.trim() === "" ? "Enter the supplier's name." : nameProblem;
@@ -52,6 +59,10 @@ export function supplierFieldErrors(draft: { name: string; phone: string; email:
   if (phoneProblem) next.phone = phoneProblem;
   const emailProblem = emailError(draft.email);
   if (emailProblem) next.email = emailProblem;
+  if ((draft.contactName ?? "").trim().length > 120) next.contactName = "Use 120 characters or fewer.";
+  if ((draft.address ?? "").trim().length > 255) next.address = "Use 255 characters or fewer.";
+  const trnDigits = (draft.trn ?? "").replace(/\D/g, "");
+  if (trnDigits && trnDigits.length !== 15) next.trn = "TRN must be 15 digits.";
   return next;
 }
 

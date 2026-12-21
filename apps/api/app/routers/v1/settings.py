@@ -71,9 +71,9 @@ def read_settings(
 def update_currency(
     payload: CurrencyUpdate,
     db: Annotated[Session, Depends(get_db)],
-    principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE))],
+    principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE, scopes=REGISTER_SCOPES))],
 ) -> BusinessSettingsOut:
-    if principal.user is None or principal.store_id is not None:
+    if principal.user is None:
         raise ApiError(403, "forbidden", "Only a business-wide administrator can change the currency.")
     return settings_service.change_currency(db, principal.user, payload.currency)
 
@@ -111,9 +111,9 @@ def convert_currency(
 def update_timezone(
     payload: ReportingTimezoneUpdate,
     db: Annotated[Session, Depends(get_db)],
-    principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE))],
+    principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE, scopes=REGISTER_SCOPES))],
 ) -> BusinessSettingsOut:
-    if principal.user is None or principal.store_id is not None:
+    if principal.user is None:
         raise ApiError(403, "forbidden", "Only a business-wide administrator can change the reporting timezone.")
     return settings_service.change_reporting_timezone(db, principal.user, payload)
 
@@ -122,9 +122,9 @@ def update_timezone(
 def update_appearance(
     payload: AppearanceUpdate,
     db: Annotated[Session, Depends(get_db)],
-    principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE))],
+    principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE, scopes=REGISTER_SCOPES))],
 ) -> BusinessSettingsOut:
-    if principal.user is None or principal.store_id is not None:
+    if principal.user is None:
         raise ApiError(403, "forbidden", "Only a business-wide administrator can change the brand color.")
     return settings_service.change_appearance(db, principal.user, payload)
 
@@ -133,9 +133,9 @@ def update_appearance(
 def update_profile(
     payload: ProfileUpdate,
     db: Annotated[Session, Depends(get_db)],
-    principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE))],
+    principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE, scopes=REGISTER_SCOPES))],
 ) -> BusinessSettingsOut:
-    if principal.user is None or principal.store_id is not None:
+    if principal.user is None:
         raise ApiError(403, "forbidden", "Only a business-wide administrator can change the business type.")
     return settings_service.change_profile(db, principal.user, payload)
 
@@ -146,7 +146,7 @@ def update_module_settings(
     db: Annotated[Session, Depends(get_db)],
     principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE, scopes=REGISTER_SCOPES))],
 ) -> BusinessSettingsOut:
-    if principal.user is None or principal.store_id is not None:
+    if principal.user is None:
         raise ApiError(403, "forbidden", "Only a business-wide administrator can change module settings.")
     return settings_service.change_module_settings(db, principal.user, payload)
 
@@ -157,7 +157,7 @@ def update_pos_policy(
     db: Annotated[Session, Depends(get_db)],
     principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE, scopes=REGISTER_SCOPES))],
 ) -> BusinessSettingsOut:
-    if principal.user is None or principal.store_id is not None:
+    if principal.user is None:
         raise ApiError(403, "forbidden", "Only a business-wide administrator can change the till rules.")
     return settings_service.change_pos_policy(db, principal.user, payload)
 
@@ -177,9 +177,9 @@ def read_receipt(
 def update_receipt(
     payload: ReceiptSettings,
     db: Annotated[Session, Depends(get_db)],
-    principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE))],
+    principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE, scopes=REGISTER_SCOPES))],
 ) -> ReceiptProfileOut:
-    if principal.user is None or principal.store_id is not None:
+    if principal.user is None:
         raise ApiError(403, "forbidden", "Only a business-wide administrator can change the receipt layout.")
     return settings_service.change_receipt(db, principal.user, payload)
 
@@ -204,7 +204,7 @@ def update_identity(
     db: Annotated[Session, Depends(get_db)],
     principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE, scopes=REGISTER_SCOPES))],
 ) -> BusinessSettingsOut:
-    if principal.user is None or principal.store_id is not None:
+    if principal.user is None:
         raise ApiError(403, "forbidden", "Only a business-wide administrator can change the business identity.")
     client_device = "desktop" if principal.scope == "pos" else "web"
     return settings_service.change_identity(db, principal.user, payload, client_device=client_device)
@@ -216,7 +216,7 @@ def update_tax(
     db: Annotated[Session, Depends(get_db)],
     principal: Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE, scopes=REGISTER_SCOPES))],
 ) -> BusinessSettingsOut:
-    if principal.user is None or principal.store_id is not None:
+    if principal.user is None:
         raise ApiError(403, "forbidden", "Only a business-wide administrator can change VAT settings.")
     client_device = "desktop" if principal.scope == "pos" else "web"
     return settings_service.change_tax(db, principal.user, payload, client_device=client_device)

@@ -2,7 +2,7 @@ from datetime import date
 from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from app.schemas.payloads import ApiModel, TaxCategory
 
@@ -140,16 +140,98 @@ class SupplierPaymentOut(ApiModel):
 
 
 class SupplierTerms(ApiModel):
+    """Full supplier profile update used by Add/Edit Supplier and the ledger details form."""
+
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    entity_type: Literal["COMPANY", "INDIVIDUAL"] | None = None
+    trading_name: str | None = Field(default=None, max_length=160)
     payment_terms_days: int = Field(ge=0, le=365)
-    trn: str | None = Field(default=None, pattern=r"^\d{15}$")
+    credit_limit_cents: int | None = Field(default=None, ge=0, le=10_000_000_000)
+    trn: str | None = Field(default=None, pattern=r"^(\d{15})?$")
+    vat_registered: bool | None = None
+    contact_name: str | None = Field(default=None, max_length=120)
+    contact_position: str | None = Field(default=None, max_length=120)
+    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=254)
+    website: str | None = Field(default=None, max_length=255)
+    address: str | None = Field(default=None, max_length=255)
+    city: str | None = Field(default=None, max_length=120)
+    state: str | None = Field(default=None, max_length=120)
+    country: str | None = Field(default=None, max_length=120)
+    category: str | None = Field(default=None, max_length=80)
+    notes: str | None = Field(default=None, max_length=500)
+    is_active: bool | None = None
+    lead_time_days: int | None = Field(default=None, ge=0, le=365)
+    moq: int | None = Field(default=None, ge=1, le=1_000_000)
+    pack_size: int | None = Field(default=None, ge=1, le=1_000_000)
+
+    @field_validator("trn")
+    @classmethod
+    def empty_trn(cls, value: str | None) -> str | None:
+        if value is None or value.strip() == "":
+            return None
+        return value.strip()
+
+    @field_validator(
+        "name",
+        "contact_name",
+        "contact_position",
+        "trading_name",
+        "website",
+        "address",
+        "city",
+        "state",
+        "country",
+        "category",
+        "notes",
+    )
+    @classmethod
+    def tidy_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        return cleaned or None
+
+    @field_validator("phone")
+    @classmethod
+    def normalize_phone(cls, value: str | None) -> str | None:
+        from app.services.phone_numbers import normalize_phone
+
+        return normalize_phone(value)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str | None) -> str | None:
+        from app.services.phone_numbers import optional_email
+
+        return optional_email(value)
 
 
 class SupplierBalance(ApiModel):
     supplier_id: UUID
     name: str
     code: str
+    entity_type: Literal["COMPANY", "INDIVIDUAL"] = "COMPANY"
+    trading_name: str | None = None
     trn: str | None
+    vat_registered: bool = False
     payment_terms_days: int
+    credit_limit_cents: int = 0
+    contact_name: str | None = None
+    contact_position: str | None = None
+    phone: str | None = None
+    email: str | None = None
+    website: str | None = None
+    address: str | None = None
+    city: str | None = None
+    state: str | None = None
+    country: str | None = None
+    category: str | None = None
+    notes: str | None = None
+    is_active: bool = True
+    lead_time_days: int = 7
+    moq: int = 1
+    pack_size: int = 1
     open_bills: int
     outstanding_cents: int
     overdue_cents: int

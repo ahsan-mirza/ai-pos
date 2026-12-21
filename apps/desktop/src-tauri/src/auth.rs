@@ -560,6 +560,7 @@ mod tests {
                 full_name: "New Cashier".into(),
                 store_id: "branch-a".into(),
                 role_name: "Cashier".into(),
+                permissions_json: None,
                 pin: "1357".into(),
                 event_id: "event-lock".into(),
             },

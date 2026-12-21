@@ -14,6 +14,8 @@ export type ReceiptBranding = ReceiptSettings;
 export const EMPTY_BRANDING: ReceiptBranding = {
   logo_png: null,
   language: "store",
+  business_name: null,
+  business_name_ar: null,
   header_text: null,
   header_text_ar: null,
   footer_text: null,
@@ -95,19 +97,17 @@ export function asGiftReceipt(doc: ReceiptDoc, returnCode: string, exchangeBy: s
 }
 
 /**
- * UAE FTA: a buyer with a TRN, or a sale over AED 10,000, gets a full tax invoice (the A4 PDF).
- * ZATCA: a VAT-registered buyer gets a standard tax invoice; every other sale is simplified, whatever the total.
+ * Thermal slips print "Tax Invoice" whenever the business has a TRN.
+ * (A4 PDF kind — full vs simplified — is decided separately for e-invoicing.)
  */
 export function receiptTitle(
   trn: string | null,
-  customerTrn: string | null | undefined,
-  totalCents: number,
-  authority: TaxAuthority = "fta",
+  _customerTrn?: string | null | undefined,
+  _totalCents?: number,
+  _authority: TaxAuthority = "fta",
 ) {
   if (!trn) return { title: "Receipt", titleAr: "إيصال" };
-  const full = authority === "zatca" ? Boolean(customerTrn) : Boolean(customerTrn) || totalCents > 1_000_000;
-  if (full) return { title: "Tax Invoice", titleAr: "فاتورة ضريبية" };
-  return { title: "Simplified Tax Invoice", titleAr: "فاتورة ضريبية مبسطة" };
+  return { title: "Tax Invoice", titleAr: "فاتورة ضريبية" };
 }
 
 export type ReceiptOp =
@@ -204,6 +204,43 @@ function hasArabic(text: string): boolean {
   return /[\u0600-\u06FF]/.test(text);
 }
 
+/** Case-insensitive name match so "Baristo" and "baristo" do not both print. */
+export function sameReceiptName(left: string | null | undefined, right: string | null | undefined): boolean {
+  const a = left?.trim().toLowerCase() ?? "";
+  const b = right?.trim().toLowerCase() ?? "";
+  return a !== "" && a === b;
+}
+
+/**
+ * Lines under the logo: trade name(s) from receipt layout, else tax legal names, else the branch.
+ * The branch name prints only when it differs from every name already shown.
+ */
+export function receiptHeaderNames(doc: ReceiptDoc): { primary: string; secondary: string | null; store: string | null } {
+  const brand = doc.branding ?? null;
+  const arabic = doc.language === "ar";
+  const brandEn = written(brand?.business_name);
+  const brandAr = written(brand?.business_name_ar);
+  const legalEn = written(doc.legalName);
+  const legalAr = written(doc.legalNameAr);
+  const store = written(doc.storeName) ?? doc.storeName;
+
+  const primary =
+    (arabic ? brandAr ?? brandEn ?? legalAr ?? legalEn : brandEn ?? legalEn ?? brandAr ?? legalAr) ?? store;
+  // Other-script companion only — never a second copy of the same name.
+  const secondaryCandidate = arabic ? brandEn ?? legalEn : brandAr ?? legalAr;
+  const secondary =
+    secondaryCandidate && !sameReceiptName(secondaryCandidate, primary) ? secondaryCandidate : null;
+  // Custom trade names replace the header; address/phone still identify the branch.
+  // Otherwise skip the branch line when it repeats the legal/trade name (incl. "Baristo" vs "Baristo Cafe").
+  const coveredByHeader =
+    sameReceiptName(store, primary) ||
+    sameReceiptName(store, secondary) ||
+    Boolean(store && primary.toLowerCase().includes(store.trim().toLowerCase())) ||
+    Boolean(store && secondary && secondary.toLowerCase().includes(store.trim().toLowerCase()));
+  const showStore = brandEn || brandAr || coveredByHeader ? null : store;
+  return { primary, secondary, store: showStore };
+}
+
 export function receiptOps(doc: ReceiptDoc): ReceiptOp[] {
   const language: SlipLanguage = doc.language === "ar" ? "ar" : "en";
   const copy = COPY[language];
@@ -220,17 +257,26 @@ export function receiptOps(doc: ReceiptDoc): ReceiptOp[] {
   });
   const ops: ReceiptOp[] = [];
   if (brand?.logo_png) ops.push({ kind: "image", src: brand.logo_png, maxHeight: 200 }, { kind: "gap", height: 8 });
-  const primary = (arabic ? written(doc.legalNameAr) : null) ?? doc.legalName ?? doc.storeName;
+  const names = receiptHeaderNames(doc);
   ops.push({
     kind: "text",
-    text: primary,
+    text: names.primary,
     size: 30,
     bold: true,
     align: "center",
-    rtl: hasArabic(primary),
+    rtl: hasArabic(names.primary),
   });
-  if (primary !== doc.storeName) {
-    ops.push({ kind: "text", text: doc.storeName, size: 22, align: "center", rtl: hasArabic(doc.storeName) });
+  if (names.secondary) {
+    ops.push({
+      kind: "text",
+      text: names.secondary,
+      size: 22,
+      align: "center",
+      rtl: hasArabic(names.secondary),
+    });
+  }
+  if (names.store) {
+    ops.push({ kind: "text", text: names.store, size: 22, align: "center", rtl: hasArabic(names.store) });
   }
   ops.push(...centered(doc.storeAddress, 20, hasArabic(doc.storeAddress ?? "")));
   ops.push(...centered(doc.storePhone, 20));

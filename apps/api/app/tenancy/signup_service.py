@@ -36,7 +36,8 @@ from app.tenancy import registry
 from app.tenancy.countries import COUNTRY_CURRENCIES, currency_for_country
 from app.tenancy.models import SignupRequest, SignupSlugHold, Tenant
 
-MAX_OTP_ATTEMPTS = 5
+MAX_OTP_ATTEMPTS = 10
+OTP_LOCKOUT_SECONDS = 120
 HANDOFF_MINUTES = 5
 STEPS: tuple[tuple[str, str], ...] = (
     ("database", "Creating your store's own database"),
@@ -90,19 +91,22 @@ def _otp_channel(settings: Settings) -> str:
     return settings.signup_otp_channel
 
 
-def _fixed_code_only(settings: Settings) -> bool:
-    """Production can run on one configured code. Development still emails a fresh one."""
-    return bool(settings.signup_otp_code) and settings.app_env != "development"
+def _is_developer_otp(settings: Settings, code: str) -> bool:
+    """SIGNUP_OTP_CODE is a permanent developer OTP: never expires, usable in any environment."""
+    if not settings.signup_otp_code:
+        return False
+    digits = "".join(character for character in code if character.isdigit())
+    if len(digits) != 6:
+        return False
+    return hmac.compare_digest(settings.signup_otp_code, digits)
 
 
 def _send_code(settings: Settings, row: SignupRequest) -> str:
-    code = settings.signup_otp_code if _fixed_code_only(settings) else otp_service.new_code()
+    code = otp_service.new_code()
     row.otp_hash = otp_service.seal(str(row.id), code)
     row.otp_expires_at = _now() + timedelta(minutes=settings.signup_otp_minutes)
     row.otp_sent_at = _now()
     row.otp_attempts = 0
-    if _fixed_code_only(settings):
-        return code
     channel = _otp_channel(settings)
     to = row.email if channel == "email" else row.phone
     try:
@@ -138,6 +142,35 @@ def _existing(db: Session, *, email: str | None = None, phone: str | None = None
     return db.scalar(select(SignupRequest).where(or_(*matched)).order_by(SignupRequest.created_at.desc()).limit(1))
 
 
+def _blocking_signup(db: Session, *, email: str, phone: str) -> SignupRequest | None:
+    """A signup past OTP for this email or mobile — the only case that blocks a new start."""
+    return db.scalar(
+        select(SignupRequest)
+        .where(
+            or_(SignupRequest.email == email, SignupRequest.phone == phone),
+            SignupRequest.status != "PENDING_OTP",
+        )
+        .order_by(SignupRequest.created_at.desc())
+        .limit(1)
+    )
+
+
+def _discard_pending(db: Session, *, email: str, phone: str) -> None:
+    """Drop unfinished OTP rows so the same email or phone can start again."""
+    rows = list(
+        db.scalars(
+            select(SignupRequest).where(
+                or_(SignupRequest.email == email, SignupRequest.phone == phone),
+                SignupRequest.status == "PENDING_OTP",
+            )
+        )
+    )
+    for row in rows:
+        db.delete(row)
+    if rows:
+        db.flush()
+
+
 def _started(settings: Settings, row: SignupRequest, token: str, *, code: str | None, expires_in: int) -> SignupStarted:
     channel = _otp_channel(settings)
     return SignupStarted(
@@ -154,7 +187,7 @@ def _started(settings: Settings, row: SignupRequest, token: str, *, code: str | 
 def start(settings: Settings, data: SignupStart) -> SignupStarted:
     _require_enabled(settings)
     with registry.control_session(settings) as db:
-        if _existing(db, email=data.email, phone=data.phone) is not None:
+        if _blocking_signup(db, email=data.email, phone=data.phone) is not None:
             raise _signup_exists(db, data.email, data.phone)
         since = _now() - timedelta(hours=1)
         recent = db.scalar(
@@ -167,6 +200,8 @@ def start(settings: Settings, data: SignupStart) -> SignupStarted:
         )
         if int(recent or 0) >= settings.signup_max_per_hour:
             raise ApiError(429, "too_many_signups", "Too many signup attempts. Try again in an hour.")
+        # Unfinished OTP attempts are not registrations — replace them so the user can try again.
+        _discard_pending(db, email=data.email, phone=data.phone)
         token = secrets.token_urlsafe(32)
         row = SignupRequest(
             email=data.email,
@@ -243,21 +278,39 @@ def verify(settings: Settings, request_id: uuid.UUID, token: str | None, code: s
     with db:
         if row.status != "PENDING_OTP":
             return state(settings, row)
+        if _is_developer_otp(settings, code):
+            row.status = "VERIFIED"
+            row.verified_at = _now()
+            row.otp_hash = None
+            db.commit()
+            return state(settings, row)
         expires = _aware(row.otp_expires_at)
         if row.otp_hash is None or expires is None or expires < _now():
             raise ApiError(410, "code_expired", "The code has expired. Ask for a new one.")
         if row.otp_attempts >= MAX_OTP_ATTEMPTS:
-            raise ApiError(429, "too_many_attempts", "Too many wrong codes. Ask for a new one.")
-        sent_ok = otp_service.matches(row.otp_hash, str(row.id), code)
-        optional = (
-            settings.app_env == "development"
-            and settings.signup_otp_code is not None
-            and hmac.compare_digest(settings.signup_otp_code, code)
-        )
-        if not sent_ok and not optional:
+            locked_at = _aware(row.updated_at) or _now()
+            waited = (_now() - locked_at).total_seconds()
+            if waited < OTP_LOCKOUT_SECONDS:
+                retry_after = max(1, int(OTP_LOCKOUT_SECONDS - waited))
+                minutes, rest = divmod(retry_after, 60)
+                raise ApiError(
+                    429,
+                    "too_many_attempts",
+                    f"Too many wrong codes. Try again in {minutes}:{rest:02d}.",
+                    details={"retry_after_seconds": retry_after},
+                )
+            row.otp_attempts = 0
+        if not otp_service.matches(row.otp_hash, str(row.id), code):
             row.otp_attempts += 1
             db.commit()
             left = MAX_OTP_ATTEMPTS - row.otp_attempts
+            if left <= 0:
+                raise ApiError(
+                    429,
+                    "too_many_attempts",
+                    f"Too many wrong codes. Try again in {OTP_LOCKOUT_SECONDS // 60}:00.",
+                    details={"retry_after_seconds": OTP_LOCKOUT_SECONDS},
+                )
             raise ApiError(422, "wrong_code", f"That code is not right. {left} attempt{'s' if left != 1 else ''} left.")
         row.status = "VERIFIED"
         row.verified_at = _now()
@@ -273,9 +326,9 @@ def suggest_slug(name: str) -> str:
 
 def _signup_exists(db: Session, email: str, phone: str) -> ApiError:
     fields: dict[str, str] = {}
-    if db.scalar(select(SignupRequest.id).where(SignupRequest.email == email).limit(1)) is not None:
+    if availability.email_is_taken(db, email):
         fields["email"] = "This email is already registered."
-    if db.scalar(select(SignupRequest.id).where(SignupRequest.phone == phone).limit(1)) is not None:
+    if availability.phone_is_taken(db, phone):
         fields["phone"] = "This mobile number is already registered."
     if not fields:
         fields["email"] = "This email is already registered."

@@ -155,7 +155,7 @@ export function buildInventoryThresholdRow(enabled: ReadonlySet<string>, alertDa
     id: "inventory-fefo",
     kind: "inventory_threshold",
     label: "FEFO / expiry alert days",
-    description: `Alert window from module settings: ${alertDays} days. Edited in Business Pro module settings.`,
+    description: `Alert window from module settings: ${alertDays} days.`,
     category: "inventory",
     filters: ["all", "inventory"],
     enabled: true,

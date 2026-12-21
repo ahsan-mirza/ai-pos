@@ -17,7 +17,7 @@ import {
   Sun,
   Type,
 } from "lucide-react";
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState } from "react";
 import { useRegisterLayout, type CatalogDensity, type RegisterTheme } from "../../components/RegisterLayout";
 import {
   DEFAULT_PRIMARY,
@@ -36,8 +36,8 @@ import {
   SettingsOwnershipBadge,
   SettingsSelect,
   SettingsStatus,
-  SettingsSwitch,
   SettingsTextInput,
+  SettingsToggleField,
 } from "./settingsUi";
 
 const MIN_CONTRAST = 3;
@@ -183,8 +183,8 @@ export function AppearancePanel({
     }
   }, [locale]);
 
-  const openHardware = () => {
-    const next = settingsLocation("hardware");
+  const openReceiptLayout = () => {
+    const next = settingsLocation("receipts");
     const sectionId = settingsSection(next);
     if (window.location.hash !== next) {
       const base = `${window.location.pathname}${window.location.search}`;
@@ -238,38 +238,31 @@ export function AppearancePanel({
         </SettingsCard>
 
         <SettingsCard icon={<LayoutGrid className="h-4 w-4" aria-hidden="true" />} title="Quick settings" description="Common register preferences.">
-          <SettingsFormGrid>
-            <RuleRow
+          <div className="flex min-w-0 flex-col gap-4" data-appearance="quick-settings">
+            <SettingsToggleField
               label="Dark mode"
-              hint={theme === "system" ? "Following the operating system." : undefined}
-              control={
-                <SettingsSwitch
-                  label="Dark mode"
-                  checked={theme === "dark"}
-                  onChange={(on) => setTheme(on ? "dark" : "light")}
-                />
-              }
+              checked={theme === "dark"}
+              onChange={(on) => setTheme(on ? "dark" : "light")}
+              hint={theme === "system" ? "Following the operating system." : null}
             />
-            <RuleRow
+            <SettingsToggleField
               label="Compact UI"
-              control={<SettingsSwitch label="Compact UI" checked={density === "compact"} onChange={(on) => setDensity(on ? "compact" : "comfortable")} />}
+              checked={density === "compact"}
+              onChange={(on) => setDensity(on ? "compact" : "comfortable")}
             />
-            <RuleRow
-              label="Show item images"
-              control={<SettingsSwitch label="Show item images" checked={showImages} onChange={setShowImages} />}
-            />
-            <RuleRow
+            <SettingsToggleField label="Show item images" checked={showImages} onChange={setShowImages} />
+            <SettingsToggleField
               label="Large touch buttons"
-              control={
-                <SettingsSwitch label="Large touch buttons" checked={density === "large"} onChange={(on) => setDensity(on ? "large" : "comfortable")} />
-              }
+              checked={density === "large"}
+              onChange={(on) => setDensity(on ? "large" : "comfortable")}
             />
-            <SettingsField label="Application language">
-              <div className="flex h-11 items-center">
-                <LanguageSwitch />
+            <div className="block min-w-0 text-sm">
+              <span className="font-medium text-zinc-800">Application language</span>
+              <div className="mt-1.5 flex h-11 min-w-0 items-center justify-end rounded-xl border border-zinc-200 bg-white px-3 dark:border-zinc-700 dark:bg-zinc-900">
+                <LanguageSwitch className="shrink-0" />
               </div>
-            </SettingsField>
-          </SettingsFormGrid>
+            </div>
+          </div>
         </SettingsCard>
 
         <SettingsCard icon={<Palette className="h-4 w-4" aria-hidden="true" />} title="Theme & color" description="Saved on this register and applied immediately.">
@@ -382,7 +375,7 @@ export function AppearancePanel({
             </SettingsField>
           </SettingsFormGrid>
           <p className="mt-3 text-xs text-zinc-500">
-            Receipt language is separate and managed under Receipt printer & drawer.
+            Receipt language is separate and managed under Receipt layout.
           </p>
         </SettingsCard>
 
@@ -412,30 +405,31 @@ export function AppearancePanel({
           </SettingsFormGrid>
         </SettingsCard>
 
-        <SettingsCard icon={<Accessibility className="h-4 w-4" aria-hidden="true" />} title="Accessibility" description="Only preferences that this register already supports.">
-          <SettingsFormGrid>
-            <RuleRow
+        <SettingsCard
+          icon={<Accessibility className="h-4 w-4" aria-hidden="true" />}
+          title="Accessibility"
+          description="Only preferences that this register already supports."
+        >
+          <div className="flex min-w-0 flex-col gap-4" data-appearance="accessibility">
+            <SettingsToggleField
               label="Larger touch targets"
+              checked={density === "large"}
+              onChange={(on) => setDensity(on ? "large" : "comfortable")}
               hint="Uses Large touch density."
-              control={
-                <SettingsSwitch
-                  label="Larger touch targets"
-                  checked={density === "large"}
-                  onChange={(on) => setDensity(on ? "large" : "comfortable")}
-                />
-              }
             />
-            <RuleRow
+            <SettingsToggleField
               label="Reduce motion"
+              checked={reducedMotion}
+              disabled
               hint="Follows the operating system preference."
-              control={<SettingsSwitch label="Reduce motion" checked={reducedMotion} disabled onChange={() => undefined} />}
             />
-            <RuleRow
+            <SettingsToggleField
               label="Visible keyboard focus"
+              checked
+              disabled
               hint="Focus rings stay on for keyboard navigation."
-              control={<SettingsSwitch label="Visible keyboard focus" checked disabled onChange={() => undefined} />}
             />
-          </SettingsFormGrid>
+          </div>
         </SettingsCard>
       </div>
 
@@ -451,7 +445,7 @@ export function AppearancePanel({
           </div>
           <div>
             <dt className="text-xs text-zinc-500">Receipt language</dt>
-            <dd className="font-semibold text-zinc-900">Hardware settings (shared)</dd>
+            <dd className="font-semibold text-zinc-900">Receipt layout (shared)</dd>
           </div>
         </dl>
         <div className="mt-4 flex flex-wrap gap-2">
@@ -465,10 +459,10 @@ export function AppearancePanel({
           </button>
           <button
             type="button"
-            onClick={openHardware}
+            onClick={openReceiptLayout}
             className="inline-flex h-11 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70"
           >
-            Open receipt language
+            Open receipt layout
           </button>
         </div>
         <p className="mt-3 inline-flex items-start gap-2 text-xs text-zinc-500">
@@ -482,14 +476,3 @@ export function AppearancePanel({
   );
 }
 
-function RuleRow({ label, hint, control }: { label: string; hint?: string; control: ReactNode }) {
-  return (
-    <div className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-zinc-100 bg-zinc-50 px-3 py-2.5 sm:col-span-2">
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-zinc-900">{label}</p>
-        {hint ? <p className="mt-0.5 text-[0.6875rem] leading-snug text-zinc-500">{hint}</p> : null}
-      </div>
-      {control}
-    </div>
-  );
-}

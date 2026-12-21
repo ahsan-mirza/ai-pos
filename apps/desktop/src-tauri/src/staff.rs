@@ -24,20 +24,33 @@ pub struct NewStaff {
     pub full_name: String,
     pub store_id: String,
     pub role_name: String,
+    /// JSON array of permission strings for custom roles. Built-in Cashier / Store Manager ignore this.
+    pub permissions_json: Option<String>,
     pub pin: String,
     pub event_id: String,
 }
 
-fn permissions_for(role: &str) -> Result<&'static str, String> {
+fn permissions_for(role: &str, override_json: Option<&str>) -> Result<String, String> {
     match role {
-        "Cashier" => Ok("[\"pos:access\"]"),
+        "Cashier" => Ok("[\"pos:access\"]".into()),
         "Store Manager" => {
-            Ok("[\"pos:access\",\"users:create\",\"users:update\",\"inventory:adjust_stock\"]")
+            Ok("[\"pos:access\",\"users:create\",\"users:update\",\"inventory:adjust_stock\"]".into())
         }
         "Super Admin" | "Platform Super Admin" => {
             Err("This register cannot grant that role.".into())
         }
-        _ => Err("That role is not available on this register.".into()),
+        _ => {
+            let raw = override_json
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .ok_or_else(|| "Custom roles need permissions from the server.".to_string())?;
+            let parsed: serde_json::Value =
+                serde_json::from_str(raw).map_err(|_| "Custom role permissions are not valid JSON.".to_string())?;
+            if !parsed.is_array() {
+                return Err("Custom role permissions must be a JSON array.".into());
+            }
+            Ok(raw.to_string())
+        }
     }
 }
 
@@ -50,10 +63,13 @@ fn assert_actor(
     if actor_store != staff_store {
         return Err("You can only manage staff at your own branch.".into());
     }
+    if requested == "Super Admin" || requested == "Platform Super Admin" {
+        return Err("You cannot grant that role.".into());
+    }
     match actor_role {
         "Store Manager" if requested == "Cashier" => Ok(()),
-        "Super Admin" if requested == "Cashier" || requested == "Store Manager" => Ok(()),
-        "Store Manager" | "Super Admin" => Err("You cannot grant that role.".into()),
+        "Super Admin" => Ok(()),
+        "Store Manager" => Err("You cannot grant that role.".into()),
         _ => Err("You cannot manage staff.".into()),
     }
 }
@@ -68,7 +84,7 @@ pub fn create_local(db: &Db, staff: NewStaff) -> Result<String, String> {
         &staff.actor_store_id,
         &staff.store_id,
     )?;
-    let permissions = permissions_for(&staff.role_name)?;
+    let permissions = permissions_for(&staff.role_name, staff.permissions_json.as_deref())?;
     if staff.pin.len() != 4 || !staff.pin.chars().all(|item| item.is_ascii_digit()) {
         return Err("A register PIN is four digits.".into());
     }
@@ -322,11 +338,12 @@ pub fn edit_local(
     user_id: &str,
     full_name: &str,
     role_name: &str,
+    permissions_json: Option<&str>,
     event_id: &str,
     tenant_id: &str,
     terminal_id: &str,
 ) -> Result<(), String> {
-    let permissions = permissions_for(role_name)?;
+    let permissions = permissions_for(role_name, permissions_json)?;
     db.transaction(|tx| {
         let (store_id, current_role): (String, String) = tx
             .query_row(
@@ -462,7 +479,7 @@ pub fn import_accepted(
     if !verifier.starts_with("$argon2") {
         return Err("Staff credentials must arrive as an Argon2 verifier.".into());
     }
-    let permissions = permissions_for(role_name)?;
+    let permissions = permissions_for(role_name, None)?;
     let is_active = i64::from(active);
     db.transaction(|tx| {
         tx.execute(
@@ -523,6 +540,7 @@ mod tests {
             full_name: "New Cashier".into(),
             store_id: "branch-a".into(),
             role_name: role.into(),
+            permissions_json: None,
             pin: pin.into(),
             event_id: "event-create-1".into(),
         }

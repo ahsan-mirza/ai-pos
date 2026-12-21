@@ -1,7 +1,9 @@
 import {
   Capability,
   DEFAULT_MODULE_SETTINGS,
+  PROFILE_PRESETS,
   Permission,
+  isCapability,
   profileSpec,
   type BusinessSettings,
   type ModuleSettings,
@@ -18,11 +20,12 @@ import {
   Utensils,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useShell } from "../../components/shell/ShellContext";
 import { useCapabilities } from "../../lib/capabilities";
 import { RetailRequestError, retailCall } from "../../lib/retailClient";
 import { canOpenInventory, INVENTORY_TAB_HANDOFF, inventoryTabs } from "../inventory/tabs";
+import { sameSelection, syncCapabilitiesFromSettings, toggleModule } from "./capabilityToggle";
 import { settingsAuditSummary } from "./settingsAudit";
 import {
   SettingsCard,
@@ -32,8 +35,8 @@ import {
   SettingsSaveBar,
   SettingsSelect,
   SettingsStatus,
-  SettingsSwitch,
   SettingsTextInput,
+  SettingsToggleField,
 } from "./settingsUi";
 
 function modulesOf(raw: Partial<ModuleSettings> | null | undefined): ModuleSettings {
@@ -71,15 +74,7 @@ function RuleSwitch({
   disabled?: boolean;
   onChange?: (value: boolean) => void;
 }) {
-  return (
-    <div className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-zinc-100 bg-zinc-50 px-3 py-2.5">
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-zinc-900">{label}</p>
-        {hint ? <p className="mt-0.5 text-[0.6875rem] leading-snug text-zinc-500">{hint}</p> : null}
-      </div>
-      <SettingsSwitch label={label} checked={checked} disabled={disabled || onChange == null} onChange={onChange ?? (() => undefined)} />
-    </div>
-  );
+  return <SettingsToggleField label={label} checked={checked} hint={hint} disabled={disabled} onChange={onChange} />;
 }
 
 function ManagementLink({
@@ -125,10 +120,16 @@ export function ProductsInventoryPanel({
   const { navigate } = useShell();
   const { profile, enabled, foodAndBeverage, modules, available } = useCapabilities();
   const sourceModules = modulesOf(settings?.module_settings ?? modules);
+  const sourceCaps = useMemo(() => {
+    if (settings?.capabilities?.length) return new Set(settings.capabilities.filter(isCapability));
+    return new Set(enabled);
+  }, [settings?.capabilities, enabled]);
   const editable = canManage && !offline && settings != null;
   const locked = !editable;
   const [draft, setDraft] = useState<ModuleSettings>(sourceModules);
+  const [draftCaps, setDraftCaps] = useState(() => new Set(sourceCaps));
   const [saved, setSaved] = useState(JSON.stringify(sourceModules));
+  const [savedCaps, setSavedCaps] = useState(() => [...sourceCaps].sort().join("\n"));
   const [alertDays, setAlertDays] = useState(String(sourceModules.fefo.alert_days));
   const [pluLength, setPluLength] = useState(String(sourceModules.weighed_items.embedded_barcodes.plu_length));
   const [prefixes, setPrefixes] = useState(sourceModules.weighed_items.embedded_barcodes.prefixes.join(", "));
@@ -140,15 +141,20 @@ export function ProductsInventoryPanel({
   useEffect(() => {
     if (busy) return;
     const next = modulesOf(settings?.module_settings ?? modules);
-    if (JSON.stringify(next) === saved) return;
-    if (JSON.stringify(draft) !== saved) return;
+    const nextCapsKey = [...sourceCaps].sort().join("\n");
+    const modulesClean = JSON.stringify(draft) === saved;
+    const capsClean = [...draftCaps].sort().join("\n") === savedCaps;
+    if (!modulesClean || !capsClean) return;
+    if (JSON.stringify(next) === saved && nextCapsKey === savedCaps) return;
     setDraft(next);
+    setDraftCaps(new Set(sourceCaps));
     setAlertDays(String(next.fefo.alert_days));
     setPluLength(String(next.weighed_items.embedded_barcodes.plu_length));
     setPrefixes(next.weighed_items.embedded_barcodes.prefixes.join(", "));
     setBagFee((next.bags.fee_cents / 100).toFixed(2));
     setSaved(JSON.stringify(next));
-  }, [settings, modules, busy, draft, saved]);
+    setSavedCaps(nextCapsKey);
+  }, [settings, modules, sourceCaps, busy, draft, draftCaps, saved, savedCaps]);
 
   const parsedAlert = Number.parseInt(alertDays, 10);
   const parsedPlu = Number.parseInt(pluLength, 10);
@@ -169,7 +175,9 @@ export function ProductsInventoryPanel({
     },
     bags: { ...draft.bags, fee_cents: Number.isFinite(parsedFee) ? parsedFee : draft.bags.fee_cents },
   };
-  const dirty = JSON.stringify(nextModules) !== saved;
+  const modulesDirty = JSON.stringify(nextModules) !== saved;
+  const capsDirty = [...draftCaps].sort().join("\n") !== savedCaps;
+  const dirty = modulesDirty || capsDirty;
   const problem =
     !Number.isFinite(parsedAlert) || parsedAlert < 1 || parsedAlert > 365
       ? "Enter an expiry alert window from 1 to 365 days."
@@ -179,16 +187,16 @@ export function ProductsInventoryPanel({
   const barcodes = moduleSettings.weighed_items.embedded_barcodes;
   const bags = moduleSettings.bags;
   const spec = profileSpec(profile);
-  const weighed = enabled.has(Capability.WeighedItems);
-  const fefo = enabled.has(Capability.Fefo);
-  const serial = enabled.has(Capability.SerialTracking);
-  const variants = enabled.has(Capability.VariantsMatrix);
-  const recipes = enabled.has(Capability.Recipes);
-  const modifiers = enabled.has(Capability.MenuModifiers);
-  const promotions = enabled.has(Capability.Promotions);
+  const weighed = draftCaps.has(Capability.WeighedItems);
+  const fefo = draftCaps.has(Capability.Fefo);
+  const serial = draftCaps.has(Capability.SerialTracking);
+  const variants = draftCaps.has(Capability.VariantsMatrix);
+  const recipes = draftCaps.has(Capability.Recipes);
+  const modifiers = draftCaps.has(Capability.MenuModifiers);
+  const promotions = draftCaps.has(Capability.Promotions);
   const groceryTill = fefo || weighed;
-  const tabs = inventoryTabs(profile, enabled, permissions);
-  const canInventory = canOpenInventory(profile, enabled, permissions);
+  const tabs = inventoryTabs(profile, draftCaps, permissions);
+  const canInventory = canOpenInventory(profile, draftCaps, permissions);
   const canOpen = (id: string) => canInventory && tabs.some((tab) => tab.id === id);
   const syncTone = offline ? "warn" : available || settings ? "ok" : "neutral";
   const syncLabel = offline ? "Offline snapshot" : available || settings ? "Synced with Business Pro" : "Waiting";
@@ -205,11 +213,13 @@ export function ProductsInventoryPanel({
   const discard = () => {
     const next = modulesOf(settings?.module_settings ?? modules);
     setDraft(next);
+    setDraftCaps(new Set(sourceCaps));
     setAlertDays(String(next.fefo.alert_days));
     setPluLength(String(next.weighed_items.embedded_barcodes.plu_length));
     setPrefixes(next.weighed_items.embedded_barcodes.prefixes.join(", "));
     setBagFee((next.bags.fee_cents / 100).toFixed(2));
     setSaved(JSON.stringify(next));
+    setSavedCaps([...sourceCaps].sort().join("\n"));
     setError(null);
     setNotice(null);
   };
@@ -220,15 +230,30 @@ export function ProductsInventoryPanel({
     setError(null);
     setNotice(null);
     try {
-      const row = await retailCall<BusinessSettings>("PUT", "/api/v1/settings/modules", nextModules);
+      let row: BusinessSettings | null = null;
+      if (modulesDirty) {
+        row = await retailCall<BusinessSettings>("PUT", "/api/v1/settings/modules", nextModules);
+      }
+      if (capsDirty) {
+        const preset = new Set(PROFILE_PRESETS[profile]?.capabilities ?? []);
+        row = await retailCall<BusinessSettings>("PUT", "/api/v1/settings/profile", {
+          business_profile: profile,
+          capabilities: sameSelection(draftCaps, preset) ? null : [...draftCaps],
+        });
+      }
+      if (row == null) return;
       onSaved?.(row);
-      const resolved = modulesOf(row.module_settings);
+      syncCapabilitiesFromSettings(row);
+      const resolved = modulesOf(row.module_settings ?? nextModules);
+      const resolvedCaps = new Set((row.capabilities ?? [...draftCaps]).filter(isCapability));
       setDraft(resolved);
+      setDraftCaps(resolvedCaps);
       setAlertDays(String(resolved.fefo.alert_days));
       setPluLength(String(resolved.weighed_items.embedded_barcodes.plu_length));
       setPrefixes(resolved.weighed_items.embedded_barcodes.prefixes.join(", "));
       setBagFee((resolved.bags.fee_cents / 100).toFixed(2));
       setSaved(JSON.stringify(resolved));
+      setSavedCaps([...resolvedCaps].sort().join("\n"));
       setNotice("Module settings saved. Other registers apply them on their next sync.");
     } catch (caught) {
       const message =
@@ -249,7 +274,7 @@ export function ProductsInventoryPanel({
         <SettingsOwnershipBadge>
           {canManage
             ? "Business-wide administrators can edit catalogue module settings here. Changes sync with Business Pro and every register."
-            : "Managed in Business Pro. This register shows accepted catalogue and stock module settings and does not edit them."}
+            : "Only a business-wide administrator can change catalogue module settings on this register."}
         </SettingsOwnershipBadge>
         <SettingsStatus tone={syncTone}>{syncLabel}</SettingsStatus>
       </div>
@@ -413,7 +438,12 @@ export function ProductsInventoryPanel({
             <SettingsField label="Price lists">
               <SettingsTextInput value="Managed in Inventory → Price lists" readOnly />
             </SettingsField>
-            <RuleSwitch label="Promotions module" checked={promotions} />
+            <RuleSwitch
+              label="Promotions module"
+              checked={promotions}
+              disabled={!editable}
+              onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.Promotions, on)) : undefined}
+            />
             <RuleSwitch
               label="POS price override"
               checked={permissions.includes(Permission.PosPriceOverride)}
@@ -448,23 +478,63 @@ export function ProductsInventoryPanel({
         <SettingsCard
           icon={foodAndBeverage ? <Utensils className="h-4 w-4" aria-hidden="true" /> : <Scale className="h-4 w-4" aria-hidden="true" />}
           title="Business profile settings"
-          description={`${spec.shortLabel} catalogue capabilities. Turn modules on or off in Business Pro.`}
+          description={`${spec.shortLabel} catalogue capabilities. Changes sync with Business Pro and every register.`}
           action={<SettingsStatus tone="ok">{spec.shortLabel}</SettingsStatus>}
         >
           <SettingsFormGrid>
             {foodAndBeverage ? (
               <>
-                <RuleSwitch label="Use recipes & ingredients" checked={recipes} />
-                <RuleSwitch label="Enable menu modifiers" checked={modifiers} />
-                <RuleSwitch label="Allow weighed items (PLU)" checked={weighed} />
-                <RuleSwitch label="Enable serial / IMEI tracking" checked={serial} />
+                <RuleSwitch
+                  label="Use recipes & ingredients"
+                  checked={recipes}
+                  disabled={!editable}
+                  onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.Recipes, on)) : undefined}
+                />
+                <RuleSwitch
+                  label="Enable menu modifiers"
+                  checked={modifiers}
+                  disabled={!editable}
+                  onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.MenuModifiers, on)) : undefined}
+                />
+                <RuleSwitch
+                  label="Allow weighed items (PLU)"
+                  checked={weighed}
+                  disabled={!editable}
+                  onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.WeighedItems, on)) : undefined}
+                />
+                <RuleSwitch
+                  label="Enable serial / IMEI tracking"
+                  checked={serial}
+                  disabled={!editable}
+                  onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.SerialTracking, on)) : undefined}
+                />
               </>
             ) : (
               <>
-                <RuleSwitch label="Size / colour variants" checked={variants} />
-                <RuleSwitch label="Enable serial / IMEI tracking" checked={serial} />
-                <RuleSwitch label="Allow weighed items (PLU)" checked={weighed} />
-                <RuleSwitch label="FEFO / expiry batches" checked={fefo} />
+                <RuleSwitch
+                  label="Size / colour variants"
+                  checked={variants}
+                  disabled={!editable}
+                  onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.VariantsMatrix, on)) : undefined}
+                />
+                <RuleSwitch
+                  label="Enable serial / IMEI tracking"
+                  checked={serial}
+                  disabled={!editable}
+                  onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.SerialTracking, on)) : undefined}
+                />
+                <RuleSwitch
+                  label="Allow weighed items (PLU)"
+                  checked={weighed}
+                  disabled={!editable}
+                  onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.WeighedItems, on)) : undefined}
+                />
+                <RuleSwitch
+                  label="FEFO / expiry batches"
+                  checked={fefo}
+                  disabled={!editable}
+                  onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.Fefo, on)) : undefined}
+                />
               </>
             )}
           </SettingsFormGrid>

@@ -96,6 +96,9 @@ def customer_out(
         available_credit_cents=customer.available_credit_cents,
         payment_terms=customer.payment_terms,  # type: ignore[arg-type]
         address=customer.address,
+        city=customer.city,
+        state=customer.state,
+        country=customer.country,
         is_active=customer.is_active,
         overdue_cents=overdue_cents,
         open_invoice_count=open_invoice_count,

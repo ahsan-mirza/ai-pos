@@ -11,14 +11,11 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import Principal
 from app.core.errors import ApiError
-from app.core.permissions import CASHIER_ROLE_ID, STORE_MANAGER_ROLE_ID
 from app.models.role import Role
 from app.models.staff_provisioning import StaffProvisioningEvent
 from app.models.user import User
 from app.services import audit
 from app.services.rbac_service import _assert_can_grant, _assert_store_scope
-
-ALLOWED_ROLES = {"Cashier": CASHIER_ROLE_ID, "Store Manager": STORE_MANAGER_ROLE_ID}
 
 
 def _digest(body: dict[str, object]) -> str:
@@ -125,15 +122,16 @@ def accepted_staff(db: Session) -> list[dict[str, object]]:
 
 
 def _apply(db: Session, actor: Principal, body: dict[str, object], operation: str) -> User:
-    role_name = str(body.get("role_name") or "")
-    if role_name in {"Super Admin", "Platform Super Admin"} or role_name not in ALLOWED_ROLES:
+    role_name = str(body.get("role_name") or "").strip()
+    if not role_name or role_name in {"Super Admin", "Platform Super Admin"}:
         raise ApiError(403, "role_not_allowed", "This register cannot grant that role.")
     actor_role = actor.user.role.name if actor.user is not None and actor.user.role is not None else ""
-    if actor_role == "Store Manager" and role_name != "Cashier":
-        raise ApiError(403, "role_not_allowed", "You cannot grant that role.")
     if actor_role not in {"Store Manager", "Super Admin"}:
         raise ApiError(403, "role_not_allowed", "You cannot manage staff.")
-    role = db.get(Role, uuid.UUID(ALLOWED_ROLES[role_name]))
+    # Store Managers stay limited to Cashier seats; Super Admin may grant any non-admin role they hold.
+    if actor_role == "Store Manager" and role_name != "Cashier":
+        raise ApiError(403, "role_not_allowed", "You cannot grant that role.")
+    role = db.scalar(select(Role).where(Role.name == role_name).limit(1))
     if role is None:
         raise ApiError(422, "unknown_role", "That role is not available.")
     _assert_can_grant(actor, set(role.permissions))

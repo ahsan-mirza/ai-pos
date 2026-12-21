@@ -16,6 +16,9 @@ export interface Customer {
   available_credit_cents: number;
   payment_terms: PaymentTerms;
   address: string | null;
+  city?: string | null;
+  state?: string | null;
+  country?: string | null;
   is_active: boolean;
   overdue_cents: number;
   open_invoice_count: number;
@@ -91,6 +94,9 @@ export interface CustomerWrite {
   credit_limit_cents: number;
   payment_terms: PaymentTerms;
   address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  country?: string | null;
   is_active?: boolean;
   whatsapp_opt_in?: boolean;
   sms_opt_in?: boolean;

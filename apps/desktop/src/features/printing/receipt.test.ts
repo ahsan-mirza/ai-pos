@@ -71,15 +71,16 @@ describe("receipt", () => {
     expect(rows[1]?.detail).toBe("IMEI 356789012345678");
   });
 
-  it("titles follow the UAE full vs simplified rule", () => {
+  it("titles a TRN slip as Tax Invoice only", () => {
     expect(receiptTitle(null, null, 100).title).toBe("Receipt");
-    expect(receiptTitle("100000000000003", null, 100).title).toBe("Simplified Tax Invoice");
+    expect(receiptTitle("100000000000003", null, 100).title).toBe("Tax Invoice");
     expect(receiptTitle("100000000000003", "100000000000004", 100).title).toBe("Tax Invoice");
     expect(receiptTitle("100000000000003", null, 1_000_001).title).toBe("Tax Invoice");
+    expect(receiptTitle("100000000000003", null, 100).titleAr).toBe("فاتورة ضريبية");
   });
 
-  it("titles follow ZATCA: only a VAT-registered buyer gets a standard tax invoice", () => {
-    expect(receiptTitle("300000000000003", null, 5_000_000, "zatca").title).toBe("Simplified Tax Invoice");
+  it("titles ZATCA slips as Tax Invoice whether or not the buyer has a VAT number", () => {
+    expect(receiptTitle("300000000000003", null, 5_000_000, "zatca").title).toBe("Tax Invoice");
     expect(receiptTitle("300000000000003", "311111111100003", 100, "zatca").title).toBe("Tax Invoice");
   });
 
@@ -98,8 +99,8 @@ describe("receipt", () => {
 
   it("prints the TRN and the English title unless the receipt language is Arabic", () => {
     const doc: ReceiptDoc = {
-      title: "Simplified Tax Invoice",
-      titleAr: "فاتورة ضريبية مبسطة",
+      title: "Tax Invoice",
+      titleAr: "فاتورة ضريبية",
       number: "DT-01-000001",
       issuedAt: new Date(2026, 9, 19, 9, 5),
       storeName: "Downtown",
@@ -122,16 +123,60 @@ describe("receipt", () => {
     };
     const texts = receiptOps(doc).flatMap((op) => ("text" in op ? [op.text] : "right" in op ? [op.right] : []));
     expect(texts).toContain("TRN 100000000000003");
-    expect(texts).toContain("Simplified Tax Invoice");
-    expect(texts).not.toContain("فاتورة ضريبية مبسطة");
+    expect(texts).toContain("Tax Invoice");
+    expect(texts).not.toContain("Simplified Tax Invoice");
     expect(texts).toContain("2026-10-19 09:05");
     const arabic = receiptOps({ ...doc, language: "ar" }).flatMap((op) =>
       "text" in op ? [op.text] : "left" in op ? [op.left] : [],
     );
-    expect(arabic).toContain("فاتورة ضريبية مبسطة");
+    expect(arabic).toContain("فاتورة ضريبية");
     expect(arabic.join(" ")).toContain("الرقم الضريبي 100000000000003");
     expect(arabic).not.toContain("Simplified Tax Invoice");
+    expect(arabic).not.toContain("فاتورة ضريبية مبسطة");
     expect(arabic).toContain("الرقم");
+  });
+
+  it("prints branding business names once and skips a duplicate branch name", () => {
+    const doc: ReceiptDoc = {
+      title: "Tax Invoice",
+      titleAr: "فاتورة ضريبية",
+      number: "DT-01-000002",
+      issuedAt: new Date(2026, 9, 19, 9, 5),
+      storeName: "Baristo",
+      storeAddress: "Dubai, UAE",
+      storePhone: null,
+      legalName: "Baristo",
+      legalNameAr: "باريستو",
+      trn: "100000000000003",
+      cashier: "Sara",
+      customer: null,
+      reference: null,
+      lines: [],
+      subtotalCents: 0,
+      taxCents: 0,
+      totalCents: 0,
+      tenders: [],
+      changeCents: null,
+      currency: "AED",
+      footer: "Thanks",
+      branding: {
+        logo_png: null,
+        language: "store",
+        business_name: "Baristo Cafe",
+        business_name_ar: "باريستو كافيه",
+        header_text: "Welcome",
+        header_text_ar: null,
+        footer_text: null,
+        footer_text_ar: null,
+        email: null,
+        website: null,
+      },
+    };
+    const texts = receiptOps(doc).flatMap((op) => ("text" in op ? [op.text] : []));
+    expect(texts.filter((text) => text === "Baristo Cafe")).toHaveLength(1);
+    expect(texts.filter((text) => text === "باريستو كافيه")).toHaveLength(1);
+    expect(texts).not.toContain("Baristo");
+    expect(texts).not.toContain("باريستو");
   });
 
   it("prints a gift receipt with items and the return code but no prices", () => {

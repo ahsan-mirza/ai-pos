@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import Principal, authorize
+from app.core.deps import REGISTER_SCOPES, Principal, authorize
 from app.core.permissions import Permission
 from app.schemas.exports import GlAccountOut, GlAccountsWrite
 from app.schemas.loyalty import (
@@ -26,7 +26,7 @@ AtRegister = Annotated[
     Principal, Depends(authorize(Permission.POS_ACCESS, allow_device=True, scopes=("pos", "portal")))
 ]
 CanCustomers = Annotated[Principal, Depends(authorize(Permission.CUSTOMERS_MANAGE))]
-CanSettings = Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE))]
+CanSettings = Annotated[Principal, Depends(authorize(Permission.SETTINGS_MANAGE, scopes=REGISTER_SCOPES))]
 CanReport = Annotated[Principal, Depends(authorize(Permission.REPORTS_VAT))]
 
 

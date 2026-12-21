@@ -457,9 +457,6 @@ export function CurrencyPanel({
         action={<SettingsStatus tone={rateTone}>{rateStatus}</SettingsStatus>}
       >
         <SettingsFormGrid>
-          <SettingsField label="Rate source" hint="Provided by the exchange-rate service. Not editable on this register.">
-            <SettingsTextInput value={board?.provider?.trim() || (boardLoading ? "Loading…" : "Unavailable")} readOnly />
-          </SettingsField>
           <SettingsField label="Last successful update">
             <SettingsTextInput
               value={boardLoading ? "Loading…" : board?.as_of ? stamp(board.as_of) : boardError ? "No successful update" : "Unknown time"}
@@ -475,12 +472,13 @@ export function CurrencyPanel({
           </p>
           <button
             type="button"
+            aria-label="Refresh rates"
+            title="Refresh rates"
             onClick={() => setRefreshTick((value) => value + 1)}
             disabled={boardLoading || offline}
-            className="box-border inline-flex h-10 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+            className="box-border inline-flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
           >
             <RefreshCw className={`h-4 w-4 ${boardLoading ? "animate-spin" : ""}`} aria-hidden="true" />
-            Refresh rates
           </button>
         </div>
       </SettingsSection>

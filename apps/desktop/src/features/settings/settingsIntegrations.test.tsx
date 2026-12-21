@@ -154,7 +154,7 @@ describe("Settings Integrations Screen 12", () => {
   it("keeps integrations on the shared managed route", () => {
     expect(settingsSection("#/settings/integrations")).toBe("integrations");
     const route = visibleSettings("cafe", false, false).find((item) => item.id === "integrations");
-    expect(route?.managed).toBe(true);
+    expect(route?.managed).toBe(false);
     expect(route?.scope).toBe("business");
   });
 

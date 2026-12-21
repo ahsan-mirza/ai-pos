@@ -1875,7 +1875,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
         }
       >
         <div className="flex h-full min-h-0 min-w-0 flex-col">
-          <div className="shrink-0 space-y-2">
+          <div className="shrink-0 space-y-1.5">
           {cart.mode === "WHOLESALE" ? (
             <p className="rounded-xl border border-primary-500/20 bg-primary-500/10 px-4 py-3 text-sm text-zinc-700 dark:text-zinc-200">
               Wholesale pricing at <span className="font-semibold text-zinc-950 dark:text-white">{PRICE_TIER_LABELS[tier]}</span>
@@ -2068,7 +2068,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
 
           <div className="custom-scrollbar min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 py-1.5">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <div className="min-w-0 flex-1">
                 <SearchInput
                   id="product-search"
@@ -2093,10 +2093,10 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                   searchRef.current?.focus();
                   searchRef.current?.select();
                 }}
-                className="box-border inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 transition-colors hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/70 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                className="box-border inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 transition-colors hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/70 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
                 data-barcode-scan="button"
               >
-                <ScanLine size={20} aria-hidden="true" />
+                <ScanLine size={18} aria-hidden="true" />
               </button>
               <CatalogueViewToggle value={catalogueView} onChange={chooseCatalogueView} />
             </div>
@@ -2199,7 +2199,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                   : [];
                 setDetails({ product, variants });
               };
-              if (catalogueView === "list" && !food) {
+              if (catalogueView === "list") {
                 return (
                   <ProductListRow
                     key={product.id}
@@ -2207,11 +2207,11 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                     currency={currency}
                     amount={amount}
                     pricedFrom={from != null}
-                    menu={false}
+                    menu={food}
                     disabled={charging}
                     onSelect={() => select(product, true)}
                     onInfo={openInfo}
-                    onCheckBranches={() => setBranchCheck({ product })}
+                    onCheckBranches={food ? undefined : () => setBranchCheck({ product })}
                   />
                 );
               }

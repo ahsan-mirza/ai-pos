@@ -297,11 +297,15 @@ export function CustomersPage() {
             setEditing(null);
             setPrefill("");
           }}
-          onSaved={(saved) => {
-            setEditing(null);
+          onSaved={(saved, options) => {
+            setToast(`${saved.company_name ?? saved.name} saved.`);
             setPrefill("");
             setQuery("");
-            setToast(`${saved.company_name ?? saved.name} saved.`);
+            if (options?.addAnother) {
+              setEditing("new");
+            } else {
+              setEditing(null);
+            }
             void load();
           }}
         />

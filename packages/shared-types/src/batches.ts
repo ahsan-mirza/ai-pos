@@ -83,22 +83,85 @@ export interface ImportOptions {
   attribute_mapping?: Record<string, string>;
 }
 
+export type SupplierEntityType = "COMPANY" | "INDIVIDUAL";
+
 export interface Supplier {
   id: string;
   name: string;
   code: string;
+  entity_type?: SupplierEntityType;
+  trading_name?: string | null;
   contact_name: string | null;
+  contact_position?: string | null;
   phone: string | null;
   email: string | null;
+  website?: string | null;
+  address: string | null;
+  city?: string | null;
+  state?: string | null;
+  country?: string | null;
+  trn: string | null;
+  vat_registered?: boolean;
+  payment_terms_days: number;
+  credit_limit_cents?: number;
+  category?: string | null;
+  notes?: string | null;
   is_active: boolean;
+  lead_time_days: number;
+  moq: number;
+  pack_size: number;
   batch_count: number;
 }
 
 export interface SupplierCreate {
   name: string;
+  entity_type?: SupplierEntityType;
+  trading_name?: string | null;
   contact_name?: string | null;
+  contact_position?: string | null;
   phone?: string | null;
   email?: string | null;
+  website?: string | null;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  country?: string | null;
+  trn?: string | null;
+  vat_registered?: boolean;
+  payment_terms_days?: number;
+  credit_limit_cents?: number;
+  category?: string | null;
+  notes?: string | null;
+  is_active?: boolean;
+  lead_time_days?: number;
+  moq?: number;
+  pack_size?: number;
+}
+
+/** PUT /api/v1/payables/suppliers/{id} — full profile update. */
+export interface SupplierUpdate {
+  name?: string | null;
+  entity_type?: SupplierEntityType | null;
+  trading_name?: string | null;
+  contact_name?: string | null;
+  contact_position?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  website?: string | null;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  country?: string | null;
+  trn?: string | null;
+  vat_registered?: boolean | null;
+  payment_terms_days: number;
+  credit_limit_cents?: number | null;
+  category?: string | null;
+  notes?: string | null;
+  is_active?: boolean | null;
+  lead_time_days?: number | null;
+  moq?: number | null;
+  pack_size?: number | null;
 }
 
 export interface MappingTemplate {

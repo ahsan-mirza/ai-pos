@@ -108,8 +108,8 @@ describe("ConnectivityOfflinePanel", () => {
     expect(html).toContain("Offline Mode");
     expect(html).toContain("Synchronization");
     expect(html).toContain("Data &amp; Diagnostics");
-    expect(html).toContain("Connection status");
-    expect(html).toContain("Offline operation");
+    expect(html).toContain("Open Network");
+    expect(html).toContain("Open Offline Mode");
   });
 
   it("opens the printer tab content from initialTab", () => {
@@ -126,5 +126,25 @@ describe("ConnectivityOfflinePanel", () => {
       />,
     );
     expect(html).toContain("Printer card");
+  });
+
+  it("opens Data & Diagnostics as the aligned two-card layout", () => {
+    const html = renderToStaticMarkup(
+      <ConnectivityOfflinePanel
+        cashier="Cashier"
+        offline={false}
+        registerStatus={null}
+        settingsLoadError={null}
+        canConfigure
+        canManageReceiptLanguage
+        session={session}
+        initialTab="data"
+      />,
+    );
+    expect(html).toContain("Local data &amp; storage");
+    expect(html).toContain("Diagnostics");
+    expect(html).toContain("Open Sync Center");
+    expect(html).toContain('data-diagnostics-content-grid');
+    expect(html).not.toContain("Pending queue size");
   });
 });

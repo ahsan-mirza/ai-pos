@@ -31,11 +31,32 @@ class ApiModel(BaseModel):
 # --- Suppliers and templates ---------------------------------------------------------------------
 
 
+SupplierEntityType = Literal["COMPANY", "INDIVIDUAL"]
+
+
 class SupplierCreate(ApiModel):
     name: str = Field(min_length=2, max_length=120)
+    entity_type: SupplierEntityType = "COMPANY"
+    trading_name: str | None = Field(default=None, max_length=160)
     contact_name: str | None = Field(default=None, max_length=120)
+    contact_position: str | None = Field(default=None, max_length=120)
     phone: str | None = Field(default=None, max_length=40)
     email: str | None = Field(default=None, max_length=254)
+    website: str | None = Field(default=None, max_length=255)
+    address: str | None = Field(default=None, max_length=255)
+    city: str | None = Field(default=None, max_length=120)
+    state: str | None = Field(default=None, max_length=120)
+    country: str | None = Field(default=None, max_length=120)
+    trn: str | None = Field(default=None, pattern=r"^(\d{15})?$")
+    vat_registered: bool = False
+    payment_terms_days: int = Field(default=30, ge=0, le=365)
+    credit_limit_cents: int = Field(default=0, ge=0, le=10_000_000_000)
+    category: str | None = Field(default=None, max_length=80)
+    notes: str | None = Field(default=None, max_length=500)
+    is_active: bool = True
+    lead_time_days: int = Field(default=7, ge=0, le=365)
+    moq: int = Field(default=1, ge=1, le=1_000_000)
+    pack_size: int = Field(default=1, ge=1, le=1_000_000)
 
     @field_validator("phone")
     @classmethod
@@ -51,15 +72,58 @@ class SupplierCreate(ApiModel):
 
         return optional_email(value)
 
+    @field_validator("trn")
+    @classmethod
+    def empty_trn(cls, value: str | None) -> str | None:
+        if value is None or value.strip() == "":
+            return None
+        return value.strip()
+
+    @field_validator(
+        "address",
+        "contact_name",
+        "contact_position",
+        "trading_name",
+        "website",
+        "city",
+        "state",
+        "country",
+        "category",
+        "notes",
+    )
+    @classmethod
+    def tidy_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        return cleaned or None
+
 
 class SupplierOut(ApiModel):
     id: UUID
     name: str
     code: str
+    entity_type: SupplierEntityType = "COMPANY"
+    trading_name: str | None = None
     contact_name: str | None
+    contact_position: str | None = None
     phone: str | None
     email: str | None
+    website: str | None = None
+    address: str | None
+    city: str | None = None
+    state: str | None = None
+    country: str | None = None
+    trn: str | None
+    vat_registered: bool = False
+    payment_terms_days: int
+    credit_limit_cents: int = 0
+    category: str | None = None
+    notes: str | None = None
     is_active: bool
+    lead_time_days: int
+    moq: int
+    pack_size: int
     batch_count: int
 
 

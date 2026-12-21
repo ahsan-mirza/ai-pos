@@ -265,8 +265,8 @@ class Settings(BaseSettings):
     # through the messaging adapters; "log" writes it to the API log and, outside production, returns it.
     signup_enabled: bool = True
     signup_otp_channel: str = Field(default="log", pattern="^(log|whatsapp|sms|email)$")
-    # Fixed 6-digit code. Outside development, signup accepts only this code and does not send a message.
-    # In development a fresh code is still emailed, and this code is accepted as well.
+    # Optional permanent developer OTP. When set, signup still emails a fresh code, and this
+    # 6-digit value is also accepted anytime (no expiry, any APP_ENV).
     signup_otp_code: str | None = Field(default=None, pattern=r"^\d{6}$")
     signup_otp_minutes: int = Field(default=3, ge=2, le=60)
     signup_max_per_hour: int = Field(default=5, ge=1, le=100)

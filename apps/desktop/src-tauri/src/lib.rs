@@ -1763,6 +1763,7 @@ fn create_register_staff(
     full_name: String,
     role_name: String,
     pin: String,
+    permissions: Option<Vec<String>>,
 ) -> Result<String, String> {
     let actor = staff_actor(&state)?;
     let saved = saved_terminal(&state)?;
@@ -1772,6 +1773,11 @@ fn create_register_staff(
         .clone()
         .filter(|item| !item.is_empty())
         .unwrap_or_else(|| saved.config.store_id.clone());
+    let permissions_json = permissions
+        .filter(|items| !items.is_empty())
+        .map(|items| serde_json::to_string(&items))
+        .transpose()
+        .map_err(|err| err.to_string())?;
     staff::create_local(
         &state.db,
         staff::NewStaff {
@@ -1787,6 +1793,7 @@ fn create_register_staff(
             full_name,
             store_id,
             role_name,
+            permissions_json,
             pin,
             event_id: fresh_staff_id("event"),
         },
@@ -1799,6 +1806,7 @@ fn edit_register_staff(
     user_id: String,
     full_name: String,
     role_name: String,
+    permissions: Option<Vec<String>>,
 ) -> Result<(), String> {
     let actor = staff_actor(&state)?;
     let saved = saved_terminal(&state)?;
@@ -1807,6 +1815,11 @@ fn edit_register_staff(
         .clone()
         .filter(|item| !item.is_empty())
         .unwrap_or_else(|| saved.config.store_id.clone());
+    let permissions_json = permissions
+        .filter(|items| !items.is_empty())
+        .map(|items| serde_json::to_string(&items))
+        .transpose()
+        .map_err(|err| err.to_string())?;
     staff::edit_local(
         &state.db,
         &actor.id,
@@ -1815,6 +1828,7 @@ fn edit_register_staff(
         &user_id,
         &full_name,
         &role_name,
+        permissions_json.as_deref(),
         &fresh_staff_id("event"),
         &expected_binding(&saved).tenant_id,
         &saved.config.register_id,

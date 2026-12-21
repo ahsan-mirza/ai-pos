@@ -253,7 +253,7 @@ describe("shared catalogue card by business profile", () => {
     expect(restaurant).toContain("18.00");
     expect(restaurant).toContain('data-menu-photo="thumb"');
     expect(restaurant).toContain('data-menu-actions="add"');
-    expect(restaurant).toContain('data-menu-card-width="fluid"');
+    expect(restaurant).toContain('data-menu-card-width="hug"');
     expect(restaurant).toContain("h-[4.75rem] w-[4.75rem]");
     expect(restaurant).toContain("rounded-xl");
     expect(restaurant).toContain('aria-label="Add O810 Grill"');
@@ -287,7 +287,7 @@ describe("shared catalogue card by business profile", () => {
     expect(priced).not.toContain("15.00");
   });
 
-  it("keeps retail grid tracks and packs menu cards three-across with flex", () => {
+  it("keeps retail grid tracks and packs menu cards to content width", () => {
     const grid = catalogueLayoutClass("grid");
     expect(grid).toContain("13.125rem");
     expect(grid).toContain("0.875rem");
@@ -298,8 +298,8 @@ describe("shared catalogue card by business profile", () => {
     expect(menuGrid).toContain("flex-wrap");
     expect(menuGrid).toContain("gap-2.5");
     expect(menuGrid).toContain("content-start");
-    expect(menuGrid).toContain("lg:[&>li]:basis-[calc((100%-1.25rem)/3)]");
-    expect(menuGrid).toContain("sm:[&>li]:basis-[calc((100%-0.625rem)/2)]");
+    expect(menuGrid).toContain("[&>li]:w-max");
+    expect(menuGrid).toContain("[&>li]:basis-auto");
     expect(menuGrid).not.toContain(",1fr)");
     const card = show("grocery", product());
     expect(card).toContain("overflow-hidden");

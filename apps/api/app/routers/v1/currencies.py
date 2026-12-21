@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
-from app.core.deps import Principal, authorize
+from app.core.deps import REGISTER_SCOPES, Principal, authorize
 from app.core.permissions import Permission
 from app.schemas.currencies import CurrencyOut, CurrencyWrite, RateWrite
 from app.services import fx_service
@@ -15,7 +15,7 @@ Db = Annotated[Session, Depends(get_db)]
 AtRegister = Annotated[
     Principal, Depends(authorize(Permission.POS_ACCESS, allow_device=True, scopes=("pos", "portal")))
 ]
-CanManage = Annotated[Principal, Depends(authorize(Permission.CURRENCIES_MANAGE))]
+CanManage = Annotated[Principal, Depends(authorize(Permission.CURRENCIES_MANAGE, scopes=REGISTER_SCOPES))]
 
 
 @router.get("", response_model=list[CurrencyOut])

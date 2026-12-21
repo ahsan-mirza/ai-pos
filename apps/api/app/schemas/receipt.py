@@ -28,6 +28,9 @@ class ReceiptSettings(BaseModel):
     # Black-and-white PNG as a data URL, small enough to cache on every register for offline printing.
     logo_png: str | None = Field(default=None, max_length=len(LOGO_PREFIX) + (LOGO_MAX_BYTES * 4) // 3 + 4)
     language: Literal["store", "en", "ar"] = "store"
+    # Trade / display names on the slip. When set they replace the tax legal name on the header.
+    business_name: str | None = Field(default=None, max_length=160)
+    business_name_ar: str | None = Field(default=None, max_length=160)
     header_text: str | None = Field(default=None, max_length=200)
     header_text_ar: str | None = Field(default=None, max_length=200)
     footer_text: str | None = Field(default=None, max_length=500)
@@ -35,7 +38,16 @@ class ReceiptSettings(BaseModel):
     email: str | None = Field(default=None, max_length=120, pattern=r"^\s*([^@\s]+@[^@\s]+\.[^@\s]+)?\s*$")
     website: str | None = Field(default=None, max_length=120)
 
-    @field_validator("header_text", "header_text_ar", "footer_text", "footer_text_ar", "email", "website")
+    @field_validator(
+        "business_name",
+        "business_name_ar",
+        "header_text",
+        "header_text_ar",
+        "footer_text",
+        "footer_text_ar",
+        "email",
+        "website",
+    )
     @classmethod
     def tidy(cls, value: str | None) -> str | None:
         return _text(value)

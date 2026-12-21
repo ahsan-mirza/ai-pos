@@ -118,22 +118,24 @@ function useNarrow(breakpoint = 1100): boolean {
 function MetricGrid({ cards }: { cards: AuditMetricCard[] }) {
   if (cards.length === 0) return null;
   return (
-    <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+    <div className="flex min-w-0 flex-row flex-wrap gap-2.5" data-audit-metrics="row">
       {cards.map((card) => {
         const Icon = METRIC_ICONS[card.id];
         return (
           <article
             key={card.id}
-            className="flex min-w-0 items-start gap-3 rounded-xl border border-zinc-200 bg-white px-3.5 py-3 shadow-sm"
+            className="inline-flex w-max max-w-full shrink-0 items-center gap-2.5 rounded-xl border border-zinc-200 bg-white px-3 py-2.5 shadow-sm"
           >
             <span
               className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${METRIC_ICON_TONE[card.tone]}`}
             >
               <Icon className="h-4 w-4" aria-hidden="true" />
             </span>
-            <div className="min-w-0">
-              <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-zinc-500">{card.label}</p>
-              <p className="mt-0.5 text-xl font-semibold tabular-nums text-zinc-900">
+            <div className="min-w-0 pr-0.5">
+              <p className="whitespace-nowrap text-[0.6875rem] font-medium uppercase tracking-wide text-zinc-500">
+                {card.label}
+              </p>
+              <p className="mt-0.5 text-xl font-semibold tabular-nums leading-6 text-zinc-900">
                 {card.value.toLocaleString()}
               </p>
             </div>
@@ -439,12 +441,13 @@ export function AuditTrailPanel({
           <SettingsStatus tone={syncTone}>{syncLabel}</SettingsStatus>
           <button
             type="button"
+            aria-label="Refresh"
+            title="Refresh"
             onClick={() => reload()}
             disabled={offline || page.state === "loading"}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${page.state === "loading" ? "animate-spin" : ""}`} aria-hidden="true" />
-            Refresh
           </button>
         </div>
       </div>

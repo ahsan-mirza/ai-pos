@@ -104,7 +104,7 @@ describe("Settings Sales & POS Rules Screen 05", () => {
     expect(settingsSection("#/settings/sales")).toBe("sales");
     expect(settingsSection("#/settings/till-rules")).toBe("sales");
     const route = visibleSettings("cafe", true, true).find((item) => item.id === "sales");
-    expect(route?.managed).toBe(true);
+    expect(route?.managed).toBe(false);
     expect(route?.scope).toBe("business");
     expect(route?.label).toBe("Sales & POS rules");
   });
@@ -135,7 +135,7 @@ describe("Settings Sales & POS Rules Screen 05", () => {
     expect(html).toContain("POS behaviour");
     expect(html).toContain("Rounding &amp; totals");
     expect(html).toContain("15%");
-    expect(html).toContain("Managed in Business Pro");
+    expect(html).toContain("Only a business-wide administrator can change till rules");
     expect(html).toContain("xl:grid-cols-2");
     expect(html).toContain("sm:grid-cols-2");
     expect(html).toContain("Open tabs / orders");
@@ -154,6 +154,8 @@ describe("Settings Sales & POS Rules Screen 05", () => {
     expect(html).toContain("Business-wide administrators can edit till rules");
     expect(html).toContain("Save changes");
     expect(html).toContain('inputMode="decimal"');
+    expect(html).toContain('placeholder="10 · 15 · 20"');
+    expect(html).toContain("Open tabs / orders");
     expect(html).not.toContain("Managed in Business Pro. This register shows the accepted till rules");
   });
 

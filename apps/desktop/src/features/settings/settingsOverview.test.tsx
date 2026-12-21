@@ -49,7 +49,7 @@ describe("Settings Overview Screen 01", () => {
 
   it("filters sidebar search by title and keywords", () => {
     const routes = visibleSettings("cafe", true, true);
-    expect(searchSettings(routes, "printer").map((item) => item.id)).toEqual(["connectivity"]);
+    expect(searchSettings(routes, "printer").map((item) => item.id)).toContain("connectivity");
     expect(searchSettings(routes, "alerts").map((item) => item.id)).toContain("notifications");
     expect(searchSettings(routes, "trn").map((item) => item.id)).toEqual(["tax"]);
     expect(searchSettings(routes, "permissions").map((item) => item.id)).toContain("staff");

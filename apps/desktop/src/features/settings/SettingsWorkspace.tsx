@@ -18,11 +18,13 @@ import { AppearancePanel } from "./AppearancePanel";
 import { BusinessProfilePage } from "./BusinessProfilePage";
 import { CurrencyPanel } from "./CurrencyPanel";
 import { TaxInvoicingPanel } from "./TaxInvoicingPanel";
+import { ReceiptLayoutPanel } from "./ReceiptLayoutPanel";
 import { SalesPosRulesPanel } from "./SalesPosRulesPanel";
 import { ProductsInventoryPanel } from "./ProductsInventoryPanel";
 import { CustomersLoyaltyPanel } from "./CustomersLoyaltyPanel";
 import { ExportDataPage } from "../restaurant/ExportDataPage";
 import { LaundryOpsPage } from "./LaundryOpsPage";
+import { syncCapabilitiesFromSettings } from "./capabilityToggle";
 import { canManageStaff } from "./staffAccess";
 import { StaffAccessPanel } from "./StaffAccessPanel";
 import { ModulesAddonsPanel } from "./ModulesAddonsPanel";
@@ -45,7 +47,7 @@ import {
   SettingsSidebar,
 } from "./settingsUi";
 
-const PRO = "Managed in Business Pro. This register shows the current value and does not edit it.";
+const PRO = "Business-wide setting. A business-wide administrator can edit it on this register when online.";
 
 function blank(value: string | null | undefined, empty = "Not set"): string {
   const text = value?.trim() ?? "";
@@ -70,17 +72,27 @@ export function SettingsWorkspace() {
   const spec = profileSpec(profile);
   const page = routes.find((item) => item.id === section);
   const active = page?.id ?? "overview";
-  const canManage = session.user.permissions.includes(Permission.SettingsManage) && session.user.store_id === null;
+  const canManage = session.user.permissions.includes(Permission.SettingsManage);
   const store = activeStore();
   const activation = terminal();
   const meta = useBusinessSettingsMeta();
-  const restrictedReason = session.user.store_id !== null
-    ? "A branch user cannot change the tenant business identity."
-    : "Your role cannot change business settings.";
+  const restrictedReason = "Your role cannot change business settings.";
 
   const applyLoaded = useCallback((next: BusinessSettings) => {
-    setSettings((current) => (!current || acceptBusinessSettings(current, next) ? next : current));
+    setSettings((current) => {
+      if (current && !acceptBusinessSettings(current, next)) return current;
+      syncCapabilitiesFromSettings(next);
+      return next;
+    });
     setLoadError(null);
+  }, []);
+
+  const saveSettings = useCallback((next: BusinessSettings) => {
+    setSettings((current) => {
+      if (current && !acceptBusinessSettings(current, next)) return current;
+      syncCapabilitiesFromSettings(next);
+      return next;
+    });
   }, []);
 
   useEffect(() => {
@@ -246,6 +258,7 @@ export function SettingsWorkspace() {
               active === "business-profile" ||
               active === "currency" ||
               active === "tax" ||
+              active === "receipts" ||
               active === "sales" ||
               active === "catalogue" ||
               active === "customers" ||
@@ -266,6 +279,7 @@ export function SettingsWorkspace() {
               active === "business-profile" ||
               active === "currency" ||
               active === "tax" ||
+              active === "receipts" ||
               active === "sales" ||
               active === "catalogue" ||
               active === "customers" ||
@@ -288,6 +302,7 @@ export function SettingsWorkspace() {
               active === "business-profile" ||
               active === "currency" ||
               active === "tax" ||
+              active === "receipts" ||
               active === "sales" ||
               active === "catalogue" ||
               active === "customers" ||
@@ -299,7 +314,8 @@ export function SettingsWorkspace() {
               active === "audit" ||
               active === "security" ||
               active === "keyboard" ||
-              active === "updates"
+              active === "updates" ||
+              active === "connectivity"
                 ? activation?.register_code ?? null
                 : null
             }
@@ -309,6 +325,7 @@ export function SettingsWorkspace() {
           active !== "business-profile" &&
           active !== "currency" &&
           active !== "tax" &&
+          active !== "receipts" &&
           active !== "sales" &&
           active !== "catalogue" &&
           active !== "customers" &&
@@ -345,7 +362,7 @@ export function SettingsWorkspace() {
               settings={settings}
               canManage={canManage}
               offline={session.mode === "offline"}
-              onSaved={setSettings}
+              onSaved={saveSettings}
             />
           ) : null}
           {active === "appearance" ? <AppearancePanel cashier={session.user.full_name} settings={settings} part="appearance" /> : null}
@@ -371,6 +388,18 @@ export function SettingsWorkspace() {
               onReload={loadSettings}
             />
           ) : null}
+          {active === "receipts" ? (
+            <ReceiptLayoutPanel
+              canManage={canManage}
+              restrictedReason={restrictedReason}
+              offline={session.mode === "offline"}
+              country={settings?.country}
+              vatRegistered={Boolean(settings?.vat_registered)}
+              pricesIncludeVat={Boolean(settings?.prices_include_vat)}
+              standardRateBps={settings?.standard_rate_bps ?? 0}
+              taxAuthority={settings?.tax_authority === "zatca" ? "zatca" : "fta"}
+            />
+          ) : null}
           {active === "sales" ? (
             <SalesPosRulesPanel
               settings={settings}
@@ -378,7 +407,7 @@ export function SettingsWorkspace() {
               offline={session.mode === "offline"}
               canManage={canManage}
               restrictedReason={restrictedReason}
-              onSaved={setSettings}
+              onSaved={saveSettings}
             />
           ) : null}
           {active === "catalogue" ? (
@@ -388,7 +417,7 @@ export function SettingsWorkspace() {
               offline={session.mode === "offline"}
               canManage={canManage}
               restrictedReason={restrictedReason}
-              onSaved={setSettings}
+              onSaved={saveSettings}
             />
           ) : null}
           {active === "customers" ? (
@@ -397,6 +426,8 @@ export function SettingsWorkspace() {
               currency={settings?.currency ?? store.currency}
               permissions={session.user.permissions}
               offline={session.mode === "offline"}
+              canManage={canManage}
+              restrictedReason={restrictedReason}
             />
           ) : null}
           {active === "export" ? (
@@ -410,6 +441,7 @@ export function SettingsWorkspace() {
           {active === "staff" ? (
             <StaffAccessPanel
               actorRole={session.user.role_name}
+              actorPermissions={session.user.permissions}
               offline={session.mode === "offline"}
               settingsUpdatedAt={settings?.updated_at}
             />
@@ -418,10 +450,12 @@ export function SettingsWorkspace() {
             <ModulesAddonsPanel
               settings={settings}
               offline={session.mode === "offline"}
+              canManage={canManage}
               onNavigate={select}
+              onSaved={saveSettings}
             />
           ) : null}
-          {active === "workflows" ? <SettingsReadOnlyNotice title="Workflows and operations" detail={profile === "laundry" ? "Open Laundry workflows, stations, machines, and quality in the list. Those pages are read-only." : `${PRO} This profile has no laundry production settings.`} /> : null}
+          {active === "workflows" ? <SettingsReadOnlyNotice title="Workflows and operations" detail={profile === "laundry" ? "Open Laundry workflows, stations, machines, and quality in the list to configure production." : `${PRO} This profile has no laundry production settings.`} /> : null}
           {active === "laundry-services" ? <LaundryOpsPage topic="services" permissions={session.user.permissions} /> : null}
           {active === "laundry-workflows" ? <LaundryOpsPage topic="workflows" permissions={session.user.permissions} /> : null}
           {active === "laundry-stations" ? <LaundryOpsPage topic="stations" permissions={session.user.permissions} /> : null}
@@ -440,7 +474,9 @@ export function SettingsWorkspace() {
             <AlertsNotificationsPanel
               settings={settings}
               offline={session.mode === "offline"}
+              canManage={canManage}
               onNavigate={select}
+              onSaved={saveSettings}
               registerStatus={registerStatus}
             />
           ) : null}

@@ -28,7 +28,7 @@ export function CatalogueViewToggle({ value, onChange }: { value: CatalogueView;
       role="radiogroup"
       aria-label="Product catalogue view"
       onKeyDown={onKeyDown}
-      className="box-border inline-flex h-12 shrink-0 items-stretch gap-0.5 rounded-xl border border-zinc-200 bg-white p-0.5 dark:border-zinc-700 dark:bg-zinc-900"
+      className="box-border inline-flex h-10 shrink-0 items-stretch gap-0.5 rounded-xl border border-zinc-200 bg-white p-0.5 dark:border-zinc-700 dark:bg-zinc-900"
       data-catalogue-view-toggle="touch"
     >
       {OPTIONS.map((option) => {
@@ -43,13 +43,13 @@ export function CatalogueViewToggle({ value, onChange }: { value: CatalogueView;
             aria-label={option.label}
             title={option.label}
             onClick={() => onChange(option.id)}
-            className={`inline-flex h-full w-11 items-center justify-center rounded-[0.625rem] border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/70 ${
+            className={`inline-flex h-full w-9 items-center justify-center rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/70 ${
               selected
                 ? "border-primary-500 bg-primary-500 text-white"
                 : "border-transparent text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50 dark:text-zinc-200 dark:hover:border-zinc-600 dark:hover:bg-zinc-800"
             }`}
           >
-            <Icon size={18} aria-hidden="true" />
+            <Icon size={16} aria-hidden="true" />
           </button>
         );
       })}

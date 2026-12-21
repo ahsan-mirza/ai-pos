@@ -98,7 +98,7 @@ describe("Settings Products & Inventory Screen 06", () => {
   it("keeps catalogue managed in Business Pro on the shared route", () => {
     expect(settingsSection("#/settings/catalogue")).toBe("catalogue");
     const route = visibleSettings("cafe", true, true).find((item) => item.id === "catalogue");
-    expect(route?.managed).toBe(true);
+    expect(route?.managed).toBe(false);
     expect(route?.label).toBe("Products & inventory");
     expect(route?.description).toContain("Catalogue, units, stock rules");
   });
@@ -127,7 +127,7 @@ describe("Settings Products & Inventory Screen 06", () => {
     expect(html).toContain("Use recipes &amp; ingredients");
     expect(html).toContain("Enable menu modifiers");
     expect(html).toContain("Synced with Business Pro");
-    expect(html).toContain("Managed in Business Pro");
+    expect(html).toContain("Only a business-wide administrator can change catalogue module settings");
     expect(html).toContain("xl:grid-cols-2");
     expect(html).toContain("sm:grid-cols-2");
     expect(html).toContain("move_stock");

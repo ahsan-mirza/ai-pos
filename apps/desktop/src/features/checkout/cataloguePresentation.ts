@@ -5,20 +5,22 @@ import { stockTone, stockUnit } from "./catalogCard";
 const cards = "grid min-w-0 content-start items-stretch [&>li]:h-auto [&>li]:min-w-0 [&>li]:w-full";
 
 /**
- * Compact F&B menu cards: flex wrap, 1 / 2 / 3 per row by catalogue width.
- * Gap is 0.625rem (`gap-2.5`); basis subtracts shared gutters so three cards fill one row.
+ * Compact F&B menu cards hug their content width (image + copy + add).
+ * Auto-fill packs as many as fit; list keeps the same hug width in one column.
  */
-export const MENU_CARD_TRACK = "calc((100% - 1.25rem) / 3)";
+export const MENU_CARD_TRACK = "17.5rem";
 
 const menuGrid =
-  "flex min-w-0 flex-wrap content-start gap-2.5 [&>li]:box-border [&>li]:h-auto [&>li]:min-w-0 [&>li]:w-full [&>li]:max-w-full [&>li]:basis-full sm:[&>li]:basis-[calc((100%-0.625rem)/2)] lg:[&>li]:basis-[calc((100%-1.25rem)/3)]";
+  "flex min-w-0 flex-wrap content-start gap-2.5 [&>li]:box-border [&>li]:h-auto [&>li]:w-max [&>li]:max-w-full [&>li]:min-w-0 [&>li]:grow-0 [&>li]:basis-auto";
 
-/** Menu tiles use flex rows (1→2→3). Retail keeps the stretchy product grid. */
+const menuList = "flex min-w-0 flex-col gap-2 [&>li]:w-max [&>li]:max-w-full";
+
+/** Menu tiles hug content width; retail keeps the stretchy product grid. */
 export function catalogueLayoutClass(view: CatalogueView, options?: { menu?: boolean }): string {
-  if (options?.menu) {
-    return menuGrid;
+  if (view === "list") {
+    return options?.menu ? menuList : "flex min-w-0 flex-col gap-2";
   }
-  if (view === "list") return "flex min-w-0 flex-col gap-2";
+  if (options?.menu) return menuGrid;
   return `${cards} gap-[0.875rem] [grid-template-columns:repeat(auto-fill,minmax(min(100%,13.125rem),1fr))]`;
 }
 

@@ -110,9 +110,9 @@ export function CatalogTile({
   if (variant === "menu") {
     return (
       <li
-        className={`group flex h-auto min-h-0 w-full min-w-0 items-stretch gap-2 overflow-hidden rounded-xl border p-2 shadow-sm transition-colors ${frame} ${disabled ? "opacity-50" : ""}`}
+        className={`group inline-flex h-auto min-h-0 w-max max-w-full min-w-0 items-stretch gap-2 overflow-hidden rounded-xl border p-2 shadow-sm transition-colors ${frame} ${disabled ? "opacity-50" : ""}`}
         data-catalog-tile="menu"
-        data-menu-card-width="fluid"
+        data-menu-card-width="hug"
       >
         <div
           data-menu-photo="thumb"
@@ -147,13 +147,13 @@ export function CatalogTile({
           type="button"
           disabled={disabled}
           onClick={onSelect}
-          className={`${selectClass} flex min-h-0 min-w-0 flex-1 flex-col items-start justify-center gap-0.5 py-0`}
+          className={`${selectClass} flex w-40 min-w-0 shrink flex-col items-start justify-center gap-0.5 overflow-hidden py-0`}
         >
-          <span title={title} className={`min-w-0 truncate text-sm font-bold leading-5 tracking-tight ${titleClass}`}>
+          <span title={title} className={`block w-full min-w-0 truncate text-sm font-bold leading-5 tracking-tight ${titleClass}`}>
             {title}
           </span>
           {menuKind ? (
-            <span className="flex min-w-0 max-w-full items-center gap-1">
+            <span className="flex w-full min-w-0 max-w-full items-center gap-1 overflow-hidden">
               <UtensilsCrossed className="h-3 w-3 shrink-0 text-zinc-400" aria-hidden="true" />
               <span className="min-w-0 truncate text-[0.75rem] font-medium text-zinc-500 dark:text-zinc-400">{menuKind}</span>
               {marker ? <span className="flex h-4 shrink-0 items-center">{marker}</span> : null}

@@ -102,7 +102,9 @@ describe("restaurant and cafe CatalogTile", () => {
     expect(html).toContain('data-catalog-tile="menu"');
     expect(html).toContain('data-menu-photo="thumb"');
     expect(html).toContain('data-menu-actions="add"');
-    expect(html).toContain('data-menu-card-width="fluid"');
+    expect(html).toContain('data-menu-card-width="hug"');
+    expect(html).toContain("w-max max-w-full");
+    expect(html).toContain("w-40");
     expect(html).toContain('aria-label="Details for Daal Channa"');
     expect(html).toContain('aria-label="Add Daal Channa"');
     expect(html.indexOf('aria-label="Details for Daal Channa"')).toBeLessThan(html.indexOf('aria-label="Add Daal Channa"'));
@@ -110,6 +112,16 @@ describe("restaurant and cafe CatalogTile", () => {
     expect(html).toContain("h-[4.75rem] w-[4.75rem]");
     expect(html).toContain("rounded-xl");
     expect(html).toContain("h-10 w-10");
+    expect(html).toContain("block w-full min-w-0 truncate");
+  });
+
+  it("keeps a long dish name truncatable without widening the card", () => {
+    const long = "Signature Slow-Cooked Daal Channa With Special House Masala And Butter";
+    const html = show(dish({ name: long }));
+    expect(html).toContain(`title="${long}"`);
+    expect(html).toContain("block w-full min-w-0 truncate");
+    expect(html).toContain("w-40");
+    expect(html).toContain(`aria-label="Add ${long}"`);
   });
 
   it("shows a single price for one-price dishes", () => {

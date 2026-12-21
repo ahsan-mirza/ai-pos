@@ -1,8 +1,10 @@
 import {
   Capability,
   DEFAULT_MODULE_SETTINGS,
+  PROFILE_PRESETS,
   countryTax,
   formatMoney,
+  isCapability,
   resolvePosPolicy,
   type BusinessSettings,
   type ModuleSettings,
@@ -22,6 +24,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { useCapabilities } from "../../lib/capabilities";
 import { RetailRequestError, retailCall } from "../../lib/retailClient";
+import { sameSelection, syncCapabilitiesFromSettings, toggleModule } from "./capabilityToggle";
 import { settingsAuditSummary } from "./settingsAudit";
 import {
   SettingsCard,
@@ -31,8 +34,8 @@ import {
   SettingsSaveBar,
   SettingsSelect,
   SettingsStatus,
-  SettingsSwitch,
   SettingsTextInput,
+  SettingsToggleField,
 } from "./settingsUi";
 
 function modulesOf(raw: Partial<ModuleSettings> | null | undefined): ModuleSettings {
@@ -69,6 +72,21 @@ function parseMoney(value: string): number | null {
   return Math.round(num * 100);
 }
 
+function parseTipPresets(value: string): number[] | null {
+  const parts = value
+    .split(/[%·,]+|\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return [];
+  const bps: number[] = [];
+  for (const part of parts) {
+    const parsed = parsePercent(part);
+    if (parsed == null || parsed <= 0) return null;
+    bps.push(parsed);
+  }
+  return bps.slice(0, 4);
+}
+
 function reasonLabels(items: { label: string }[]): string {
   if (items.length === 0) return "None configured";
   if (items.length <= 3) return items.map((item) => item.label).join(", ");
@@ -78,36 +96,7 @@ function reasonLabels(items: { label: string }[]): string {
     .join(", ")} +${items.length - 2} more`;
 }
 
-function RuleSwitch({
-  label,
-  checked,
-  hint,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  checked: boolean;
-  hint?: string;
-  disabled?: boolean;
-  onChange?: (value: boolean) => void;
-}) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <div className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-zinc-100 bg-zinc-50 px-3 py-2.5">
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-zinc-900">{label}</p>
-          {hint ? <p className="mt-0.5 text-[0.6875rem] leading-snug text-zinc-500">{hint}</p> : null}
-        </div>
-        <SettingsSwitch
-          label={label}
-          checked={checked}
-          disabled={disabled === true || onChange == null}
-          onChange={onChange ?? (() => undefined)}
-        />
-      </div>
-    </div>
-  );
-}
+const RuleSwitch = SettingsToggleField;
 
 function tillOf(settings: BusinessSettings | null, fallback: PosPolicy): PosPolicy {
   return resolvePosPolicy(settings?.pos_policy ?? fallback);
@@ -130,30 +119,39 @@ export function SalesPosRulesPanel({
 }) {
   const { profile, enabled, foodAndBeverage, modules, policy, available } = useCapabilities();
   const sourceTill = tillOf(settings, policy);
-  const moduleSettings = modulesOf(settings?.module_settings ?? modules);
-  const tips = moduleSettings.tips_service_charge;
-  const bags = moduleSettings.bags;
+  const sourceModules = modulesOf(settings?.module_settings ?? modules);
+  const sourceCaps = useMemo(() => {
+    if (settings?.capabilities?.length) {
+      return new Set(settings.capabilities.filter(isCapability));
+    }
+    return new Set(enabled);
+  }, [settings?.capabilities, enabled]);
   const taxMeta = countryTax(settings?.country || "AE");
   const taxName = taxMeta.tax_name;
   const rate = settings?.standard_rate_bps ?? 0;
   const vatOn = Boolean(settings?.vat_registered);
-  const tipsOn = enabled.has(Capability.TipsServiceCharge);
-  const giftOn = enabled.has(Capability.GiftCards);
-  const groceryTill = enabled.has(Capability.Fefo) || enabled.has(Capability.WeighedItems);
-  const openOrders = enabled.has(Capability.OpenOrders);
-  const tables = enabled.has(Capability.Tables);
-  const splitBills = enabled.has(Capability.SplitBills);
   const serialTracking = enabled.has(Capability.SerialTracking);
   const editable = canManage && !offline && settings != null;
   const locked = !editable;
 
   const [draft, setDraft] = useState<PosPolicy>(sourceTill);
+  const [draftModules, setDraftModules] = useState<ModuleSettings>(sourceModules);
+  const [draftCaps, setDraftCaps] = useState<Set<Capability>>(() => new Set(sourceCaps));
   const [limitText, setLimitText] = useState(percentLabel(sourceTill.discounts.default_limit_bps).replace("%", ""));
   const [giftMinText, setGiftMinText] = useState((sourceTill.gift_cards.min_cents / 100).toFixed(2));
   const [giftMaxText, setGiftMaxText] = useState((sourceTill.gift_cards.max_cents / 100).toFixed(2));
   const [returnDays, setReturnDays] = useState(String(sourceTill.returns.window_days));
   const [exchangeDays, setExchangeDays] = useState(String(sourceTill.returns.exchange_window_days));
+  const [serviceChargeText, setServiceChargeText] = useState(
+    percentLabel(sourceModules.tips_service_charge.service_charge_bps).replace("%", ""),
+  );
+  const [tipPresetsText, setTipPresetsText] = useState(
+    sourceModules.tips_service_charge.tip_presets_bps.map(percentLabel).join(" · "),
+  );
+  const [bagFeeText, setBagFeeText] = useState((sourceModules.bags.fee_cents / 100).toFixed(2));
   const [saved, setSaved] = useState(JSON.stringify(sourceTill));
+  const [savedModules, setSavedModules] = useState(JSON.stringify(sourceModules));
+  const [savedCaps, setSavedCaps] = useState(() => [...sourceCaps].sort().join("\n"));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -161,22 +159,39 @@ export function SalesPosRulesPanel({
   useEffect(() => {
     if (busy) return;
     const next = tillOf(settings, policy);
-    if (JSON.stringify(next) === saved) return;
-    if (JSON.stringify(draft) !== saved) return;
+    const nextModules = modulesOf(settings?.module_settings ?? modules);
+    const nextCapsKey = [...sourceCaps].sort().join("\n");
+    const policyClean = JSON.stringify(draft) === saved;
+    const modulesClean = JSON.stringify(draftModules) === savedModules;
+    const capsClean = [...draftCaps].sort().join("\n") === savedCaps;
+    if (!policyClean || !modulesClean || !capsClean) return;
+    if (JSON.stringify(next) === saved && JSON.stringify(nextModules) === savedModules && nextCapsKey === savedCaps) {
+      return;
+    }
     setDraft(next);
+    setDraftModules(nextModules);
+    setDraftCaps(new Set(sourceCaps));
     setLimitText(percentLabel(next.discounts.default_limit_bps).replace("%", ""));
     setGiftMinText((next.gift_cards.min_cents / 100).toFixed(2));
     setGiftMaxText((next.gift_cards.max_cents / 100).toFixed(2));
     setReturnDays(String(next.returns.window_days));
     setExchangeDays(String(next.returns.exchange_window_days));
+    setServiceChargeText(percentLabel(nextModules.tips_service_charge.service_charge_bps).replace("%", ""));
+    setTipPresetsText(nextModules.tips_service_charge.tip_presets_bps.map(percentLabel).join(" · "));
+    setBagFeeText((nextModules.bags.fee_cents / 100).toFixed(2));
     setSaved(JSON.stringify(next));
-  }, [settings, policy, busy, draft, saved]);
+    setSavedModules(JSON.stringify(nextModules));
+    setSavedCaps(nextCapsKey);
+  }, [settings, policy, modules, sourceCaps, busy, draft, draftModules, draftCaps, saved, savedModules, savedCaps]);
 
   const limitBps = parsePercent(limitText);
   const giftMin = parseMoney(giftMinText);
   const giftMax = parseMoney(giftMaxText);
   const windowDays = Number.parseInt(returnDays, 10);
   const exchangeWindow = Number.parseInt(exchangeDays, 10);
+  const serviceChargeBps = parsePercent(serviceChargeText);
+  const tipPresets = parseTipPresets(tipPresetsText);
+  const bagFee = parseMoney(bagFeeText);
 
   const nextPolicy: PosPolicy = useMemo(
     () => ({
@@ -199,7 +214,35 @@ export function SalesPosRulesPanel({
     [draft, limitBps, giftMin, giftMax, windowDays, exchangeWindow],
   );
 
-  const dirty = JSON.stringify(nextPolicy) !== saved;
+  const nextModules: ModuleSettings = useMemo(
+    () => ({
+      ...draftModules,
+      tips_service_charge: {
+        ...draftModules.tips_service_charge,
+        service_charge_bps: serviceChargeBps ?? draftModules.tips_service_charge.service_charge_bps,
+        tip_presets_bps: tipPresets ?? draftModules.tips_service_charge.tip_presets_bps,
+      },
+      bags: {
+        ...draftModules.bags,
+        fee_cents: bagFee ?? draftModules.bags.fee_cents,
+      },
+    }),
+    [draftModules, serviceChargeBps, tipPresets, bagFee],
+  );
+
+  const tipsOn = draftCaps.has(Capability.TipsServiceCharge);
+  const giftOn = draftCaps.has(Capability.GiftCards);
+  const groceryTill = draftCaps.has(Capability.Fefo) || draftCaps.has(Capability.WeighedItems);
+  const openOrders = draftCaps.has(Capability.OpenOrders);
+  const tables = draftCaps.has(Capability.Tables);
+  const splitBills = draftCaps.has(Capability.SplitBills);
+  const tips = nextModules.tips_service_charge;
+  const bags = nextModules.bags;
+
+  const policyDirty = JSON.stringify(nextPolicy) !== saved;
+  const modulesDirty = JSON.stringify(nextModules) !== savedModules;
+  const capsDirty = [...draftCaps].sort().join("\n") !== savedCaps;
+  const dirty = policyDirty || modulesDirty || capsDirty;
   const problem =
     limitBps === null
       ? "Enter the default discount limit as a percent from 0 to 100."
@@ -211,20 +254,34 @@ export function SalesPosRulesPanel({
             ? "Enter a return window in days."
             : !Number.isFinite(exchangeWindow) || exchangeWindow < 0
               ? "Enter an exchange window in days."
-              : null;
+              : tipsOn && serviceChargeBps === null
+                ? "Enter the service charge as a percent from 0 to 100."
+                : tipsOn && tipPresets === null
+                  ? "Enter tip presets like 10 · 15 · 20."
+                  : groceryTill && bagFee === null
+                    ? "Enter the bag fee as an amount like 0.50."
+                    : null;
 
   const syncTone = offline ? "warn" : available || settings ? "ok" : "neutral";
   const syncLabel = offline ? "Offline snapshot" : available || settings ? "Synced" : "Waiting";
 
   const discard = () => {
     const next = tillOf(settings, policy);
+    const nextModulesDraft = modulesOf(settings?.module_settings ?? modules);
     setDraft(next);
+    setDraftModules(nextModulesDraft);
+    setDraftCaps(new Set(sourceCaps));
     setLimitText(percentLabel(next.discounts.default_limit_bps).replace("%", ""));
     setGiftMinText((next.gift_cards.min_cents / 100).toFixed(2));
     setGiftMaxText((next.gift_cards.max_cents / 100).toFixed(2));
     setReturnDays(String(next.returns.window_days));
     setExchangeDays(String(next.returns.exchange_window_days));
+    setServiceChargeText(percentLabel(nextModulesDraft.tips_service_charge.service_charge_bps).replace("%", ""));
+    setTipPresetsText(nextModulesDraft.tips_service_charge.tip_presets_bps.map(percentLabel).join(" · "));
+    setBagFeeText((nextModulesDraft.bags.fee_cents / 100).toFixed(2));
     setSaved(JSON.stringify(next));
+    setSavedModules(JSON.stringify(nextModulesDraft));
+    setSavedCaps([...sourceCaps].sort().join("\n"));
     setError(null);
     setNotice(null);
   };
@@ -235,16 +292,40 @@ export function SalesPosRulesPanel({
     setError(null);
     setNotice(null);
     try {
-      const row = await retailCall<BusinessSettings>("PUT", "/api/v1/settings/pos-policy", nextPolicy);
+      let row: BusinessSettings | null = null;
+      if (policyDirty) {
+        row = await retailCall<BusinessSettings>("PUT", "/api/v1/settings/pos-policy", nextPolicy);
+      }
+      if (modulesDirty) {
+        row = await retailCall<BusinessSettings>("PUT", "/api/v1/settings/modules", nextModules);
+      }
+      if (capsDirty) {
+        const preset = new Set(PROFILE_PRESETS[profile]?.capabilities ?? []);
+        row = await retailCall<BusinessSettings>("PUT", "/api/v1/settings/profile", {
+          business_profile: profile,
+          capabilities: sameSelection(draftCaps, preset) ? null : [...draftCaps],
+        });
+      }
+      if (row == null) return;
       onSaved?.(row);
-      const resolved = resolvePosPolicy(row.pos_policy);
+      syncCapabilitiesFromSettings(row);
+      const resolved = resolvePosPolicy(row.pos_policy ?? nextPolicy);
+      const resolvedModules = modulesOf(row.module_settings ?? nextModules);
+      const resolvedCaps = new Set((row.capabilities ?? [...draftCaps]).filter(isCapability));
       setDraft(resolved);
+      setDraftModules(resolvedModules);
+      setDraftCaps(resolvedCaps);
       setLimitText(percentLabel(resolved.discounts.default_limit_bps).replace("%", ""));
       setGiftMinText((resolved.gift_cards.min_cents / 100).toFixed(2));
       setGiftMaxText((resolved.gift_cards.max_cents / 100).toFixed(2));
       setReturnDays(String(resolved.returns.window_days));
       setExchangeDays(String(resolved.returns.exchange_window_days));
+      setServiceChargeText(percentLabel(resolvedModules.tips_service_charge.service_charge_bps).replace("%", ""));
+      setTipPresetsText(resolvedModules.tips_service_charge.tip_presets_bps.map(percentLabel).join(" · "));
+      setBagFeeText((resolvedModules.bags.fee_cents / 100).toFixed(2));
       setSaved(JSON.stringify(resolved));
+      setSavedModules(JSON.stringify(resolvedModules));
+      setSavedCaps([...resolvedCaps].sort().join("\n"));
       setNotice("Till rules saved. Other registers apply them on their next sync.");
     } catch (caught) {
       const message =
@@ -260,6 +341,7 @@ export function SalesPosRulesPanel({
   };
 
   const till = editable ? nextPolicy : sourceTill;
+  const moduleSettings = editable ? nextModules : sourceModules;
 
   return (
     <div className="flex min-w-0 flex-col gap-4" data-settings-sales-pos-rules>
@@ -267,7 +349,7 @@ export function SalesPosRulesPanel({
         <SettingsOwnershipBadge>
           {canManage
             ? "Business-wide administrators can edit till rules here. Changes sync with Business Pro and every register."
-            : "Managed in Business Pro. This register shows the accepted till rules and does not edit them."}
+            : "Only a business-wide administrator can change till rules on this register."}
         </SettingsOwnershipBadge>
         <SettingsStatus tone={syncTone}>{syncLabel}</SettingsStatus>
       </div>
@@ -476,20 +558,50 @@ export function SalesPosRulesPanel({
           >
             <SettingsFormGrid>
               <SettingsField label="Service charge">
-                <SettingsTextInput value={percentLabel(tips.service_charge_bps)} readOnly />
+                {editable ? (
+                  <SettingsTextInput value={serviceChargeText} onChange={setServiceChargeText} inputMode="decimal" placeholder="0" />
+                ) : (
+                  <SettingsTextInput value={percentLabel(tips.service_charge_bps)} readOnly />
+                )}
               </SettingsField>
               <SettingsField label="Tip presets" hint="Shown at checkout when tips are enabled.">
-                <SettingsTextInput
-                  value={tips.tip_presets_bps.length ? tips.tip_presets_bps.map(percentLabel).join(" · ") : "None"}
-                  readOnly
-                />
+                {editable ? (
+                  <SettingsTextInput value={tipPresetsText} onChange={setTipPresetsText} placeholder="10 · 15 · 20" />
+                ) : (
+                  <SettingsTextInput
+                    value={tips.tip_presets_bps.length ? tips.tip_presets_bps.map(percentLabel).join(" · ") : "None"}
+                    readOnly
+                  />
+                )}
               </SettingsField>
-              <RuleSwitch label="Service charge taxable" checked={tips.service_charge_taxable} disabled />
+              <RuleSwitch
+                label="Service charge taxable"
+                checked={tips.service_charge_taxable}
+                disabled={!editable}
+                onChange={
+                  editable
+                    ? (on) =>
+                        setDraftModules({
+                          ...draftModules,
+                          tips_service_charge: { ...draftModules.tips_service_charge, service_charge_taxable: on },
+                        })
+                    : undefined
+                }
+              />
               <RuleSwitch
                 label="Dine-in only"
                 checked={tips.dine_in_only}
                 hint={tips.min_covers > 0 ? `Minimum covers: ${tips.min_covers}` : "No minimum covers"}
-                disabled
+                disabled={!editable}
+                onChange={
+                  editable
+                    ? (on) =>
+                        setDraftModules({
+                          ...draftModules,
+                          tips_service_charge: { ...draftModules.tips_service_charge, dine_in_only: on },
+                        })
+                    : undefined
+                }
               />
             </SettingsFormGrid>
           </SettingsCard>
@@ -520,7 +632,13 @@ export function SalesPosRulesPanel({
                   readOnly
                 />
               </SettingsField>
-              <RuleSwitch label="Gift cards enabled" checked={giftOn} hint="Module is on for this business." disabled />
+              <RuleSwitch
+                label="Gift cards enabled"
+                checked={giftOn}
+                hint="Module is on for this business."
+                disabled={!editable}
+                onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.GiftCards, on)) : undefined}
+              />
             </SettingsFormGrid>
           </SettingsCard>
         ) : (
@@ -547,25 +665,55 @@ export function SalesPosRulesPanel({
           title="POS behaviour"
           description={
             foodAndBeverage
-              ? "Open orders and floor features follow enabled modules for this profile."
-              : "Checkout behaviour follows enabled modules for this profile."
+              ? "Open orders and floor features. Changes update shared business modules."
+              : "Checkout behaviour modules for this profile. Changes sync with Business Pro."
           }
         >
           <SettingsFormGrid>
             {foodAndBeverage ? (
               <>
-                <RuleSwitch label="Open tabs / orders" checked={openOrders} disabled />
-                <RuleSwitch label="Tables & floor plan" checked={tables} disabled />
-                <RuleSwitch label="Split bills" checked={splitBills} disabled />
+                <RuleSwitch
+                  label="Open tabs / orders"
+                  checked={openOrders}
+                  disabled={!editable}
+                  onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.OpenOrders, on)) : undefined}
+                />
+                <RuleSwitch
+                  label="Tables & floor plan"
+                  checked={tables}
+                  disabled={!editable}
+                  onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.Tables, on)) : undefined}
+                />
+                <RuleSwitch
+                  label="Split bills"
+                  checked={splitBills}
+                  disabled={!editable}
+                  onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.SplitBills, on)) : undefined}
+                />
                 <SettingsField label="Profile">
                   <SettingsTextInput value={profile.replace(/_/g, " ")} readOnly />
                 </SettingsField>
               </>
             ) : (
               <>
-                <RuleSwitch label="Weighed items" checked={enabled.has(Capability.WeighedItems)} disabled />
-                <RuleSwitch label="Serial tracking" checked={serialTracking} disabled />
-                <RuleSwitch label="FEFO / expiry alerts" checked={enabled.has(Capability.Fefo)} disabled />
+                <RuleSwitch
+                  label="Weighed items"
+                  checked={draftCaps.has(Capability.WeighedItems)}
+                  disabled={!editable}
+                  onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.WeighedItems, on)) : undefined}
+                />
+                <RuleSwitch
+                  label="Serial tracking"
+                  checked={draftCaps.has(Capability.SerialTracking)}
+                  disabled={!editable}
+                  onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.SerialTracking, on)) : undefined}
+                />
+                <RuleSwitch
+                  label="FEFO / expiry alerts"
+                  checked={draftCaps.has(Capability.Fefo)}
+                  disabled={!editable}
+                  onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.Fefo, on)) : undefined}
+                />
                 <SettingsField label="Profile">
                   <SettingsTextInput value={profile.replace(/_/g, " ")} readOnly />
                 </SettingsField>
@@ -581,15 +729,39 @@ export function SalesPosRulesPanel({
             description="Grocery till extras from module settings."
           >
             <SettingsFormGrid>
-              <RuleSwitch label="Bag fee enabled" checked={bags.enabled} disabled />
+              <RuleSwitch
+                label="Bag fee enabled"
+                checked={bags.enabled}
+                disabled={!editable}
+                onChange={
+                  editable ? (on) => setDraftModules({ ...draftModules, bags: { ...draftModules.bags, enabled: on } }) : undefined
+                }
+              />
               <SettingsField label="Bag fee">
-                <SettingsTextInput value={formatMoney(bags.fee_cents, currency)} readOnly />
+                {editable ? (
+                  <SettingsTextInput value={bagFeeText} onChange={setBagFeeText} inputMode="decimal" />
+                ) : (
+                  <SettingsTextInput value={formatMoney(bags.fee_cents, currency)} readOnly />
+                )}
               </SettingsField>
               <SettingsField label="Bag tax category">
                 <SettingsTextInput value={bags.tax_category} readOnly />
               </SettingsField>
               <SettingsField label="Expiry alert (days)" hint="FEFO module alert window.">
-                <SettingsTextInput value={String(moduleSettings.fefo.alert_days)} readOnly />
+                {editable ? (
+                  <SettingsTextInput
+                    value={String(moduleSettings.fefo.alert_days)}
+                    onChange={(value) =>
+                      setDraftModules({
+                        ...draftModules,
+                        fefo: { ...draftModules.fefo, alert_days: Math.max(0, Number(value.replace(/\D/g, "")) || 0) },
+                      })
+                    }
+                    inputMode="numeric"
+                  />
+                ) : (
+                  <SettingsTextInput value={String(moduleSettings.fefo.alert_days)} readOnly />
+                )}
               </SettingsField>
             </SettingsFormGrid>
           </SettingsCard>
@@ -639,7 +811,13 @@ export function SalesPosRulesPanel({
                   readOnly
                 />
               </SettingsField>
-              <RuleSwitch label="Gift cards enabled" checked hint="Module is on for this business." disabled />
+              <RuleSwitch
+                label="Gift cards enabled"
+                checked={giftOn}
+                hint="Module is on for this business."
+                disabled={!editable}
+                onChange={editable ? (on) => setDraftCaps(toggleModule(draftCaps, Capability.GiftCards, on)) : undefined}
+              />
             </SettingsFormGrid>
           </SettingsCard>
         ) : null}

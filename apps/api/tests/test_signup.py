@@ -241,20 +241,20 @@ def test_handoff_tokens_only_open_their_own_store(signup: TestClient, tmp_path) 
     )
 
 
-def test_wrong_codes_lock_the_attempt_until_a_new_code_is_sent(signup: TestClient, monkeypatch) -> None:
+def test_wrong_codes_lock_for_two_minutes_then_allow_retry(signup: TestClient, monkeypatch) -> None:
     started = _start(signup)
     wrong = "000000" if started["dev_code"] != "000000" else "111111"
-    for _ in range(signup_service.MAX_OTP_ATTEMPTS):
+    for _ in range(signup_service.MAX_OTP_ATTEMPTS - 1):
         assert _post(signup, started, "verify", {"code": wrong}).status_code == 422
-    locked = _post(signup, started, "verify", {"code": started["dev_code"]})
+    locked = _post(signup, started, "verify", {"code": wrong})
     assert (locked.status_code, locked.json()["error"]["code"]) == (429, "too_many_attempts")
+    assert locked.json()["error"]["details"]["retry_after_seconds"] == signup_service.OTP_LOCKOUT_SECONDS
 
-    too_soon = _post(signup, started, "resend")
-    assert (too_soon.status_code, too_soon.json()["error"]["code"]) == (429, "resend_too_soon")
-    monkeypatch.setattr(signup_service, "_code_seconds", lambda _settings: 0)
-    fresh = _post(signup, started, "resend")
-    assert fresh.status_code == 200, fresh.text
-    assert _post(signup, started, "verify", {"code": fresh.json()["dev_code"]}).json()["status"] == "VERIFIED"
+    still_locked = _post(signup, started, "verify", {"code": started["dev_code"]})
+    assert (still_locked.status_code, still_locked.json()["error"]["code"]) == (429, "too_many_attempts")
+
+    monkeypatch.setattr(signup_service, "OTP_LOCKOUT_SECONDS", 0)
+    assert _post(signup, started, "verify", {"code": started["dev_code"]}).json()["status"] == "VERIFIED"
 
 
 def test_every_step_needs_the_signup_token(signup: TestClient) -> None:
@@ -279,6 +279,26 @@ def test_signups_are_rate_limited_per_email_or_phone(signup: TestClient) -> None
         assert (blocked.status_code, blocked.json()["error"]["code"]) == (429, "too_many_signups")
     finally:
         settings.signup_max_per_hour = previous
+
+
+def test_unfinished_otp_signup_can_start_again(signup: TestClient) -> None:
+    first = _start(signup, email="retry@alnoor.ae", phone="+971 50 111 2222")
+    again = signup.post(
+        "/api/v1/signup/start",
+        json={
+            "email": "retry@alnoor.ae",
+            "phone": "+971 50 111 2222",
+            "full_name": "Retry User",
+            "password": PASSWORD,
+        },
+    )
+    assert again.status_code == 201, again.text
+    body = again.json()
+    assert body["id"] != first["id"]
+    assert _post(signup, body, "verify", {"code": body["dev_code"]}).json()["status"] == "VERIFIED"
+    with registry.control_session(get_settings()) as db:
+        rows = list(db.scalars(select(SignupRequest).where(SignupRequest.email == "retry@alnoor.ae")))
+    assert len(rows) == 1 and rows[0].status == "VERIFIED"
 
 
 def test_the_same_email_or_phone_resumes_the_saved_signup(signup: TestClient) -> None:
@@ -567,21 +587,26 @@ def test_development_emails_a_fresh_code_and_accepts_the_optional_code(signup: T
         settings.app_env, settings.signup_otp_code, settings.signup_otp_channel = previous
 
 
-def test_a_configured_signup_code_is_accepted_without_sending(signup: TestClient, monkeypatch) -> None:
+def test_developer_signup_code_never_expires(signup: TestClient) -> None:
+    from datetime import UTC, datetime, timedelta
+
     settings = get_settings()
-    previous = settings.signup_otp_code
+    previous = (settings.signup_otp_code, settings.app_env)
     settings.signup_otp_code = "101010"
-
-    def refuse(*_args, **_kwargs) -> str:
-        raise AssertionError("a fixed signup code is not sent")
-
-    monkeypatch.setattr(mail, "send", refuse)
+    settings.app_env = "production"
     try:
         started = _start(signup, email="fixed@alnoor.ae", phone="+971 50 000 0001")
-        assert started["dev_code"] == "101010"
+        with registry.control_session(settings) as db:
+            row = db.scalar(select(SignupRequest).where(SignupRequest.email == "fixed@alnoor.ae"))
+            assert row is not None
+            row.otp_expires_at = datetime.now(UTC) - timedelta(minutes=1)
+            db.commit()
+        if started.get("dev_code") and started["dev_code"] != "101010":
+            expired = _post(signup, started, "verify", {"code": started["dev_code"]})
+            assert (expired.status_code, expired.json()["error"]["code"]) == (410, "code_expired")
         assert _post(signup, started, "verify", {"code": "101010"}).json()["status"] == "VERIFIED"
     finally:
-        settings.signup_otp_code = previous
+        settings.signup_otp_code, settings.app_env = previous
 
 
 def test_signup_country_sets_the_store_currency() -> None:

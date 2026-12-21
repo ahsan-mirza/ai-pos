@@ -1,4 +1,12 @@
-import { Capability, profileSpec, type BusinessSettings } from "@ai-pos/shared-types";
+import {
+  Capability,
+  DEFAULT_MODULE_SETTINGS,
+  PROFILE_PRESETS,
+  isCapability,
+  profileSpec,
+  type BusinessSettings,
+  type ModuleSettings,
+} from "@ai-pos/shared-types";
 import {
   Building2,
   Check,
@@ -15,6 +23,7 @@ import { useEffect, useMemo, useState } from "react";
 import { DataTable, type DataTableColumn } from "../../components/DataTable";
 import { subscriptionIsLocked, useCapabilities } from "../../lib/capabilities";
 import { RetailRequestError, retailCall } from "../../lib/retailClient";
+import { sameSelection, syncCapabilitiesFromSettings, toggleModule } from "./capabilityToggle";
 import { settingsAuditSummary } from "./settingsAudit";
 import {
   buildAddonRows,
@@ -32,11 +41,14 @@ import {
 import {
   SettingsCard,
   SettingsField,
+  SettingsFormGrid,
   SettingsOwnershipBadge,
+  SettingsSaveBar,
   SettingsSelect,
   SettingsStatus,
   SettingsSwitch,
   SettingsTextInput,
+  SettingsToggleField,
 } from "./settingsUi";
 
 const FILTERS: { id: ModuleFilter; label: string }[] = [
@@ -76,11 +88,15 @@ function addonStatusLabel(status: AddonRow["status"]): string {
 export function ModulesAddonsPanel({
   settings,
   offline = false,
+  canManage = false,
   onNavigate,
+  onSaved,
 }: {
   settings: BusinessSettings | null;
   offline?: boolean;
+  canManage?: boolean;
   onNavigate: (id: string) => void;
+  onSaved?: (next: BusinessSettings) => void;
 }) {
   const { profile, enabled, planned, available, foodAndBeverage } = useCapabilities();
   const locked = subscriptionIsLocked();
@@ -89,17 +105,33 @@ export function ModulesAddonsPanel({
   const [query, setQuery] = useState("");
   const [access, setAccess] = useState<BillingAccessSummary | null>(null);
   const [accessNote, setAccessNote] = useState<string | null>(null);
+  const sourceCaps = useMemo(() => {
+    if (settings?.capabilities?.length) return new Set(settings.capabilities.filter(isCapability));
+    return new Set(enabled);
+  }, [settings?.capabilities, enabled]);
+  const [draftCaps, setDraftCaps] = useState(() => new Set(sourceCaps));
+  const [capsBaseline, setCapsBaseline] = useState(() => [...sourceCaps].sort().join("\n"));
+  const [capsBusy, setCapsBusy] = useState(false);
+  const [capsError, setCapsError] = useState<string | null>(null);
+  const capsDirty = [...draftCaps].sort().join("\n") !== capsBaseline;
+  const capsEditable = canManage && !offline && settings != null && !locked;
+
+  useEffect(() => {
+    const key = [...sourceCaps].sort().join("\n");
+    setDraftCaps(new Set(sourceCaps));
+    setCapsBaseline(key);
+  }, [sourceCaps, settings?.entitlement_revision]);
 
   const catalogue = useMemo(
     () =>
       buildModuleCatalogue({
         profile,
-        enabled,
+        enabled: draftCaps,
         planned,
         purchased: settings?.purchased_capabilities,
         promotional: settings?.promotional_capabilities,
       }),
-    [profile, enabled, planned, settings?.purchased_capabilities, settings?.promotional_capabilities],
+    [profile, draftCaps, planned, settings?.purchased_capabilities, settings?.promotional_capabilities],
   );
 
   const counts = useMemo(() => moduleFilterCounts(catalogue), [catalogue]);
@@ -131,6 +163,74 @@ export function ModulesAddonsPanel({
       : available || settings
         ? "Synced with Business Pro"
         : "Waiting";
+  const modulesOf = (raw: Partial<ModuleSettings> | null | undefined): ModuleSettings => ({
+    ...DEFAULT_MODULE_SETTINGS,
+    ...(raw ?? {}),
+    tips_service_charge: {
+      ...DEFAULT_MODULE_SETTINGS.tips_service_charge,
+      ...(raw?.tips_service_charge ?? {}),
+    },
+    bags: { ...DEFAULT_MODULE_SETTINGS.bags, ...(raw?.bags ?? {}) },
+    fefo: { ...DEFAULT_MODULE_SETTINGS.fefo, ...(raw?.fefo ?? {}) },
+  });
+  const [draftModules, setDraftModules] = useState(() => modulesOf(settings?.module_settings));
+  const [modulesBaseline, setModulesBaseline] = useState(() => JSON.stringify(modulesOf(settings?.module_settings)));
+  const [modulesBusy, setModulesBusy] = useState(false);
+  const [modulesError, setModulesError] = useState<string | null>(null);
+  const modulesDirty = JSON.stringify(draftModules) !== modulesBaseline;
+  const modulesEditable = canManage && !offline && settings != null && !locked;
+
+  useEffect(() => {
+    const next = modulesOf(settings?.module_settings);
+    setDraftModules(next);
+    setModulesBaseline(JSON.stringify(next));
+  }, [settings?.module_settings, settings?.entitlement_revision]);
+
+  const saveModules = async () => {
+    if (!modulesEditable) return;
+    setModulesBusy(true);
+    setModulesError(null);
+    try {
+      const row = await retailCall<BusinessSettings>("PUT", "/api/v1/settings/modules", draftModules);
+      onSaved?.(row);
+      syncCapabilitiesFromSettings(row);
+      const resolved = modulesOf(row.module_settings);
+      setDraftModules(resolved);
+      setModulesBaseline(JSON.stringify(resolved));
+    } catch (caught) {
+      setModulesError(caught instanceof RetailRequestError ? caught.message : caught instanceof Error ? caught.message : "Could not save module settings.");
+    } finally {
+      setModulesBusy(false);
+    }
+  };
+
+  const saveCapabilities = async () => {
+    if (!capsEditable || !capsDirty) return;
+    setCapsBusy(true);
+    setCapsError(null);
+    try {
+      const preset = new Set(PROFILE_PRESETS[profile]?.capabilities ?? []);
+      const row = await retailCall<BusinessSettings>("PUT", "/api/v1/settings/profile", {
+        business_profile: profile,
+        capabilities: sameSelection(draftCaps, preset) ? null : [...draftCaps],
+      });
+      onSaved?.(row);
+      syncCapabilitiesFromSettings(row);
+      const resolved = new Set((row.capabilities ?? [...draftCaps]).filter(isCapability));
+      setDraftCaps(resolved);
+      setCapsBaseline([...resolved].sort().join("\n"));
+    } catch (caught) {
+      setCapsError(
+        caught instanceof RetailRequestError
+          ? caught.message
+          : caught instanceof Error
+            ? caught.message
+            : "Could not save business modules.",
+      );
+    } finally {
+      setCapsBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (offline) {
@@ -200,16 +300,71 @@ export function ModulesAddonsPanel({
     <div className="flex min-w-0 flex-col gap-4" data-settings-modules-addons>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SettingsOwnershipBadge>
-          Managed in Business Pro. This register shows the accepted modules and does not enable or purchase them.
+          Module settings are editable on this register when online. Plan purchase and billing checkout stay in Business Pro.
         </SettingsOwnershipBadge>
         <SettingsStatus tone={syncTone}>{syncLabel}</SettingsStatus>
       </div>
+
+      <SettingsCard
+        icon={<Puzzle className="h-4 w-4" aria-hidden="true" />}
+        title="Operational module settings"
+        description="Till bags and related module JSON shared with Business Pro. Capability purchase stays on the plan."
+      >
+        {!canManage ? (
+          <p className="mb-3 text-sm text-zinc-600">Only a business-wide administrator can change module settings.</p>
+        ) : null}
+        <SettingsFormGrid>
+          <SettingsToggleField
+            label="Bag fee at till"
+            checked={draftModules.bags.enabled}
+            disabled={!modulesEditable}
+            onChange={(next) => setDraftModules({ ...draftModules, bags: { ...draftModules.bags, enabled: next } })}
+          />
+          <SettingsField label="Bag fee (minor units)">
+            <SettingsTextInput
+              value={String(draftModules.bags.fee_cents)}
+              readOnly={!modulesEditable}
+              onChange={(value) =>
+                setDraftModules({
+                  ...draftModules,
+                  bags: { ...draftModules.bags, fee_cents: Math.max(0, Number(value.replace(/\D/g, "")) || 0) },
+                })
+              }
+            />
+          </SettingsField>
+          <SettingsField label="FEFO alert days">
+            <SettingsTextInput
+              value={String(draftModules.fefo.alert_days)}
+              readOnly={!modulesEditable}
+              onChange={(value) =>
+                setDraftModules({
+                  ...draftModules,
+                  fefo: { ...draftModules.fefo, alert_days: Math.max(0, Number(value.replace(/\D/g, "")) || 0) },
+                })
+              }
+            />
+          </SettingsField>
+        </SettingsFormGrid>
+        {modulesError ? <p className="mt-3 text-sm text-rose-600">{modulesError}</p> : null}
+        {canManage ? (
+          <SettingsSaveBar
+            dirty={modulesDirty}
+            busy={modulesBusy}
+            canSave={modulesEditable && modulesDirty}
+            onDiscard={() => {
+              setDraftModules(JSON.parse(modulesBaseline) as ModuleSettings);
+              setModulesError(null);
+            }}
+            onSave={() => void saveModules()}
+          />
+        ) : null}
+      </SettingsCard>
 
       <div className="grid min-w-0 gap-4 xl:grid-cols-2">
         <SettingsCard
           icon={<Building2 className="h-4 w-4" aria-hidden="true" />}
           title="Business Profile"
-          description="Current industry and module template. Locked on the register."
+          description="Current industry and module template. Profile changes stay business-wide."
         >
           <SettingsField label="Business type">
             <SettingsSelect
@@ -260,7 +415,11 @@ export function ModulesAddonsPanel({
         <SettingsCard
           icon={<Puzzle className="h-4 w-4" aria-hidden="true" />}
           title="Business Modules"
-          description="Eligible modules for this business type. Switches are read-only on the register."
+          description={
+            capsEditable
+              ? "Eligible modules for this business type. Save to sync with Business Pro and every register."
+              : "Eligible modules for this business type. A business-wide administrator can change them here when online."
+          }
         >
           <div className="mb-3 flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex min-w-0 flex-wrap gap-2">
@@ -311,8 +470,11 @@ export function ModulesAddonsPanel({
                         <SettingsSwitch
                           label={row.label}
                           checked={row.state === "enabled"}
-                          disabled
-                          onChange={() => undefined}
+                          disabled={!capsEditable || row.state === "planned" || capsBusy}
+                          onChange={(on) => {
+                            if (!capsEditable || row.state === "planned") return;
+                            setDraftCaps(toggleModule(draftCaps, row.id, on));
+                          }}
                         />
                       </div>
                     </div>
@@ -321,6 +483,20 @@ export function ModulesAddonsPanel({
               })}
             </div>
           )}
+          {capsError ? <p className="mt-3 text-sm text-rose-600">{capsError}</p> : null}
+          {canManage ? (
+            <SettingsSaveBar
+              dirty={capsDirty}
+              busy={capsBusy}
+              canSave={capsEditable && capsDirty}
+              onDiscard={() => {
+                setDraftCaps(new Set(capsBaseline === "" ? [] : capsBaseline.split("\n").filter(isCapability)));
+                setCapsError(null);
+              }}
+              onSave={() => void saveCapabilities()}
+              message="Module changes sync with Business Pro and other registers."
+            />
+          ) : null}
         </SettingsCard>
 
         <div className="flex min-w-0 flex-col gap-4">

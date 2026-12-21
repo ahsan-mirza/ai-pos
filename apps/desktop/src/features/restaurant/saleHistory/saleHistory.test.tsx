@@ -29,13 +29,13 @@ function caps(patch: Partial<RegisterCapabilities> = {}): RegisterCapabilities {
 }
 
 describe("Sale History presentational pieces", () => {
-  it("renders header with New Sale and Refresh", () => {
+  it("renders header with New Sale and icon-only Refresh", () => {
     const html = renderToStaticMarkup(
       <SaleHistoryHeader subtitle="Saved prices." onRefresh={() => undefined} onNewSale={() => undefined} />,
     );
     expect(html).toContain("Sale History");
     expect(html).toContain("New Sale");
-    expect(html).toContain("Refresh");
+    expect(html).toContain('aria-label="Refresh"');
   });
 
   it("renders metric cards from canonical KPI values only", () => {

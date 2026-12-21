@@ -59,6 +59,8 @@ function tidy(form: ReceiptSettings): ReceiptSettings {
   return {
     logo_png: form.logo_png,
     language,
+    business_name: clean(form.business_name ?? null),
+    business_name_ar: clean(form.business_name_ar ?? null),
     header_text: clean(form.header_text),
     header_text_ar: clean(form.header_text_ar),
     footer_text: clean(form.footer_text),
@@ -200,35 +202,16 @@ export function ReceiptSettingsCard() {
 
   return (
     <div className="rounded-card border border-line bg-white p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-accent text-white">
-            <Receipt size={20} aria-hidden="true" />
-          </span>
-          <div>
-            <h2 className="text-2xl font-semibold">Receipt layout</h2>
-            <p className="text-sm text-charcoal/60">
-              Logo, welcome note and return policy printed on every register receipt and refund slip.
-            </p>
-          </div>
+      <div className="flex items-center gap-3">
+        <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-accent text-white">
+          <Receipt size={20} aria-hidden="true" />
+        </span>
+        <div>
+          <h2 className="text-2xl font-semibold">Receipt layout</h2>
+          <p className="text-sm text-charcoal/60">
+            Logo, welcome note and return policy printed on every register receipt and refund slip.
+          </p>
         </div>
-        {canManage ? (
-          <div className="flex gap-2">
-            <GhostButton
-              disabled={!dirty || busy}
-              onClick={() => {
-                setForm(saved);
-                setLogoFile(null);
-                setError(null);
-              }}
-            >
-              Discard
-            </GhostButton>
-            <PrimaryButton disabled={!dirty || busy || logoBusy} onClick={() => void save()}>
-              {busy ? "Saving…" : "Save receipt"}
-            </PrimaryButton>
-          </div>
-        ) : null}
       </div>
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
@@ -324,6 +307,23 @@ export function ReceiptSettingsCard() {
           />
 
           <div className="grid gap-4 md:grid-cols-2">
+            <TextField
+              label="Business name"
+              maxLength={160}
+              placeholder="Baristo Cafe"
+              hint="Printed under the logo. When set, replaces the tax legal name on the slip."
+              value={form.business_name ?? ""}
+              onChange={(event) => set({ business_name: event.target.value })}
+            />
+            <TextField
+              label="Business name (Arabic / Urdu)"
+              dir="rtl"
+              maxLength={160}
+              placeholder="باريستو كافيه"
+              hint="RTL name on the slip. Branch name prints only when it differs."
+              value={form.business_name_ar ?? ""}
+              onChange={(event) => set({ business_name_ar: event.target.value })}
+            />
             <TextArea
               label="Header note"
               maxLength={200}
@@ -373,9 +373,9 @@ export function ReceiptSettingsCard() {
           </div>
 
           <p className="rounded-2xl bg-surface px-4 py-3 text-xs text-charcoal/70">
-            The legal name and TRN come from <span className="font-semibold">VAT and tax invoices</span> above, and each
-            branch prints its own address and phone from the Stores page, so they always match the tax invoice. The ZATCA
-            QR code is added automatically when Saudi invoicing is on.
+            TRN still comes from <span className="font-semibold">VAT and tax invoices</span>. Business name fields above
+            customise what prints under the logo; leave them blank to use the tax legal name. Each branch prints its own
+            address and phone from the Stores page. The ZATCA QR code is added automatically when Saudi invoicing is on.
           </p>
         </fieldset>
 
@@ -405,6 +405,24 @@ export function ReceiptSettingsCard() {
 
       {notice ? <p role="status" className="mt-4 rounded-2xl bg-surface px-4 py-3 text-sm">{notice}</p> : null}
       <ErrorNote message={error} />
+
+      {canManage ? (
+        <div className="mt-4 flex flex-row flex-nowrap items-center justify-end gap-2 border-t border-line pt-4">
+          <GhostButton
+            disabled={!dirty || busy}
+            onClick={() => {
+              setForm(saved);
+              setLogoFile(null);
+              setError(null);
+            }}
+          >
+            Discard
+          </GhostButton>
+          <PrimaryButton disabled={!dirty || busy || logoBusy} onClick={() => void save()}>
+            {busy ? "Saving…" : "Save receipt"}
+          </PrimaryButton>
+        </div>
+      ) : null}
     </div>
   );
 }

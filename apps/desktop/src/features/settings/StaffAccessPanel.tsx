@@ -1,6 +1,8 @@
-import { Check, KeyRound, Plus, Shield, ShieldCheck, UserPlus, Users } from "lucide-react";
+import { Permission, type Role } from "@ai-pos/shared-types";
+import { KeyRound, Shield, ShieldCheck, UserPlus, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { DataTable, RowActionsMenu, type DataTableColumn, type RowActionItem } from "../../components/DataTable";
+import { RetailRequestError } from "../../lib/retailClient";
 import {
   createRegisterStaff,
   disableRegisterStaff,
@@ -13,13 +15,15 @@ import {
   type RegisterStaffRow,
   type StaffSeatReport,
 } from "../../lib/tauri";
+import { RoleEditorPanel } from "./RoleEditorPanel";
+import { rolesApi } from "./rolesApi";
 import {
   filterStaffRows,
+  grantableRoleNames,
   pinIsAcceptable,
   roleAccessScope,
   roleKeyFunctions,
   roleRegisterAccess,
-  rolesActorMayGrant,
   seatLabel,
   staffActiveLabel,
   staffInitials,
@@ -35,7 +39,26 @@ import {
   SettingsStatus,
   SettingsSwitch,
   SettingsTextInput,
+  SettingsToggleField,
 } from "./settingsUi";
+
+const DEFAULT_ROLE_KEY = "ai-pos.staff.default-role";
+
+function readDefaultRole(fallback: string): string {
+  try {
+    return localStorage.getItem(DEFAULT_ROLE_KEY)?.trim() || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeDefaultRole(role: string): void {
+  try {
+    localStorage.setItem(DEFAULT_ROLE_KEY, role);
+  } catch {
+    /* ignore quota */
+  }
+}
 
 function asRow(row: RegisterStaffRow): StaffRow {
   return {
@@ -55,18 +78,34 @@ function roleTone(role: string): string {
   return "bg-zinc-100 text-zinc-700";
 }
 
-type RoleSummary = { role: string; users: number; scope: string; registerAccess: string; keyFunctions: string };
+type RoleSummary = {
+  id: string | null;
+  role: string;
+  users: number;
+  scope: string;
+  registerAccess: string;
+  keyFunctions: string;
+  posLogin: boolean;
+  isSystem: boolean;
+};
 
 export function StaffAccessPanel({
   actorRole,
+  actorPermissions = [],
   offline = false,
   settingsUpdatedAt,
 }: {
   actorRole: string;
+  actorPermissions?: string[];
   offline?: boolean;
   settingsUpdatedAt?: string | null;
 }) {
-  const roles = rolesActorMayGrant(actorRole);
+  const [serverRoles, setServerRoles] = useState<Role[]>([]);
+  const roles = useMemo(
+    () => grantableRoleNames(actorRole, actorPermissions, serverRoles),
+    [actorRole, actorPermissions, serverRoles],
+  );
+  const canManageRoles = actorPermissions.includes(Permission.RolesManage);
   const [rows, setRows] = useState<RegisterStaffRow[]>([]);
   const [seats, setSeats] = useState<StaffSeatReport | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -76,7 +115,8 @@ export function StaffAccessPanel({
   const [adding, setAdding] = useState(false);
   const [username, setUsername] = useState("");
   const [fullName, setFullName] = useState("");
-  const [roleName, setRoleName] = useState(roles[0] ?? "Cashier");
+  const [defaultRole, setDefaultRole] = useState(() => readDefaultRole("Cashier"));
+  const [roleName, setRoleName] = useState(() => readDefaultRole("Cashier"));
   const [pin, setPin] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
@@ -84,10 +124,27 @@ export function StaffAccessPanel({
   const [resetFor, setResetFor] = useState<string | null>(null);
   const [nextPin, setNextPin] = useState("");
   const [busy, setBusy] = useState(false);
+  const [roleBusy, setRoleBusy] = useState<string | null>(null);
   const native = inTauri();
   const syncTone = offline ? "warn" : seats?.trusted ? "ok" : "warn";
   const syncLabel = offline ? "Offline" : seats?.trusted ? "Synced" : "Entitlement needed";
   const headerSync = offline ? "Offline" : seats?.trusted ? "Synced with Business Pro" : "Entitlement needed";
+  const accessEditable = canManageRoles && !offline;
+
+  useEffect(() => {
+    if (!roles.length) return;
+    if (!roles.includes(defaultRole)) {
+      const next = roles[0] ?? "Cashier";
+      setDefaultRole(next);
+      writeDefaultRole(next);
+    }
+    if (!roles.includes(roleName)) setRoleName(roles.includes(defaultRole) ? defaultRole : (roles[0] ?? "Cashier"));
+  }, [roles, defaultRole, roleName]);
+
+  const permissionsFor = (name: string): string[] | undefined => {
+    const found = serverRoles.find((role) => role.name === name);
+    return found?.permissions;
+  };
 
   const reload = useCallback(async () => {
     if (!native) return;
@@ -103,14 +160,54 @@ export function StaffAccessPanel({
   const visible = useMemo(() => filterStaffRows(rows, query, statusFilter), [rows, query, statusFilter]);
 
   const roleSummary = useMemo<RoleSummary[]>(() => {
-    return roles.map((role) => ({
-      role,
-      users: rows.filter((row) => row.role_name === role && row.is_active === 1).length,
-      scope: roleAccessScope(role),
-      registerAccess: roleRegisterAccess(role),
-      keyFunctions: roleKeyFunctions(role),
-    }));
-  }, [roles, rows]);
+    return roles.map((role) => {
+      const match = serverRoles.find((item) => item.name === role);
+      const permissions = match?.permissions ?? [];
+      return {
+        id: match?.id ?? null,
+        role,
+        users: rows.filter((row) => row.role_name === role && row.is_active === 1).length,
+        scope: roleAccessScope(role),
+        registerAccess: roleRegisterAccess(role),
+        keyFunctions: roleKeyFunctions(role),
+        posLogin: permissions.includes(Permission.PosAccess),
+        isSystem: match?.is_system === true,
+      };
+    });
+  }, [roles, rows, serverRoles]);
+
+  const setDefaultPosRole = (role: string) => {
+    setDefaultRole(role);
+    writeDefaultRole(role);
+    setRoleName(role);
+  };
+
+  const togglePosLogin = async (summary: RoleSummary, on: boolean) => {
+    if (!accessEditable || summary.id == null || roleBusy) return;
+    const match = serverRoles.find((item) => item.id === summary.id);
+    if (!match || (match.is_system && match.name === "Super Admin")) return;
+    setRoleBusy(summary.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const permissions = new Set(match.permissions);
+      if (on) permissions.add(Permission.PosAccess);
+      else permissions.delete(Permission.PosAccess);
+      const updated = await rolesApi.update(summary.id, { permissions: [...permissions].sort() });
+      setServerRoles((current) => current.map((role) => (role.id === updated.id ? updated : role)));
+      setNotice(`${updated.name}: POS login ${on ? "enabled" : "disabled"}.`);
+    } catch (caught) {
+      setError(
+        caught instanceof RetailRequestError
+          ? caught.message
+          : caught instanceof Error
+            ? caught.message
+            : "Could not update POS login for this role.",
+      );
+    } finally {
+      setRoleBusy(null);
+    }
+  };
 
   const pushProvision = async (fallback: string) => {
     try {
@@ -134,7 +231,13 @@ export function StaffAccessPanel({
     setError(null);
     setNotice(null);
     try {
-      const label = await createRegisterStaff({ username: username.trim(), fullName: fullName.trim(), roleName, pin });
+      const label = await createRegisterStaff({
+        username: username.trim(),
+        fullName: fullName.trim(),
+        roleName,
+        pin,
+        permissions: permissionsFor(roleName),
+      });
       setPin("");
       setUsername("");
       setFullName("");
@@ -265,8 +368,15 @@ export function StaffAccessPanel({
     { id: "scope", header: "Access scope", cell: (row) => <span className="text-xs text-zinc-600">{row.scope}</span> },
     {
       id: "status",
-      header: "Status",
-      cell: (row) => <SettingsSwitch label={`${row.role} grantable`} checked disabled onChange={() => undefined} />,
+      header: "POS login",
+      cell: (row) => (
+        <SettingsSwitch
+          label={`${row.role} POS login`}
+          checked={row.posLogin}
+          disabled={!accessEditable || row.id == null || roleBusy === row.id || (row.isSystem && row.role === "Super Admin")}
+          onChange={(on) => void togglePosLogin(row, on)}
+        />
+      ),
     },
     {
       id: "actions",
@@ -276,10 +386,12 @@ export function StaffAccessPanel({
           label={`Actions for ${row.role}`}
           actions={[
             {
-              id: "bp",
-              label: "Edit in Business Pro",
-              disabled: true,
-              onSelect: () => undefined,
+              id: "edit",
+              label: canManageRoles ? "Edit role" : "View in editor",
+              disabled: offline,
+              onSelect: () => {
+                document.querySelector("[data-settings-role-editor]")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              },
             },
           ]}
         />
@@ -289,11 +401,6 @@ export function StaffAccessPanel({
 
   const posRoleColumns: DataTableColumn<RoleSummary>[] = [
     {
-      id: "select",
-      header: "",
-      cell: () => <input type="checkbox" disabled className="accent-primary" aria-label="Role row" />,
-    },
-    {
       id: "role",
       header: "Role",
       cell: (row) => <span className="font-semibold text-zinc-900">{row.role}</span>,
@@ -301,21 +408,24 @@ export function StaffAccessPanel({
     {
       id: "pos",
       header: "POS login",
-      cell: () => (
-        <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-50 text-emerald-600" aria-label="Allowed">
-          <Check className="h-3.5 w-3.5" aria-hidden="true" />
-        </span>
+      cell: (row) => (
+        <SettingsSwitch
+          label={`${row.role} POS login`}
+          checked={row.posLogin}
+          disabled={!accessEditable || row.id == null || roleBusy === row.id || (row.isSystem && row.role === "Super Admin")}
+          onChange={(on) => void togglePosLogin(row, on)}
+        />
       ),
     },
     {
       id: "registers",
       header: "Register access",
-      cell: (row) => <span className="text-xs text-zinc-600">{row.registerAccess}</span>,
+      cell: (row) => <span className="text-xs text-zinc-700">{row.registerAccess}</span>,
     },
     {
       id: "functions",
       header: "Key functions",
-      cell: (row) => <span className="text-xs text-zinc-600">{row.keyFunctions}</span>,
+      cell: (row) => <span className="text-xs text-zinc-700">{row.keyFunctions}</span>,
     },
   ];
 
@@ -323,10 +433,17 @@ export function StaffAccessPanel({
     <div className="flex min-w-0 flex-col gap-4" data-settings-staff-permissions>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SettingsOwnershipBadge>
-          Role definitions stay in Business Pro. This register provisions Cashier / Store Manager through the offline staff outbox.
+          Roles and staff are editable on this register when online. Staff PIN changes still use the offline outbox until the server accepts them.
         </SettingsOwnershipBadge>
         <SettingsStatus tone={syncTone}>{headerSync}</SettingsStatus>
       </div>
+
+      <RoleEditorPanel
+        actorPermissions={actorPermissions}
+        canManage={canManageRoles}
+        offline={offline}
+        onRolesChange={setServerRoles}
+      />
 
       <div className="grid min-w-0 gap-4 xl:grid-cols-2">
         <SettingsCard
@@ -344,6 +461,7 @@ export function StaffAccessPanel({
                 className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-primary px-3 text-xs font-semibold text-white hover:bg-primary-hover disabled:opacity-40"
                 disabled={busy || (seats !== null && !seats.trusted)}
                 onClick={() => {
+                  setRoleName(roles.includes(defaultRole) ? defaultRole : (roles[0] ?? "Cashier"));
                   setAdding(true);
                   setEditing(null);
                   setResetFor(null);
@@ -392,18 +510,7 @@ export function StaffAccessPanel({
         <SettingsCard
           icon={<Shield className="h-4 w-4" aria-hidden="true" />}
           title="Roles & Permissions"
-          description="Roles this actor may grant on the register. Custom matrices stay in Business Pro."
-          action={
-            <button
-              type="button"
-              disabled
-              title="Role creation stays in Business Pro"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-primary px-3 text-xs font-semibold text-white opacity-40"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              Add Role
-            </button>
-          }
+          description="Roles this actor may grant when provisioning staff. Full create/edit is in the editor above."
         >
           <div className="min-w-0 overflow-x-auto">
             <DataTable
@@ -420,28 +527,25 @@ export function StaffAccessPanel({
         <SettingsCard
           icon={<KeyRound className="h-4 w-4" aria-hidden="true" />}
           title="POS Access & Registers"
-          description="Effective register access for grantable roles. Scope stays this branch until provisioned."
+          description="Choose the default role for new staff and which grantable roles may unlock the register."
         >
           <SettingsFormGrid>
-            <SettingsField label="Default role at POS" hint="New staff form defaults to the first grantable role.">
+            <SettingsField label="Default role at POS" hint="Used when you open Add staff on this register.">
               <SettingsSelect
-                readOnly
-                value={roles[0] ?? "Cashier"}
+                readOnly={!accessEditable || roles.length === 0}
+                value={roles.includes(defaultRole) ? defaultRole : (roles[0] ?? "Cashier")}
+                onChange={setDefaultPosRole}
                 options={(roles.length ? roles : ["Cashier"]).map((role) => ({ value: role, label: role }))}
               />
             </SettingsField>
-            <SettingsField label="Register access" hint="Offline staff unlock this terminal only until the server accepts them.">
-              <SettingsSelect
-                readOnly
-                value="selected"
-                options={[
-                  { value: "selected", label: "Selected Registers" },
-                  { value: "all", label: "All Registers" },
-                ]}
-              />
-            </SettingsField>
-            <SettingsField label="Session timeout (min)" hint="No idle logout setting on the register. PIN lockout is 5 minutes after 5 failures.">
-              <SettingsTextInput value="—" readOnly />
+            <SettingsToggleField
+              label="Require active staff for POS login"
+              checked
+              hint="Disabled or rejected staff cannot unlock. Always enforced."
+              disabled
+            />
+            <SettingsField label="PIN lockout" hint="Fixed on this register. Idle session logout is not a tenant setting.">
+              <SettingsTextInput value="5 attempts · 5 min" readOnly />
             </SettingsField>
           </SettingsFormGrid>
           <div className="mt-3 min-w-0 overflow-x-auto">
@@ -459,13 +563,13 @@ export function StaffAccessPanel({
         <SettingsCard
           icon={<ShieldCheck className="h-4 w-4" aria-hidden="true" />}
           title="Security & Policies"
-          description="Hardcoded register PIN rules. Non-functional portal toggles are not editable here."
+          description="Register PIN rules enforced locally. Plaintext never leaves the staff form."
         >
           <div className="grid gap-2">
             <PolicyRow
               label="PIN policy"
               checked
-              hint="Register unlock uses a 4-digit PIN with Argon2id. Plaintext never leaves the form."
+              hint="Register unlock uses a 4-digit PIN with Argon2id."
             >
               <SettingsFormGrid>
                 <SettingsField label="PIN length">
@@ -476,12 +580,8 @@ export function StaffAccessPanel({
                 </SettingsField>
               </SettingsFormGrid>
             </PolicyRow>
-            <PolicyRow label="Two-factor authentication (2FA)" checked={false} hint="Not implemented on the register." />
-            <PolicyRow label="Allow multiple login per user" checked={false} hint="Local unlock is per terminal session." />
             <PolicyRow label="Track user activity (audit log)" checked hint="Provisioning and sync events stay in the staff outbox." />
             <PolicyRow label="Require active staff for POS login" checked hint="Disabled or rejected staff cannot unlock." />
-            <PolicyRow label="Auto logout on inactivity" checked={false} hint="Not a tenant setting on this register." />
-            <PolicyRow label="Restrict login by IP / network" checked={false} hint="Not a register setting." />
           </div>
         </SettingsCard>
       </div>
@@ -531,7 +631,12 @@ export function StaffAccessPanel({
               onSubmit={(event) => {
                 event.preventDefault();
                 setBusy(true);
-                void editRegisterStaff({ userId: editing, fullName: editName, roleName: editRole })
+                void editRegisterStaff({
+                  userId: editing,
+                  fullName: editName,
+                  roleName: editRole,
+                  permissions: permissionsFor(editRole),
+                })
                   .then(async () => {
                     setEditing(null);
                     await reload();
@@ -621,9 +726,9 @@ export function StaffAccessPanel({
             <div>
               <dt className="text-zinc-500">Ownership</dt>
               <dd className="font-semibold">
-                Business Pro (Authoritative)
+                Shared with Business Pro
                 <span className="mt-1 block">
-                  <SettingsOwnershipBadge>Roles & ceilings · register provisioning</SettingsOwnershipBadge>
+                  <SettingsOwnershipBadge>Role matrices online · staff PIN outbox</SettingsOwnershipBadge>
                 </span>
               </dd>
             </div>

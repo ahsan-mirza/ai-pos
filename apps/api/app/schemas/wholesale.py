@@ -50,6 +50,9 @@ class CustomerWrite(ApiModel):
     credit_limit_cents: int = Field(default=0, ge=0, le=10_000_000_000)
     payment_terms: PaymentTerms = "DUE_ON_RECEIPT"
     address: str | None = Field(default=None, max_length=255)
+    city: str | None = Field(default=None, max_length=120)
+    state: str | None = Field(default=None, max_length=120)
+    country: str | None = Field(default=None, max_length=120)
     is_active: bool = True
     whatsapp_opt_in: bool = False
     sms_opt_in: bool = False
@@ -67,7 +70,16 @@ class CustomerWrite(ApiModel):
     notes: str | None = Field(default=None, max_length=500)
     tags: list[str] = Field(default_factory=list, max_length=20)
 
-    @field_validator("company_name", "trn_vat_number", "address", "tax_certificate_ref", "notes")
+    @field_validator(
+        "company_name",
+        "trn_vat_number",
+        "address",
+        "city",
+        "state",
+        "country",
+        "tax_certificate_ref",
+        "notes",
+    )
     @classmethod
     def blank_to_none(cls, value: str | None) -> str | None:
         return _blank_to_none(value)
@@ -108,6 +120,9 @@ class CustomerUpdate(ApiModel):
     credit_limit_cents: int | None = Field(default=None, ge=0, le=10_000_000_000)
     payment_terms: PaymentTerms | None = None
     address: str | None = Field(default=None, max_length=255)
+    city: str | None = Field(default=None, max_length=120)
+    state: str | None = Field(default=None, max_length=120)
+    country: str | None = Field(default=None, max_length=120)
     is_active: bool | None = None
     whatsapp_opt_in: bool | None = None
     sms_opt_in: bool | None = None
@@ -125,7 +140,16 @@ class CustomerUpdate(ApiModel):
     notes: str | None = Field(default=None, max_length=500)
     tags: list[str] | None = Field(default=None, max_length=20)
 
-    @field_validator("company_name", "trn_vat_number", "address", "tax_certificate_ref", "notes")
+    @field_validator(
+        "company_name",
+        "trn_vat_number",
+        "address",
+        "city",
+        "state",
+        "country",
+        "tax_certificate_ref",
+        "notes",
+    )
     @classmethod
     def blank_to_none(cls, value: str | None) -> str | None:
         return _blank_to_none(value)
@@ -158,6 +182,9 @@ class CustomerOut(ApiModel):
     available_credit_cents: int
     payment_terms: PaymentTerms
     address: str | None
+    city: str | None = None
+    state: str | None = None
+    country: str | None = None
     is_active: bool
     overdue_cents: int = 0
     open_invoice_count: int = 0

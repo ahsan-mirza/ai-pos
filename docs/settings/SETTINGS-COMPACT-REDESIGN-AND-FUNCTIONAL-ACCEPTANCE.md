@@ -547,7 +547,7 @@ Status: **PASSED WITH LIMITATIONS**
 
 | Concern | Contract |
 |---|---|
-| Role definitions / permission matrices | **Business Pro authoritative.** Register shows grantable ceilings only (`rolesActorMayGrant`) |
+| Role definitions / permission matrices | **Shared.** POS Super Admin / RolesManage can CRUD roles via `/api/v1/roles*` (same as Business Pro). Staff assignment uses `grantableRoleNames` (permission subset) |
 | POS staff create / edit / disable / PIN reset | Local SQLite + staff provisioning outbox → `POST /users/provision` + staff-feed (separate from sales `sync_queue`) |
 | Offline staff | Remain local until server accepts; rejected events do not unlock other tills |
 | PIN / Argon2 | 4-digit PIN, Argon2id verifier, 5-attempt / 5-minute lockout; local unlock never issues an online access token |

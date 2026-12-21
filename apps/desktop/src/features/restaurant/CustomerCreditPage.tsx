@@ -7,6 +7,8 @@ import {
   type LedgerAdjustment,
   type PayablesSummary,
   type PaymentResult,
+  type SupplierPayment,
+  type SupplierStatement,
 } from "@ai-pos/shared-types";
 import { UserPlus, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -50,9 +52,12 @@ import {
   CustomersPageHeader,
   CustomersToolbar,
   CustomerTabs,
+  SupplierDetailsPanel,
+  SupplierPayModal,
   customerTableFilters,
   type CustomerDirectoryTab,
   type CustomerTypeFilter,
+  type SupplierPayDraft,
 } from "./customers";
 
 interface InventorySupplier {
@@ -62,6 +67,8 @@ interface InventorySupplier {
   contact_name: string | null;
   phone: string | null;
   email: string | null;
+  address?: string | null;
+  trn?: string | null;
   is_active: boolean;
 }
 
@@ -104,6 +111,12 @@ export function CustomersPage() {
   const [statementSend, setStatementSend] = useState<{ queued: number; skipped: number } | null>(null);
   const [editing, setEditing] = useState<Customer | "new" | null>(null);
   const [addingSupplier, setAddingSupplier] = useState(false);
+  const [editingSupplier, setEditingSupplier] = useState(false);
+  const [selectedSupplierId, setSelectedSupplierId] = useState<string | null>(null);
+  const [supplierStatement, setSupplierStatement] = useState<SupplierStatement | null>(null);
+  const [supplierPayOpen, setSupplierPayOpen] = useState(false);
+  const [supplierBusy, setSupplierBusy] = useState(false);
+  const [supplierPayError, setSupplierPayError] = useState<string | null>(null);
 
   const loadCustomers = useCallback(async () => {
     try {
@@ -165,6 +178,62 @@ export function CustomersPage() {
     void loadSuppliers();
   }, [loadCustomers, loadSuppliers]);
 
+  const openSupplierStatement = useCallback(async (supplierId: string) => {
+    setSelectedSupplierId(supplierId);
+    setSelected(null);
+    setStatement(null);
+    setSettleOpen(false);
+    setPriorCreditOpen(false);
+    setSupplierPayOpen(false);
+    setNotice(null);
+    try {
+      const next = await retailCall<SupplierStatement>("GET", `/api/v1/payables/suppliers/${supplierId}/statement`);
+      setSupplierStatement(next);
+      setSupplierError(null);
+    } catch (caught) {
+      setSupplierStatement(null);
+      setSupplierError(problem(caught, "The supplier ledger could not be loaded."));
+    }
+  }, []);
+
+  const refreshSupplierStatement = useCallback(async () => {
+    if (!selectedSupplierId) return;
+    try {
+      const next = await retailCall<SupplierStatement>(
+        "GET",
+        `/api/v1/payables/suppliers/${selectedSupplierId}/statement`,
+      );
+      setSupplierStatement(next);
+      setSupplierError(null);
+    } catch (caught) {
+      setSupplierError(problem(caught, "The supplier ledger could not be loaded."));
+    }
+  }, [selectedSupplierId]);
+
+  const paySupplier = async (draft: SupplierPayDraft) => {
+    if (!selectedSupplierId || supplierBusy) return;
+    setSupplierBusy(true);
+    setSupplierPayError(null);
+    try {
+      const payment = await retailCall<SupplierPayment>("POST", "/api/v1/payables/payments", {
+        supplier_id: selectedSupplierId,
+        amount_cents: draft.amountCents,
+        method: draft.method,
+        reference: draft.reference,
+        paid_on: draft.paidOn,
+        note: draft.note,
+        cheque: draft.cheque ?? null,
+      });
+      setSupplierPayOpen(false);
+      setNotice(`${formatMoney(payment.amount_cents, currency)} paid to ${payment.supplier_name}.`);
+      await Promise.all([refreshSupplierStatement(), loadSuppliers()]);
+    } catch (caught) {
+      setSupplierPayError(problem(caught, "Could not record the payment."));
+    } finally {
+      setSupplierBusy(false);
+    }
+  };
+
   const readStatement = useCallback(async (customerId: string) => {
     const remote = await retailCall<CustomerStatement>("GET", `/api/v1/customers/${customerId}/statement`);
     const pending = await pendingCustomerSettlements(customerId).catch(() => []);
@@ -214,6 +283,9 @@ export function CustomersPage() {
     setStatement(null);
     setSettleOpen(false);
     setPriorCreditOpen(false);
+    setSelectedSupplierId(null);
+    setSupplierStatement(null);
+    setSupplierPayOpen(false);
     setNotice(null);
     try {
       setStatement(await readStatement(customer.id));
@@ -232,8 +304,25 @@ export function CustomersPage() {
       note: draft.note,
       effective_at: priorCreditEffectiveAt(draft.creditDate),
     };
+    const postAdjustment = async (): Promise<Customer> => {
+      try {
+        return await retailCall<Customer>("POST", `/api/v1/customers/${selected.id}/adjustments`, body);
+      } catch (caught) {
+        // Older API builds forbid `effective_at` on LedgerAdjustment; retry without it and keep the date in the note.
+        const rejectedEffectiveAt =
+          caught instanceof RetailRequestError &&
+          caught.status === 422 &&
+          (Boolean(caught.fieldErrors?.effective_at) || /effective\s*at\s+cannot\s+be\s+changed/i.test(caught.message));
+        if (!rejectedEffectiveAt) throw caught;
+        const datedNote = `${draft.note} (prior credit dated ${draft.creditDate})`.slice(0, 255);
+        return await retailCall<Customer>("POST", `/api/v1/customers/${selected.id}/adjustments`, {
+          amount_cents: draft.amountCents,
+          note: datedNote,
+        });
+      }
+    };
     try {
-      const updated = await retailCall<Customer>("POST", `/api/v1/customers/${selected.id}/adjustments`, body);
+      const updated = await postAdjustment();
       const remote = await readStatement(selected.id);
       setStatement(remote);
       setSelected(updated);
@@ -353,7 +442,8 @@ export function CustomersPage() {
     {
       id: "contact",
       header: "Contact",
-      cell: (row) => [row.phone, row.email].filter(Boolean).join(" · ") || "—",
+      cell: (row) =>
+        [row.contact_name, row.phone, row.email].filter(Boolean).join(" · ") || "—",
     },
     {
       id: "terms",
@@ -390,8 +480,34 @@ export function CustomersPage() {
 
   const statementCurrency = statement?.currency ?? currency;
   const outstanding = statement?.customer.current_balance_cents ?? 0;
+  const supplierCurrency = supplierStatement?.currency ?? currency;
   const drawer =
-    statement && selected ? (
+    tab === "suppliers" && supplierStatement ? (
+      <SupplierDetailsPanel
+        statement={supplierStatement}
+        currency={supplierCurrency}
+        busy={supplierBusy}
+        notice={notice}
+        onPay={() => {
+          setNotice(null);
+          setSupplierPayError(null);
+          setSupplierPayOpen(true);
+        }}
+        onEdit={() => {
+          setAddingSupplier(false);
+          setEditingSupplier(true);
+        }}
+        onSaved={() => {
+          setNotice("Supplier details saved.");
+          void Promise.all([refreshSupplierStatement(), loadSuppliers()]);
+        }}
+        onClose={() => {
+          setSelectedSupplierId(null);
+          setSupplierStatement(null);
+          setSupplierPayOpen(false);
+        }}
+      />
+    ) : statement && selected ? (
       <CustomerDetailsPanel
         selected={selected}
         statement={statement}
@@ -422,12 +538,27 @@ export function CustomersPage() {
       drawer={drawer}
     >
       <div className="flex min-h-full flex-col" data-customers="page">
-        <CustomerTabs activeTab={tab} onChange={setTab} />
+        <CustomerTabs
+          activeTab={tab}
+          onChange={(next) => {
+            setTab(next);
+            if (next === "suppliers") {
+              setSelected(null);
+              setStatement(null);
+              setSettleOpen(false);
+              setPriorCreditOpen(false);
+            } else {
+              setSelectedSupplierId(null);
+              setSupplierStatement(null);
+              setSupplierPayOpen(false);
+            }
+          }}
+        />
         <div className="flex flex-col gap-4 p-4">
           {tab === "customers" ? (
             <CustomersPageHeader />
           ) : (
-            <CustomersPageHeader title="Suppliers" subtitle="Track supplier contacts and payable balances." />
+            <CustomersPageHeader title="Suppliers" subtitle="Contacts, credit terms, ledger and payments to suppliers." />
           )}
 
           {tab === "customers" && customerError ? (
@@ -518,6 +649,8 @@ export function CustomersPage() {
                   columns={supplierColumns}
                   data={supplierRows}
                   getRowId={(row) => row.id}
+                  onRowClick={(row) => void openSupplierStatement(row.id)}
+                  isRowActive={selectedSupplierId ? (row) => row.id === selectedSupplierId : undefined}
                   toolbar={{
                     search: {
                       value: supplierQuery,
@@ -553,21 +686,49 @@ export function CustomersPage() {
           currency={currency}
           prefill={editing === "new" ? query.trim() : ""}
           onClose={() => setEditing(null)}
-          onSaved={(saved) => {
-            setEditing(null);
+          onSaved={(saved, options) => {
             setNotice(`${saved.company_name ?? saved.name} saved.`);
+            if (options?.addAnother) {
+              setEditing("new");
+            } else {
+              setEditing(null);
+            }
             void loadCustomers();
           }}
         />
       ) : null}
-      {addingSupplier ? (
+      {addingSupplier || editingSupplier ? (
         <SupplierFormModal
-          onClose={() => setAddingSupplier(false)}
-          onSaved={(name) => {
+          supplier={editingSupplier ? supplierStatement?.supplier ?? null : null}
+          onClose={() => {
             setAddingSupplier(false);
-            setNotice(`${name} added.`);
-            void loadSuppliers();
+            setEditingSupplier(false);
           }}
+          onSaved={(name, options) => {
+            setNotice(editingSupplier ? `${name} updated.` : `${name} added.`);
+            if (options?.addAnother) {
+              setAddingSupplier(true);
+              setEditingSupplier(false);
+            } else {
+              setAddingSupplier(false);
+              setEditingSupplier(false);
+            }
+            void Promise.all([loadSuppliers(), refreshSupplierStatement()]);
+          }}
+        />
+      ) : null}
+      {supplierPayOpen && supplierStatement ? (
+        <SupplierPayModal
+          supplierName={supplierStatement.supplier.name}
+          currency={supplierCurrency}
+          outstandingCents={supplierStatement.supplier.outstanding_cents}
+          busy={supplierBusy}
+          error={supplierPayError}
+          onClose={() => {
+            setSupplierPayOpen(false);
+            setSupplierPayError(null);
+          }}
+          onSubmit={(draft) => void paySupplier(draft)}
         />
       ) : null}
       {settleOpen && statement ? (

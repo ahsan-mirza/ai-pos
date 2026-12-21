@@ -12,19 +12,19 @@ import {
   type UnbilledReceipt,
 } from "@ai-pos/shared-types";
 import { Banknote, FileInput, Plus, Trash2, UserPlus } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AxizTabs, PhoneField, Select, actionHoverClass, emailError, formatDate, phoneError, requiredError } from "@ai-pos/ui";
+import { useCallback, useEffect, useState } from "react";
+import { AxizTabs, Select, actionHoverClass, formatDate } from "@ai-pos/ui";
 import { ErrorNote, FilterSelect, GhostButton, PrimaryButton, TextField } from "../../components/ui/Field";
 import { Modal } from "../../components/ui/Modal";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Toast } from "../../components/ui/Toast";
-import { apiGet, apiPost, apiPut } from "../../lib/api";
+import { apiGet, apiPost } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { useCurrency } from "../../lib/currency";
 import { toCents } from "../customers/api";
 import { storeOptions, useStores } from "../inventory/shared";
-import { fieldErrors, useInvalidFocus } from "../inventory/formErrors";
 import { errorMessage } from "../users/api";
+import { SupplierFormModal } from "../suppliers/SupplierFormModal";
 
 type Tab = "suppliers" | "bills" | "payments" | "receipts";
 type BillFilter = "UNPAID" | "PAID" | "all";
@@ -63,6 +63,7 @@ export function PayablesPage() {
   const [receipts, setReceipts] = useState<UnbilledReceipt[]>([]);
   const [statementFor, setStatementFor] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"supplier" | "bill" | "pay" | null>(null);
+  const [editSupplier, setEditSupplier] = useState<SupplierBalance | null>(null);
   const [payFor, setPayFor] = useState<string | null>(null);
   const [billing, setBilling] = useState<UnbilledReceipt | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -416,10 +417,33 @@ export function PayablesPage() {
             setStatementFor(null);
             setDialog("pay");
           }}
+          onEdit={(row) => {
+            setStatementFor(null);
+            setEditSupplier(row);
+          }}
           onSaved={() => void load()}
         />
       ) : null}
-      {dialog === "supplier" ? <SupplierModal onClose={() => setDialog(null)} onSaved={(name) => done(`${name} added.`)} /> : null}
+      {dialog === "supplier" || editSupplier ? (
+        <SupplierFormModal
+          supplier={editSupplier}
+          onClose={() => {
+            setDialog(null);
+            setEditSupplier(null);
+          }}
+          onSaved={(name, options) => {
+            if (options?.addAnother) {
+              setEditSupplier(null);
+              setDialog("supplier");
+              setToast(`${name} added.`);
+              void load();
+              return;
+            }
+            setEditSupplier(null);
+            done(editSupplier ? `${name} updated.` : `${name} added.`);
+          }}
+        />
+      ) : null}
       {dialog === "bill" ? (
         <BillModal suppliers={suppliers} onClose={() => setDialog(null)} onSaved={(bill) => done(`Bill ${bill.number} recorded: ${money(bill.total_cents)}.`)} />
       ) : null}
@@ -446,97 +470,6 @@ export function PayablesPage() {
 
 function supplierOptions(suppliers: SupplierBalance[]) {
   return suppliers.map((row) => ({ value: row.supplier_id, label: row.name, hint: row.code }));
-}
-
-function SupplierModal({ onClose, onSaved }: { onClose: () => void; onSaved: (name: string) => void }) {
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [email, setEmail] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [nameError, setNameError] = useState<string | undefined>();
-  const [phoneErrorText, setPhoneErrorText] = useState<string | undefined>();
-  const [emailErrorText, setEmailErrorText] = useState<string | undefined>();
-  const formRef = useRef<HTMLDivElement>(null);
-  const focusInvalid = useInvalidFocus(formRef);
-  const save = async () => {
-    const nextName = name.trim().length < 2 ? "Enter the supplier's name." : requiredError(name, "the supplier's name");
-    const nextPhone = phoneError(phone);
-    const nextEmail = emailError(email);
-    setNameError(nextName);
-    setPhoneErrorText(nextPhone);
-    setEmailErrorText(nextEmail);
-    if (nextName || nextPhone || nextEmail) {
-      setError(null);
-      focusInvalid();
-      return;
-    }
-    setBusy(true);
-    try {
-      await apiPost("/api/v1/payables/suppliers", { name: name.trim(), phone: phone.trim() || null, email: email.trim() || null });
-      onSaved(name.trim());
-    } catch (caught) {
-      const fields = fieldErrors(caught);
-      setNameError(fields.name);
-      setPhoneErrorText(fields.phone);
-      setEmailErrorText(fields.email);
-      if (fields.name || fields.phone || fields.email) focusInvalid();
-      setError(fields.name || fields.phone || fields.email ? null : errorMessage(caught, "Could not add the supplier."));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Modal
-      title="Add a supplier"
-      subtitle="Set their credit terms and TRN from the supplier's statement afterwards."
-      onClose={onClose}
-      footer={
-        <>
-          <GhostButton onClick={onClose}>Cancel</GhostButton>
-          <PrimaryButton disabled={busy} onClick={() => void save()}>
-            {busy ? "Saving…" : "Add supplier"}
-          </PrimaryButton>
-        </>
-      }
-    >
-      <div ref={formRef} className="space-y-4">
-        <TextField
-          label="Name"
-          required
-          value={name}
-          maxLength={120}
-          error={nameError}
-          onChange={(event) => {
-            setName(event.target.value);
-            setNameError(undefined);
-          }}
-        />
-        <div className="grid gap-4 md:grid-cols-2">
-          <PhoneField
-            label="Phone"
-            value={phone}
-            error={phoneErrorText}
-            onChange={(next) => {
-              setPhone(next);
-              setPhoneErrorText(undefined);
-            }}
-          />
-          <TextField
-            label="Email"
-            type="email"
-            value={email}
-            error={emailErrorText}
-            onChange={(event) => {
-              setEmail(event.target.value);
-              setEmailErrorText(undefined);
-            }}
-          />
-        </div>
-      </div>
-      <ErrorNote message={error} />
-    </Modal>
-  );
 }
 
 interface DraftLine {
@@ -806,12 +739,12 @@ function PayModal({
       subtitle="The payment settles the oldest due bills first; anything extra stays as credit with the supplier."
       onClose={onClose}
       footer={
-        <>
+        <div className="flex flex-row flex-nowrap items-center justify-end gap-2">
           <GhostButton onClick={onClose}>Cancel</GhostButton>
           <PrimaryButton disabled={busy} onClick={() => void save()}>
             {busy ? "Saving…" : "Record payment"}
           </PrimaryButton>
-        </>
+        </div>
       }
     >
       <div className="space-y-4">
@@ -860,38 +793,23 @@ function StatementModal({
   supplierId,
   onClose,
   onPay,
-  onSaved,
+  onEdit,
 }: {
   supplierId: string;
   onClose: () => void;
   onPay: () => void;
+  onEdit: (supplier: SupplierBalance) => void;
   onSaved: () => void;
 }) {
   const { currency: businessCurrency } = useCurrency();
   const [statement, setStatement] = useState<SupplierStatement | null>(null);
-  const [terms, setTerms] = useState("");
-  const [trn, setTrn] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     apiGet<SupplierStatement>(`/api/v1/payables/suppliers/${supplierId}/statement`)
-      .then((next) => {
-        setStatement(next);
-        setTerms(String(next.supplier.payment_terms_days));
-        setTrn(next.supplier.trn ?? "");
-      })
+      .then(setStatement)
       .catch((caught: unknown) => setError(errorMessage(caught, "Could not load the statement.")));
   }, [supplierId]);
-
-  const saveTerms = async () => {
-    try {
-      await apiPut(`/api/v1/payables/suppliers/${supplierId}`, { payment_terms_days: Number(terms) || 0, trn: trn.trim() || null });
-      setError(null);
-      onSaved();
-    } catch (caught) {
-      setError(errorMessage(caught, "Could not save the terms."));
-    }
-  };
 
   const money = (cents: number) => formatMoney(cents, statement?.currency ?? businessCurrency);
   const aging = statement?.aging;
@@ -904,6 +822,10 @@ function StatementModal({
         ["90+", aging.days_90_plus],
       ]
     : [];
+  const profile = statement?.supplier;
+  const contact = profile
+    ? [profile.contact_name, profile.phone, profile.email].filter(Boolean).join(" · ") || "No contact on file"
+    : "";
 
   return (
     <Modal
@@ -912,12 +834,15 @@ function StatementModal({
       width="lg"
       onClose={onClose}
       footer={
-        <>
+        <div className="flex flex-row flex-nowrap items-center justify-end gap-2">
           <GhostButton onClick={onClose}>Close</GhostButton>
+          {statement ? (
+            <GhostButton onClick={() => onEdit(statement.supplier)}>Edit supplier</GhostButton>
+          ) : null}
           <PrimaryButton onClick={onPay}>
             <Banknote size={16} aria-hidden="true" className="-ml-1 mr-1.5" /> Pay this supplier
           </PrimaryButton>
-        </>
+        </div>
       }
     >
       {statement ? (
@@ -930,12 +855,19 @@ function StatementModal({
               </div>
             ))}
           </div>
-          <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-line p-3">
-            <TextField label="Credit terms (days)" inputMode="numeric" value={terms} onChange={(event) => setTerms(event.target.value.replace(/\D/g, ""))} />
-            <TextField label="Supplier TRN" value={trn} maxLength={15} onChange={(event) => setTrn(event.target.value.replace(/\D/g, ""))} />
-            <GhostButton onClick={() => void saveTerms()}>Save terms</GhostButton>
+          <div className="space-y-1.5 rounded-2xl border border-line p-3 text-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-charcoal/50">Profile</p>
+            <p>{contact}</p>
+            {profile?.address ? <p className="text-charcoal/60">{profile.address}</p> : null}
+            <p className="text-charcoal/60">
+              {profile?.payment_terms_days === 0 ? "Due on receipt" : `${profile?.payment_terms_days} day credit terms`}
+              {profile?.trn ? ` · TRN ${profile.trn}` : ""}
+            </p>
+            <p className="text-xs text-charcoal/40">Use Edit supplier for the full profile, tax and purchasing fields.</p>
           </div>
-          <table className="w-full text-left text-sm">
+          <div>
+            <h3 className="mb-2 font-semibold">Supplier ledger</h3>
+            <table className="w-full text-left text-sm">
             <thead className="text-xs uppercase tracking-wide text-charcoal/50">
               <tr>
                 <th className="pb-2 font-medium">Date</th>
@@ -962,6 +894,7 @@ function StatementModal({
           </table>
           {statement.rows.length === 0 ? <p className="text-sm text-charcoal/60">No bills or payments yet.</p> : null}
           <SupplierExpenses supplierId={supplierId} />
+          </div>
         </div>
       ) : null}
       <ErrorNote message={error} />

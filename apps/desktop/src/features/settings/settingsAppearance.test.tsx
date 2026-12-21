@@ -109,7 +109,7 @@ describe("Settings Appearance & Language Screen 18", () => {
     expect(html).toContain("Register local");
     expect(html).toContain("#112233");
     expect(html).toContain("Reset appearance defaults");
-    expect(html).toContain("Open receipt language");
+    expect(html).toContain("Open receipt layout");
     expect(html).toContain("System");
     expect(html).toContain(PRIMARY_PRESETS[0].hex);
     expect(html).toContain(DEFAULT_PRIMARY);
@@ -125,7 +125,7 @@ describe("Settings Appearance & Language Screen 18", () => {
       </RegisterLayoutProvider>,
     );
     expect(html).toContain("Receipt language is separate");
-    expect(html).toContain("Hardware settings (shared)");
+    expect(html).toContain("Receipt layout (shared)");
     expect(html).not.toContain('aria-label="Receipt language"');
   });
 });

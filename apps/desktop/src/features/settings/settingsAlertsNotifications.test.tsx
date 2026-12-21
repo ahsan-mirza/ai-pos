@@ -96,7 +96,7 @@ describe("Settings Alerts & Notifications Screen 13", () => {
   it("keeps alerts on the shared managed route", () => {
     expect(settingsSection("#/settings/notifications")).toBe("notifications");
     const route = visibleSettings("grocery", false, false).find((item) => item.id === "notifications");
-    expect(route?.managed).toBe(true);
+    expect(route?.managed).toBe(false);
     expect(route?.scope).toBe("business");
     expect(route?.label).toContain("Alerts");
   });

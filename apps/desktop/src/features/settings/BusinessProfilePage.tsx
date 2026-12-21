@@ -41,11 +41,11 @@ export function BusinessProfilePage({
     <div className="flex min-w-0 flex-col gap-4" data-settings-business-profile>
       <SettingsSection
         title="Business type & profile"
-        description="The business type is chosen in Business Pro and applied to every register."
+        description="Business type is fixed after onboarding. Identity and modules stay editable on this register."
       >
         <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0 flex-1 sm:max-w-md">
-            <SettingsField label="Business profile">
+            <SettingsField label="Business profile" hint="Changing the business type after go-live stays locked on the server.">
               <SettingsSelect
                 readOnly
                 value={profile}
@@ -55,7 +55,9 @@ export function BusinessProfilePage({
             </SettingsField>
           </div>
           <SettingsOwnershipBadge>
-            Platform managed. Profile is shared with Business Pro.
+            {canManage
+              ? "Identity and modules are editable here when online."
+              : "Only a business-wide administrator can change identity and modules."}
             {practice ? " Practice mode is on for this register." : null}
           </SettingsOwnershipBadge>
         </div>
@@ -73,7 +75,7 @@ export function BusinessProfilePage({
 
       <SettingsSection
         title="Enabled modules"
-        description="Read-only on this register. Module access is managed in Business Pro."
+        description="Active modules for this business. Edit switches under Modules & add-ons or Sales rules."
       >
         {modules.length > 0 ? (
           <ul className="flex flex-wrap gap-2">

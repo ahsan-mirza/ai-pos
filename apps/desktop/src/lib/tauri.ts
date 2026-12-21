@@ -428,17 +428,34 @@ export function registerStaffSeats(): Promise<StaffSeatReport> {
   return invoke<StaffSeatReport>("register_staff_seats");
 }
 
-export function createRegisterStaff(input: { username: string; fullName: string; roleName: string; pin: string }): Promise<string> {
+export function createRegisterStaff(input: {
+  username: string;
+  fullName: string;
+  roleName: string;
+  pin: string;
+  permissions?: string[];
+}): Promise<string> {
   return invoke<string>("create_register_staff", {
     username: input.username,
     fullName: input.fullName,
     roleName: input.roleName,
     pin: input.pin,
+    permissions: input.permissions ?? null,
   });
 }
 
-export function editRegisterStaff(input: { userId: string; fullName: string; roleName: string }): Promise<void> {
-  return invoke("edit_register_staff", { userId: input.userId, fullName: input.fullName, roleName: input.roleName });
+export function editRegisterStaff(input: {
+  userId: string;
+  fullName: string;
+  roleName: string;
+  permissions?: string[];
+}): Promise<void> {
+  return invoke("edit_register_staff", {
+    userId: input.userId,
+    fullName: input.fullName,
+    roleName: input.roleName,
+    permissions: input.permissions ?? null,
+  });
 }
 
 export function resetRegisterStaffPin(userId: string, pin: string): Promise<void> {
@@ -475,6 +492,14 @@ export function batchStatus(batchId: string): Promise<BatchStatus | null> {
 }
 
 export function flushSync(): Promise<SyncReport> {
+  if (!inTauri()) {
+    return Promise.resolve({
+      pending: 0,
+      applied: 0,
+      duplicates: 0,
+      message: "Sync runs on the desktop register shell.",
+    });
+  }
   return invoke<SyncReport>("flush_sync");
 }
 
@@ -978,10 +1003,14 @@ export interface QueuedBatch {
 }
 
 export function listBatches(status: QueuedBatch["status"] | null, limit = 50): Promise<QueuedBatch[]> {
+  if (!inTauri()) return Promise.resolve([]);
   return invoke<QueuedBatch[]>("list_batches", { status, limit });
 }
 
 export function resolveBatch(batchId: string, action: "retry" | "discard"): Promise<void> {
+  if (!inTauri()) {
+    return Promise.reject(new Error("Sync Center actions run on the desktop register shell."));
+  }
   return invoke("resolve_batch", { batchId, action });
 }
 

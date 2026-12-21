@@ -59,6 +59,8 @@ export function updateReceiptLanguage(language: ReceiptLanguage): void {
     settings: {
       logo_png: null,
       language: "store" as const,
+      business_name: null,
+      business_name_ar: null,
       header_text: null,
       header_text_ar: null,
       footer_text: null,
@@ -70,6 +72,11 @@ export function updateReceiptLanguage(language: ReceiptLanguage): void {
     country: null,
   };
   rememberReceiptProfile({ ...current, settings: { ...current.settings, language } });
+}
+
+/** After a Business Pro receipt layout save, keep the register print cache in sync. */
+export function updateReceiptProfile(profile: ReceiptProfile): void {
+  rememberReceiptProfile(profile);
 }
 
 export function businessCurrency(): string {

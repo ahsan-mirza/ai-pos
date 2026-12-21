@@ -138,7 +138,7 @@ describe("Settings Customers & Loyalty Screen 07", () => {
   it("keeps customers managed in Business Pro on the shared route", () => {
     expect(settingsSection("#/settings/customers")).toBe("customers");
     const route = visibleSettings("cafe", true, true).find((item) => item.id === "customers");
-    expect(route?.managed).toBe(true);
+    expect(route?.managed).toBe(false);
     expect(route?.label).toBe("Customers & loyalty");
   });
 
@@ -165,7 +165,7 @@ describe("Settings Customers & Loyalty Screen 07", () => {
     expect(html).toContain("Rules &amp; options");
     expect(html).toContain("Auto (NAME-####)");
     expect(html).toContain("B2B credit ledger");
-    expect(html).toContain("Blocked for this profile");
+    expect(html).toContain("Wholesale module blocked for this profile");
     expect(html).toContain("Synced with Business Pro");
     expect(html).toContain("Loading loyalty settings");
     expect(html).toContain("xl:grid-cols-2");

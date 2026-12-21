@@ -13,7 +13,7 @@ export function CatalogSkeleton({
   menu?: boolean;
 }) {
   const layout = catalogueLayoutClass(view, { menu });
-  if (menu) {
+  if (menu && view === "grid") {
     return (
       <ul className={layout} aria-busy="true" aria-label="Loading products" data-density={density}>
         {Array.from({ length: 8 }, (_, index) => (
@@ -30,6 +30,28 @@ export function CatalogSkeleton({
             <span className="flex shrink-0 flex-col justify-end">
               <span className="h-10 w-10 animate-pulse rounded-full bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
             </span>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  if (menu && view === "list") {
+    return (
+      <ul className={layout} aria-busy="true" aria-label="Loading products" data-density={density}>
+        {Array.from({ length: 8 }, (_, index) => (
+          <li
+            key={index}
+            className="grid min-h-16 w-full min-w-0 grid-cols-[minmax(0,1.6fr)_auto_auto] items-center gap-3 rounded-xl border border-zinc-200 bg-white px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900/40"
+          >
+            <span className="flex min-w-0 items-center gap-3">
+              <span className="block h-12 w-12 shrink-0 animate-pulse rounded-lg bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
+              <span className="min-w-0 flex-1 space-y-1.5">
+                <span className="block h-3.5 w-2/3 animate-pulse rounded bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
+                <span className="block h-2.5 w-1/3 animate-pulse rounded bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
+              </span>
+            </span>
+            <span className="block h-5 w-16 animate-pulse rounded bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
+            <span className="block h-11 w-11 animate-pulse rounded-full bg-zinc-200 motion-reduce:animate-none dark:bg-zinc-700" />
           </li>
         ))}
       </ul>

@@ -1,4 +1,4 @@
-import { Capability, type BusinessSettings } from "@ai-pos/shared-types";
+import { Capability, DEFAULT_MODULE_SETTINGS, type BusinessSettings, type ModuleSettings } from "@ai-pos/shared-types";
 import {
   Bell,
   Info,
@@ -9,9 +9,11 @@ import {
   Smartphone,
   type LucideIcon,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { SyncState } from "../../components/shell/syncState";
 import { subscriptionIsLocked, useCapabilities } from "../../lib/capabilities";
+import { RetailRequestError, retailCall } from "../../lib/retailClient";
+import { syncCapabilitiesFromSettings } from "./capabilityToggle";
 import { settingsAuditSummary } from "./settingsAudit";
 import {
   alertFilterCounts,
@@ -30,10 +32,24 @@ import {
   SettingsField,
   SettingsFormGrid,
   SettingsOwnershipBadge,
+  SettingsSaveBar,
   SettingsStatus,
-  SettingsSwitch,
   SettingsTextInput,
+  SettingsToggleField,
 } from "./settingsUi";
+
+function modulesOf(raw: Partial<ModuleSettings> | null | undefined): ModuleSettings {
+  return {
+    ...DEFAULT_MODULE_SETTINGS,
+    ...(raw ?? {}),
+    fefo: { ...DEFAULT_MODULE_SETTINGS.fefo, ...(raw?.fefo ?? {}) },
+    bags: { ...DEFAULT_MODULE_SETTINGS.bags, ...(raw?.bags ?? {}) },
+    tips_service_charge: {
+      ...DEFAULT_MODULE_SETTINGS.tips_service_charge,
+      ...(raw?.tips_service_charge ?? {}),
+    },
+  };
+}
 
 const FILTERS: { id: AlertFilter; label: string }[] = [
   { id: "all", label: "All Alerts" },
@@ -64,32 +80,63 @@ function formatSynced(value?: string | null): string {
 }
 
 function EventSwitch({ row }: { row: AlertCatalogueRow }) {
-  return (
-    <div className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-zinc-100 bg-zinc-50 px-3 py-2.5">
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-zinc-900">{row.label}</p>
-        <p className="mt-0.5 text-[0.6875rem] leading-snug text-zinc-500">{row.description}</p>
-      </div>
-      <SettingsSwitch label={row.label} checked={row.enabled} disabled onChange={() => undefined} />
-    </div>
-  );
+  return <SettingsToggleField label={row.label} checked={row.enabled} hint={row.description} disabled />;
 }
 
 export function AlertsNotificationsPanel({
   settings,
   offline = false,
+  canManage = false,
   onNavigate,
+  onSaved,
   registerStatus = null,
 }: {
   settings: BusinessSettings | null;
   offline?: boolean;
+  canManage?: boolean;
   onNavigate: (id: string) => void;
+  onSaved?: (next: BusinessSettings) => void;
   registerStatus?: SyncState | null;
 }) {
-  const { profile, enabled, available } = useCapabilities();
+  const { profile, enabled, available, modules } = useCapabilities();
   const locked = subscriptionIsLocked();
   const [filter, setFilter] = useState<AlertFilter>("all");
   const [query, setQuery] = useState("");
+  const sourceModules = modulesOf(settings?.module_settings ?? modules);
+  const [alertDaysText, setAlertDaysText] = useState(String(sourceModules.fefo.alert_days));
+  const [fefoBusy, setFefoBusy] = useState(false);
+  const [fefoError, setFefoError] = useState<string | null>(null);
+  const fefoEditable = canManage && !offline && settings != null && !locked && enabled.has(Capability.Fefo);
+  const parsedAlertDays = Number.parseInt(alertDaysText, 10);
+  const fefoDirty =
+    Number.isFinite(parsedAlertDays) && parsedAlertDays > 0 && parsedAlertDays !== sourceModules.fefo.alert_days;
+
+  useEffect(() => {
+    setAlertDaysText(String(sourceModules.fefo.alert_days));
+  }, [sourceModules.fefo.alert_days]);
+
+  const saveFefo = async () => {
+    if (!fefoEditable || !fefoDirty || !Number.isFinite(parsedAlertDays) || parsedAlertDays < 1) return;
+    setFefoBusy(true);
+    setFefoError(null);
+    try {
+      const next = { ...sourceModules, fefo: { alert_days: parsedAlertDays } };
+      const row = await retailCall<BusinessSettings>("PUT", "/api/v1/settings/modules", next);
+      onSaved?.(row);
+      syncCapabilitiesFromSettings(row);
+      setAlertDaysText(String(modulesOf(row.module_settings).fefo.alert_days));
+    } catch (caught) {
+      setFefoError(
+        caught instanceof RetailRequestError
+          ? caught.message
+          : caught instanceof Error
+            ? caught.message
+            : "Could not save the FEFO alert window.",
+      );
+    } finally {
+      setFefoBusy(false);
+    }
+  };
 
   const alertDays = fefoAlertDays(settings);
   const inventory = buildInventoryThresholdRow(enabled, alertDays);
@@ -132,7 +179,7 @@ export function AlertsNotificationsPanel({
     <div className="flex min-w-0 flex-col gap-4" data-settings-alerts-notifications>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SettingsOwnershipBadge>
-          Managed in Business Pro. This register shows accepted alert policy and does not edit providers, rules or templates.
+          Alert policy is shared with Business Pro. FEFO thresholds save with Products &amp; inventory / Modules when online.
         </SettingsOwnershipBadge>
         <SettingsStatus tone={syncTone}>{syncLabel}</SettingsStatus>
       </div>
@@ -230,10 +277,28 @@ export function AlertsNotificationsPanel({
                       <SettingsStatus tone="ok">{row.statusLabel}</SettingsStatus>
                     </div>
                     <SettingsFormGrid>
-                      <SettingsField label="Alert days">
-                        <SettingsTextInput value={String(alertDays)} readOnly />
+                      <SettingsField label="Alert days" hint={fefoEditable ? "Saved with module settings." : undefined}>
+                        <SettingsTextInput
+                          value={fefoEditable ? alertDaysText : String(alertDays)}
+                          readOnly={!fefoEditable}
+                          onChange={setAlertDaysText}
+                          inputMode="numeric"
+                        />
                       </SettingsField>
                     </SettingsFormGrid>
+                    {fefoError ? <p className="text-sm text-rose-600">{fefoError}</p> : null}
+                    {canManage && enabled.has(Capability.Fefo) ? (
+                      <SettingsSaveBar
+                        dirty={fefoDirty}
+                        busy={fefoBusy}
+                        canSave={fefoEditable && fefoDirty}
+                        onDiscard={() => {
+                          setAlertDaysText(String(sourceModules.fefo.alert_days));
+                          setFefoError(null);
+                        }}
+                        onSave={() => void saveFefo()}
+                      />
+                    ) : null}
                   </div>
                 ) : (
                   <EventSwitch key={row.id} row={row} />

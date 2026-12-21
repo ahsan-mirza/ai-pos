@@ -35,6 +35,22 @@ export function rolesActorMayGrant(role: string): string[] {
   return [];
 }
 
+/** Roles the actor may assign on the register. Store Managers stay on Cashier; Super Admin uses permission subset. */
+export function grantableRoleNames(
+  actorRole: string,
+  actorPermissions: string[],
+  roles: readonly { name: string; permissions: string[] }[],
+): string[] {
+  if (actorRole === "Cashier" || actorRole === "Platform Super Admin") return [];
+  if (actorRole === "Store Manager") return roles.some((role) => role.name === "Cashier") ? ["Cashier"] : ["Cashier"];
+  if (actorRole !== "Super Admin") return [];
+  const held = new Set(actorPermissions);
+  return roles
+    .filter((role) => role.name !== "Super Admin" && role.name !== "Platform Super Admin")
+    .filter((role) => role.permissions.every((item) => held.has(item)))
+    .map((role) => role.name);
+}
+
 export function pinIsAcceptable(pin: string): boolean {
   return pin.length === 4 && [...pin].every((item) => item >= "0" && item <= "9");
 }

@@ -16,3 +16,22 @@ export {
   ExpenseVoidDialog,
   ExpenseDetailsDrawer,
 } from "./expenseDialogs";
+export {
+  ExpenseModalShell,
+  ExpenseModalHeader,
+  ExpenseFormSection,
+  ExpenseDetailsSection,
+  ExpenseCategorySelector,
+  ExpenseDateField,
+  ExpenseSupplierSelector,
+  ExpenseAmountSection,
+  ExpenseAmountField,
+  ExpenseTaxSelector,
+  ExpenseTaxSummary,
+  ExpensePaymentMethodSelector,
+  ExpenseReferenceField,
+  ExpenseAttachmentUploader,
+  ExpenseValidationSummary,
+  ExpenseModalFooter,
+  ExpenseReferenceSection,
+} from "./recordExpense";

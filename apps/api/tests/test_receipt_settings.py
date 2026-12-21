@@ -36,6 +36,8 @@ def test_receipt_defaults_are_empty(client) -> None:
     assert body["settings"] == {
         "logo_png": None,
         "language": "store",
+        "business_name": None,
+        "business_name_ar": None,
         "header_text": None,
         "header_text_ar": None,
         "footer_text": None,

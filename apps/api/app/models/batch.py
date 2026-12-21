@@ -39,9 +39,19 @@ class Supplier(TenantScoped, TimestampMixin, Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(120))
     code: Mapped[str] = mapped_column(String(32))
+    # COMPANY or INDIVIDUAL — drives label copy on Add/Edit Supplier.
+    entity_type: Mapped[str] = mapped_column(String(16), default="COMPANY")
+    trading_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     contact_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    contact_position: Mapped[str | None] = mapped_column(String(120), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
     email: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    website: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Street line; city/state/country are structured address parts used by the profile forms.
+    address: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    state: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    country: Mapped[str | None] = mapped_column(String(120), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     # Days from ordering to stock on the shelf; drives reorder points.
     lead_time_days: Mapped[int] = mapped_column(Integer, default=7)
@@ -52,7 +62,12 @@ class Supplier(TenantScoped, TimestampMixin, Base):
     order_days: Mapped[list[str]] = mapped_column(JSON, default=list)
     # Days of credit the supplier gives; a bill falls due this long after its date.
     payment_terms_days: Mapped[int] = mapped_column(Integer, default=30)
+    # Soft ceiling for open payables; enforcement stays on bills/payments, not this field alone.
+    credit_limit_cents: Mapped[int] = mapped_column(Integer, default=0)
+    category: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
     trn: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    vat_registered: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class ImportMappingTemplate(TenantScoped, TimestampMixin, Base):

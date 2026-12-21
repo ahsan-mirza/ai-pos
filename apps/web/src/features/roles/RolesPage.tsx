@@ -1,9 +1,10 @@
-import { Permission, type PermissionGroup, type Role } from "@ai-pos/shared-types";
+import { Permission, filterPermissionGroupsForProfile, type PermissionGroup, type Role } from "@ai-pos/shared-types";
 import { Lock, Plus, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { ErrorNote, GhostButton, PrimaryButton, TextField } from "../../components/ui/Field";
 import { useAuth } from "../../lib/auth";
+import { useCapabilities } from "../../lib/capabilities";
 import { errorMessage, rolesApi } from "../users/api";
 
 interface Draft {
@@ -47,6 +48,7 @@ function limitBps(value: string): number | null | undefined {
 
 export function RolesPage() {
   const { can, user: actor, refreshUser } = useAuth();
+  const { profile } = useCapabilities();
   const [roles, setRoles] = useState<Role[]>([]);
   const [groups, setGroups] = useState<PermissionGroup[]>([]);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
@@ -55,6 +57,7 @@ export function RolesPage() {
   const [busy, setBusy] = useState(false);
   const confirm = useConfirm();
   const manage = can(Permission.RolesManage);
+  const visibleGroups = useMemo(() => filterPermissionGroupsForProfile(groups, profile), [groups, profile]);
 
   const load = useCallback(async (selectId?: string) => {
     try {
@@ -260,7 +263,7 @@ export function RolesPage() {
         </div>
 
         <div className="mt-6 grid gap-4 md:grid-cols-2">
-          {groups.map((group) => {
+          {visibleGroups.map((group) => {
             const all = group.permissions.every((item) => draft.permissions.has(item.key));
             return (
               <fieldset key={group.group} className="rounded-2xl border border-line p-4">
