@@ -340,7 +340,12 @@ def test_prior_credit_adjustment_books_on_the_chosen_date(client, session) -> No
     switched = change_profile(client, headers, "cafe")
     assert switched.status_code == 200, switched.text
     customer = create_customer(
-        client, headers, name="Prior Guest", customer_type="RETAIL", credit_limit_cents=0, payment_terms="DUE_ON_RECEIPT"
+        client,
+        headers,
+        name="Prior Guest",
+        customer_type="RETAIL",
+        credit_limit_cents=0,
+        payment_terms="DUE_ON_RECEIPT",
     )
     when = (datetime.now(UTC) - timedelta(days=3)).replace(hour=12, minute=0, second=0, microsecond=0)
     response = client.post(

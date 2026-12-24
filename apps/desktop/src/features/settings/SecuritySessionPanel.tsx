@@ -15,7 +15,7 @@ import {
   UserRound,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useMemo, useState, type ReactNode } from "react";
 import { DataTable, type DataTableColumn } from "../../components/DataTable";
 import type { SyncState } from "../../components/shell/syncState";
 import { useAppVersion } from "../../lib/appVersion";
@@ -209,10 +209,11 @@ export function SecuritySessionPanel({
       });
   };
 
+  // Reads the latest offline/permission/events state without making loadEvents a dependency.
+  const reloadEvents = useEffectEvent(() => loadEvents());
   useEffect(() => {
     if (tab !== "events" && tab !== "overview") return;
-    loadEvents();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when tab/offline/permission changes
+    reloadEvents();
   }, [tab, offline, canAudit]);
 
   const eventColumns: DataTableColumn<AuditLogRow>[] = [

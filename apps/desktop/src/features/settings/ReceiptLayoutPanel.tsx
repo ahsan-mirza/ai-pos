@@ -21,7 +21,7 @@ import {
 } from "@ai-pos/shared-types";
 import { useLocale } from "@ai-pos/ui";
 import { Globe, ImagePlus, Receipt, Trash2 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type TextareaHTMLAttributes } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type TextareaHTMLAttributes } from "react";
 import { PosButton } from "../../components/shell/posControls";
 import { RetailRequestError, retailCall } from "../../lib/retailClient";
 import {
@@ -335,7 +335,11 @@ export function ReceiptLayoutPanel({
   const fileInput = useRef<HTMLInputElement>(null);
   const fileId = useId();
 
+  // Fallback snapshot and country are read at load time only: cache updates and settings polls must not reset an in-progress edit.
+  const fallbackSnapshot = useEffectEvent(() => ({ cached, country }));
+
   useEffect(() => {
+    const { cached, country } = fallbackSnapshot();
     let live = true;
     const apply = (profile: ReceiptProfile, syncCache: boolean) => {
       if (!live) return;
@@ -362,8 +366,6 @@ export function ReceiptLayoutPanel({
     return () => {
       live = false;
     };
-    // Intentionally omit `cached` / `country`: cache updates and settings polls must not reset an in-progress edit.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- cached is a fallback snapshot only
   }, [home.id, offline]);
 
   useEffect(() => {

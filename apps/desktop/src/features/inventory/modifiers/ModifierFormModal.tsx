@@ -25,7 +25,6 @@ const DESCRIPTION =
 export function ModifierFormModal({
   group,
   products,
-  groups: _groups,
   currency,
   online,
   onClose,

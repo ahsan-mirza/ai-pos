@@ -925,12 +925,8 @@ export function ProductFormModal({
   const portionCount =
     portionMode === "portions" ? priceRows.filter((row) => row.name.trim() !== "" && row.price.trim() !== "").length : 1;
   const mainPending = pendingPhotos.find((item) => item.key === mainPhotoKey) ?? pendingPhotos[0];
-  const summaryImageKey = mainPending?.key ?? null;
-  const summaryImage = useMemo(() => {
-    if (!mainPending) return null;
-    return URL.createObjectURL(mainPending.file);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- revoke when photo key changes
-  }, [summaryImageKey]);
+  const mainFile = mainPending?.file ?? null;
+  const summaryImage = useMemo(() => (mainFile ? URL.createObjectURL(mainFile) : null), [mainFile]);
   useEffect(() => {
     if (!summaryImage) return;
     return () => URL.revokeObjectURL(summaryImage);

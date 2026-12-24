@@ -867,6 +867,7 @@ const arabic: Record<string, string> = {
   "Step {current} of {total}": "الخطوة {current} من {total}",
   "Step {current} of {total}: {label}": "الخطوة {current} من {total}: {label}",
   "Unlock {feature}": "فتح {feature}",
+  "Add": "إضافة",
   "Add {feature}": "إضافة {feature}",
   "Could not start the trial.": "تعذر بدء الفترة التجريبية.",
   "{feature} is purchased separately. It is not included when you change the base plan.": "{feature} يُشترى بشكل مستقل. لا يُضاف عند تغيير الخطة الأساسية.",
