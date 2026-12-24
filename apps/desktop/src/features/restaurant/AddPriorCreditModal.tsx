@@ -1,5 +1,6 @@
 import { formatMoney, type Customer } from "@ai-pos/shared-types";
-import { useMemo, useState } from "react";
+import { focusFirstInvalid } from "@ai-pos/ui";
+import { useMemo, useRef, useState } from "react";
 import { amountToCents } from "./balanceSettlement";
 
 export interface PriorCreditDraft {
@@ -19,6 +20,8 @@ interface AddPriorCreditModalProps {
   onClose: () => void;
   onSubmit: (draft: PriorCreditDraft) => void;
 }
+
+type FieldKey = "amount" | "creditDate" | "note";
 
 function todayLocal(): string {
   const now = new Date();
@@ -54,34 +57,44 @@ export function AddPriorCreditModal({
   const [amount, setAmount] = useState("");
   const [creditDate, setCreditDate] = useState(todayLocal);
   const [note, setNote] = useState("");
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<FieldKey, string>>>({});
+  const formRef = useRef<HTMLDivElement>(null);
   const minDate = useMemo(() => daysAgoLocal(maxAgeDays), [maxAgeDays]);
   const maxDate = todayLocal();
   const cents = amountToCents(amount);
-  const shown = localError ?? error;
   const label = customer.company_name ?? customer.name;
 
+  const clearError = (key: FieldKey) => {
+    setFieldErrors((current) => (current[key] ? { ...current, [key]: undefined } : current));
+  };
+
   const submit = () => {
+    const next: Partial<Record<FieldKey, string>> = {};
     if (cents === null || cents <= 0) {
-      setLocalError("Enter the amount the customer owes.");
-      return;
+      next.amount = "Enter the amount the customer owes.";
     }
     if (!creditDate || creditDate > maxDate) {
-      setLocalError("Credit date cannot be in the future.");
-      return;
-    }
-    if (creditDate < minDate) {
-      setLocalError(`Credit date cannot be older than ${maxAgeDays} days.`);
-      return;
+      next.creditDate = "Credit date cannot be in the future.";
+    } else if (creditDate < minDate) {
+      next.creditDate = `Credit date cannot be older than ${maxAgeDays} days.`;
     }
     const reason = note.trim();
     if (reason.length < 3) {
-      setLocalError("Add a short note (why this prior credit was missed).");
+      next.note = "Add a short note (why this prior credit was missed).";
+    }
+    if (Object.keys(next).length > 0) {
+      setFieldErrors(next);
+      queueMicrotask(() => focusFirstInvalid(formRef.current));
       return;
     }
-    setLocalError(null);
-    onSubmit({ amountCents: cents, creditDate, note: reason });
+    setFieldErrors({});
+    onSubmit({ amountCents: cents!, creditDate, note: reason });
   };
+
+  const inputBorder = (invalid?: boolean) =>
+    invalid
+      ? "border-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/40"
+      : "border-zinc-200 dark:border-zinc-700";
 
   return (
     <div
@@ -101,49 +114,80 @@ export function AddPriorCreditModal({
             Record credit for {label} that was forgotten on an earlier day. This increases what they owe.
           </p>
         </div>
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+        <div ref={formRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
           <label className="block text-sm">
             <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-zinc-500">
-              Amount ({currency})
+              Amount ({currency}) <span className="text-red-500">*</span>
             </span>
             <input
-              className="box-border h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 py-0 text-lg font-semibold tabular-nums dark:border-zinc-700 dark:bg-zinc-900"
+              className={`box-border h-11 w-full rounded-xl border bg-white px-3 py-0 text-lg font-semibold tabular-nums dark:bg-zinc-900 ${inputBorder(Boolean(fieldErrors.amount))}`}
               inputMode="decimal"
               aria-label={`Prior credit amount (${currency})`}
+              aria-invalid={fieldErrors.amount ? true : undefined}
               value={amount}
               placeholder="0.00"
-              onChange={(event) => setAmount(event.target.value)}
+              onChange={(event) => {
+                setAmount(event.target.value);
+                clearError("amount");
+              }}
             />
-            {cents !== null && cents > 0 ? (
+            {fieldErrors.amount ? (
+              <span role="alert" className="mt-1 block text-xs font-medium text-red-700 dark:text-red-300">
+                {fieldErrors.amount}
+              </span>
+            ) : cents !== null && cents > 0 ? (
               <span className="mt-1 block text-xs text-zinc-500">{formatMoney(cents, currency)}</span>
             ) : null}
           </label>
           <label className="block text-sm">
-            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-zinc-500">Credit date</span>
+            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-zinc-500">
+              Credit date <span className="text-red-500">*</span>
+            </span>
             <input
               type="date"
-              className="box-border h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 py-0 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+              className={`box-border h-11 w-full rounded-xl border bg-white px-3 py-0 text-sm dark:bg-zinc-900 ${inputBorder(Boolean(fieldErrors.creditDate))}`}
               aria-label="Date the credit was owed"
+              aria-invalid={fieldErrors.creditDate ? true : undefined}
               min={minDate}
               max={maxDate}
               value={creditDate}
-              onChange={(event) => setCreditDate(event.target.value)}
+              onChange={(event) => {
+                setCreditDate(event.target.value);
+                clearError("creditDate");
+              }}
             />
-            <span className="mt-1 block text-xs text-zinc-500">
-              Use the day the sale or credit should have been recorded (up to {maxAgeDays} days ago).
-            </span>
+            {fieldErrors.creditDate ? (
+              <span role="alert" className="mt-1 block text-xs font-medium text-red-700 dark:text-red-300">
+                {fieldErrors.creditDate}
+              </span>
+            ) : (
+              <span className="mt-1 block text-xs text-zinc-500">
+                Use the day the sale or credit should have been recorded (up to {maxAgeDays} days ago).
+              </span>
+            )}
           </label>
           <label className="block text-sm">
-            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-zinc-500">Note</span>
+            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-zinc-500">
+              Note <span className="text-red-500">*</span>
+            </span>
             <input
-              className="box-border h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 py-0 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+              className={`box-border h-11 w-full rounded-xl border bg-white px-3 py-0 text-sm dark:bg-zinc-900 ${inputBorder(Boolean(fieldErrors.note))}`}
+              aria-invalid={fieldErrors.note ? true : undefined}
               value={note}
               maxLength={255}
               placeholder="e.g. Missed credit sale from last Friday"
-              onChange={(event) => setNote(event.target.value)}
+              onChange={(event) => {
+                setNote(event.target.value);
+                clearError("note");
+              }}
             />
+            {fieldErrors.note ? (
+              <span role="alert" className="mt-1 block text-xs font-medium text-red-700 dark:text-red-300">
+                {fieldErrors.note}
+              </span>
+            ) : null}
           </label>
-          {shown ? <p className="text-sm text-red-700 dark:text-red-300">{shown}</p> : null}
+          {error ? <p className="text-sm text-red-700 dark:text-red-300">{error}</p> : null}
         </div>
         <div className="flex justify-end gap-2 border-t border-zinc-200 px-5 py-4 dark:border-zinc-800">
           <button

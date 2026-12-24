@@ -1,15 +1,13 @@
 import { Plus, Wallet } from "lucide-react";
-import { PrimaryButton, QuietButton } from "../inventory/ui";
+import { PrimaryButton } from "../inventory/ui";
 
 export function ExpensesPageHeader({
   canRecord,
-  online,
-  onPettyCash,
   onRecord,
 }: {
   canRecord: boolean;
-  online: boolean;
-  onPettyCash: () => void;
+  online?: boolean;
+  onPettyCash?: () => void;
   onRecord: () => void;
 }) {
   return (
@@ -26,12 +24,6 @@ export function ExpensesPageHeader({
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <QuietButton onClick={onPettyCash} disabled={!online}>
-          <span className="inline-flex items-center gap-2">
-            <Wallet size={16} aria-hidden="true" />
-            Petty Cash
-          </span>
-        </QuietButton>
         {canRecord ? (
           <PrimaryButton onClick={onRecord}>
             <span className="inline-flex items-center gap-2">

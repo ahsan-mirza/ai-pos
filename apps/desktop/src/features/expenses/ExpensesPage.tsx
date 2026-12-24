@@ -207,8 +207,6 @@ export function ExpensesPage({ session }: { session: CashierSession }) {
       <div className="space-y-4 p-4" data-expenses="page">
         <ExpensesPageHeader
           canRecord={canRecord && storeId !== ""}
-          online={online || desktop}
-          onPettyCash={() => setDialog("book")}
           onRecord={() => setDialog("expense")}
         />
 

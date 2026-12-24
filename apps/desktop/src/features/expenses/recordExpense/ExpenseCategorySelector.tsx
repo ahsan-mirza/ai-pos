@@ -58,7 +58,7 @@ export function ExpenseCategorySelector({
           <ChevronDown size={16} aria-hidden="true" className="shrink-0 text-zinc-400" />
         </button>
         {open ? (
-          <div className="absolute z-30 mt-1 w-full rounded-xl border border-zinc-200 bg-white p-2 shadow-lg dark:border-zinc-700 dark:bg-zinc-900">
+          <div className="absolute z-50 mt-1 w-full rounded-xl border border-zinc-200 bg-white p-2 shadow-lg dark:border-zinc-700 dark:bg-zinc-900">
             <input
               className={expenseInputClass().replace("pl-10", "pl-3")}
               autoFocus

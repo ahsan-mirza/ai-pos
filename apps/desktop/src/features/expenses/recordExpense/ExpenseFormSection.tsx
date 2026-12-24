@@ -12,8 +12,8 @@ export function ExpenseFormSection({
   children: ReactNode;
 }) {
   return (
-    <section className="overflow-hidden rounded-2xl border border-zinc-100 bg-zinc-50/60 dark:border-zinc-800 dark:bg-zinc-900/40" data-expense-modal="section">
-      <div className="flex items-center gap-2 border-b border-primary/10 bg-primary/[0.06] px-3 py-2 dark:bg-primary/10">
+    <section className="rounded-2xl border border-zinc-100 bg-zinc-50/60 dark:border-zinc-800 dark:bg-zinc-900/40" data-expense-modal="section">
+      <div className="flex items-center gap-2 rounded-t-2xl border-b border-primary/10 bg-primary/[0.06] px-3 py-2 dark:bg-primary/10">
         <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-primary/15 text-primary">
           <Icon className="h-3.5 w-3.5" aria-hidden="true" />
         </span>

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import Principal, authorize
+from app.core.deps import REGISTER_SCOPES, Principal, authorize
 from app.core.permissions import Permission
 from app.schemas.batches import SupplierCreate, SupplierOut
 from app.schemas.payables import (
@@ -24,7 +24,7 @@ from app.services import import_batch_service, payables_service
 
 router = APIRouter()
 Db = Annotated[Session, Depends(get_db)]
-CanManage = Annotated[Principal, Depends(authorize(Permission.PAYABLES_MANAGE))]
+CanManage = Annotated[Principal, Depends(authorize(Permission.PAYABLES_MANAGE, scopes=REGISTER_SCOPES))]
 
 
 def _user(principal: Principal) -> uuid.UUID | None:

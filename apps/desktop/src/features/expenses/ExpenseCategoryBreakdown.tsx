@@ -39,12 +39,12 @@ export function ExpenseCategoryBreakdown({
           }}
           aria-hidden="true"
         />
-        <ul className="min-w-0 flex-1 space-y-2">
+        <ul className="min-w-[10rem] flex-1 space-y-2">
           {slices.map((slice) => (
-            <li key={slice.key} className="flex items-center justify-between gap-3 text-sm">
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: slice.color }} />
-                <span className="truncate text-zinc-700 dark:text-zinc-200">{slice.label}</span>
+            <li key={slice.key} className="flex items-start justify-between gap-3 text-sm">
+              <span className="flex min-w-0 flex-1 items-start gap-2">
+                <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: slice.color }} />
+                <span className="block min-w-0 break-words text-zinc-700 first-letter:uppercase dark:text-zinc-200">{slice.label}</span>
               </span>
               <span className="shrink-0 font-semibold tabular-nums">{formatMoney(slice.total_cents, currency)}</span>
             </li>

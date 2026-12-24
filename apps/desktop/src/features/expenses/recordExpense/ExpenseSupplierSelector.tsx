@@ -66,7 +66,7 @@ export function ExpenseSupplierSelector({
           <ul
             id="expense-supplier-list"
             role="listbox"
-            className="absolute z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-xl border border-zinc-200 bg-white shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
+            className="absolute z-50 mt-1 max-h-48 w-full overflow-y-auto rounded-xl border border-zinc-200 bg-white shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
           >
             <li>
               <button

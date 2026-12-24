@@ -1,4 +1,4 @@
-import { ArrowDownToLine, CalendarDays, ClipboardCheck } from "lucide-react";
+import { CalendarDays } from "lucide-react";
 import { ExpenseMetricCard } from "./ExpenseMetricCard";
 import { formatExpenseRange } from "./expenseMetrics";
 
@@ -11,9 +11,6 @@ export function ExpenseMetricCards({
   floatValue,
   from,
   to,
-  onTopUp,
-  onCount,
-  online,
 }: {
   spentValue: string;
   spentCount: number;
@@ -23,9 +20,9 @@ export function ExpenseMetricCards({
   floatValue: string;
   from: string;
   to: string;
-  onTopUp: () => void;
-  onCount: () => void;
-  online: boolean;
+  onTopUp?: () => void;
+  onCount?: () => void;
+  online?: boolean;
 }) {
   return (
     <div className="grid gap-4 md:grid-cols-3" data-expenses="metric-cards">
@@ -52,28 +49,6 @@ export function ExpenseMetricCards({
         label={pettyTitle}
         value={pettyValue}
         hint={`Float: ${floatValue}`}
-        actions={
-          <div className="flex flex-col gap-1">
-            <button
-              type="button"
-              disabled={!online}
-              onClick={onTopUp}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-xs font-semibold text-primary hover:bg-primary/10 disabled:opacity-40"
-            >
-              <ArrowDownToLine className="h-3.5 w-3.5" aria-hidden="true" />
-              Top Up
-            </button>
-            <button
-              type="button"
-              disabled={!online}
-              onClick={onCount}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 dark:text-zinc-200 dark:hover:bg-zinc-800"
-            >
-              <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              Count Float
-            </button>
-          </div>
-        }
       />
     </div>
   );
