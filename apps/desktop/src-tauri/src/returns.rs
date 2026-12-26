@@ -280,7 +280,7 @@ pub fn recent(db: &Db, limit: i64) -> Result<Vec<LocalReturn>, String> {
     hydrate(rows)
 }
 
-/// Verifies a manager PIN (online first, then the register's Argon2 cache) without switching the session.
+/// Verifies a manager PIN from the register cache first, then the server, without switching the session.
 pub fn approve(
     db: &Db,
     config: &DesktopConfig,

@@ -184,7 +184,7 @@ export function CartItemCard({
   const moqHint = first.moqShortfall > 0 && tier !== "RETAIL";
   const serialLabel = serialized && row.lines.length === 1 ? first.serialValue : null;
   const combo = comboSummary(first.components);
-  const choices = first.modifiers ?? [];
+  const choices = Array.isArray(first.modifiers) ? first.modifiers : [];
   const instruction = first.instruction?.trim() || "";
   const canEditModifiers =
     Boolean(onCustomize) && !first.orderItemId && !serialized && (choices.length > 0 || (modifierMenu?.(row.product.id) ?? false));

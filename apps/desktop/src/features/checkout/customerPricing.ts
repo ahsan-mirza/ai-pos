@@ -51,6 +51,8 @@ export function entriesFor(
   catalog: readonly PriceListEntry[] | undefined,
   pricing: CustomerPricing | null,
 ): PriceListEntry[] {
-  const own = (pricing?.entries ?? []).filter((entry) => entry.product_id === productId || entry.product_id === null);
-  return [...(catalog ?? []), ...own];
+  const listed = Array.isArray(pricing?.entries) ? pricing.entries : [];
+  const own = listed.filter((entry) => entry.product_id === productId || entry.product_id === null);
+  const catalogRows = Array.isArray(catalog) ? catalog : [];
+  return [...catalogRows, ...own];
 }

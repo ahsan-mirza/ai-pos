@@ -67,11 +67,15 @@ export function PriceOptionModal({
   onConfirm,
 }: PriceOptionModalProps) {
   const titleId = useId();
+  const safeGroups = (Array.isArray(groups) ? groups : []).map((group) => ({
+    ...group,
+    options: Array.isArray(group.options) ? group.options : [],
+  }));
   const active = activePriceOptions(options);
   const [selectedId, setSelectedId] = useState<string | null>(initial?.optionId ?? null);
   const [picked, setPicked] = useState<Record<string, string[]>>(() =>
     Object.fromEntries(
-      groups.map((group) => [
+      safeGroups.map((group) => [
         group.id,
         (initial?.choices ?? [])
           .filter((choice) => choice.group_id === group.id && group.options.some((option) => option.id === choice.option_id))
@@ -97,13 +101,13 @@ export function PriceOptionModal({
   const selected = active.find((option) => option.id === selectedId) ?? null;
   const choices = useMemo(
     () =>
-      groups.flatMap((group) =>
+      safeGroups.flatMap((group) =>
         (picked[group.id] ?? []).flatMap((optionId) => {
           const choice = choiceOf(group, optionId);
           return choice ? [choice] : [];
         }),
       ),
-    [groups, picked],
+    [safeGroups, picked],
   );
   const extras = modifierDelta(choices);
   const needsServing = active.length >= 2;
@@ -157,7 +161,7 @@ export function PriceOptionModal({
                 return;
               }
             }
-            const modifiers = modifierSelectionError(groups, choices);
+            const modifiers = modifierSelectionError(safeGroups, choices);
             if (modifiers) {
               setError(modifiers);
               return;
@@ -246,8 +250,8 @@ export function PriceOptionModal({
                 </div>
               </fieldset>
             ) : null}
-            {(needsServing ? selected : true) && groups.length > 0
-              ? groups.map((group) => {
+            {(needsServing ? selected : true) && safeGroups.length > 0
+              ? safeGroups.map((group) => {
                   const chosen = picked[group.id] ?? [];
                   return (
                     <fieldset key={group.id}>

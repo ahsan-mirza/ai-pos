@@ -216,6 +216,14 @@ pub fn migrate_stored_api_base(stored: &str, current_base: &str) -> String {
     {
         return current.to_string();
     }
+    // Tenant names are not in DNS. A till saved as https://store.axizpos.com cannot sync.
+    let stored_is_tenant_host = stored_host.len() > ".axizpos.com".len()
+        && stored_host
+            .to_ascii_lowercase()
+            .ends_with(".axizpos.com");
+    if stored_is_tenant_host && current_https && current_is_shared_host {
+        return current.to_string();
+    }
     stored.to_string()
 }
 
@@ -816,6 +824,14 @@ mod tests {
         assert_eq!(
             super::migrate_stored_api_base("http://130.210.53.214", "https://baristo.axizpos.com"),
             "http://130.210.53.214"
+        );
+        assert_eq!(
+            super::migrate_stored_api_base("https://badr-al-madinah.axizpos.com", "https://axizpos.com"),
+            "https://axizpos.com"
+        );
+        assert_eq!(
+            super::migrate_stored_api_base("https://baristo.dev.axizpos.com", "https://baristo.dev.axizpos.com"),
+            "https://baristo.dev.axizpos.com"
         );
     }
 

@@ -125,12 +125,37 @@ function remember(products: readonly ProductUpsert[]): void {
   }
 }
 
+function listField<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
+}
+
+/** Catalogue rows sometimes arrive with a price or unit field that is not a list. Selling still has to work. */
+function sellableProduct(product: ProductUpsert, currency: string): ProductUpsert {
+  const prices = listField<NonNullable<ProductUpsert["prices"]>[number]>(product.prices).map((row) => ({
+    ...row,
+    volume_discounts: listField<NonNullable<ProductUpsert["prices"]>[number]["volume_discounts"][number]>(row?.volume_discounts),
+  }));
+  const priceLists = listField<NonNullable<ProductUpsert["price_lists"]>[number]>(product.price_lists).map((entry) => ({
+    ...entry,
+    volume_breaks: listField<NonNullable<ProductUpsert["price_lists"]>[number]["volume_breaks"][number]>(entry?.volume_breaks),
+  }));
+  return {
+    ...product,
+    currency,
+    prices,
+    price_lists: priceLists,
+    sellable_units: listField(product.sellable_units),
+    unit_options: listField(product.unit_options),
+    price_options: Array.isArray(product.price_options) ? product.price_options : undefined,
+  };
+}
+
 function present(products: readonly ProductUpsert[]): ProductUpsert[] {
   const profile = registerCapabilities().profile;
   const currency = businessCurrency();
   return withoutBundledDemo(products)
     .filter((product) => !product.is_ingredient && product.sku !== GIFT_CARD_SKU && productFitsRegister(product, profile))
-    .map((product) => ({ ...product, currency }));
+    .map((product) => sellableProduct(product, currency));
 }
 
 /** Last catalogue this device stored. Empty until a store catalogue has synced. */

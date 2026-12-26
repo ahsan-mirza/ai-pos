@@ -47,7 +47,11 @@ function startingPicks(groups: ModifierGroup[], initial?: ModifierDraft | null):
 /** Choose a menu item's options. Required groups must be answered before it joins the order. */
 export function ModifierPickerModal({ product, groups, currency, initial = null, onClose, onConfirm }: ModifierPickerModalProps) {
   const titleId = useId();
-  const [picked, setPicked] = useState<Record<string, string[]>>(() => startingPicks(groups, initial));
+  const safeGroups = (Array.isArray(groups) ? groups : []).map((group) => ({
+    ...group,
+    options: Array.isArray(group.options) ? group.options : [],
+  }));
+  const [picked, setPicked] = useState<Record<string, string[]>>(() => startingPicks(safeGroups, initial));
   const [quantity, setQuantity] = useState(String(initial?.quantity ?? 1));
   const [instruction, setInstruction] = useState(initial?.instruction ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -61,11 +65,11 @@ export function ModifierPickerModal({ product, groups, currency, initial = null,
   }, [onClose]);
 
   const choices = useMemo(
-    () => groups.flatMap((group) => (picked[group.id] ?? []).flatMap((optionId) => {
+    () => safeGroups.flatMap((group) => (picked[group.id] ?? []).flatMap((optionId) => {
       const choice = choiceOf(group, optionId);
       return choice ? [choice] : [];
     })),
-    [groups, picked],
+    [safeGroups, picked],
   );
   const unit = product.price_cents + modifierDelta(choices);
   const count = parseSellQuantity(quantity);
@@ -114,7 +118,7 @@ export function ModifierPickerModal({ product, groups, currency, initial = null,
           className="flex min-h-0 flex-1 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
-            const problem = modifierSelectionError(groups, choices);
+            const problem = modifierSelectionError(safeGroups, choices);
             if (problem) {
               setError(problem);
               return;
@@ -127,7 +131,7 @@ export function ModifierPickerModal({ product, groups, currency, initial = null,
           }}
         >
           <div className="custom-scrollbar min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
-            {groups.map((group) => {
+            {safeGroups.map((group) => {
               const chosen = picked[group.id] ?? [];
               const single = group.max_select === 1;
               return (

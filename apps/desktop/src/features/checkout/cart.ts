@@ -218,7 +218,7 @@ export function cartTier(state: Pick<CartState, "mode" | "customer">): PriceTier
 
 export function unitsFor(product: ProductUpsert): UnitType[] {
   if (product.is_serialized) return ["PIECE"];
-  const units = product.sellable_units?.length ? product.sellable_units : (["PIECE"] as UnitType[]);
+  const units = Array.isArray(product.sellable_units) && product.sellable_units.length > 0 ? product.sellable_units : (["PIECE"] as UnitType[]);
   return units.includes("PIECE") ? units : (["PIECE", ...units] as UnitType[]);
 }
 

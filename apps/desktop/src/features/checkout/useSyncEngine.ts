@@ -18,9 +18,15 @@ export function useSyncEngine(pulse: number) {
   useEffect(() => {
     let cancelled = false;
 
+    let running = false;
     const run = async () => {
+      if (running) return;
+      running = true;
       await syncBusinessCurrency().catch(() => undefined);
-      if (!inTauri() || cancelled) return;
+      if (!inTauri() || cancelled) {
+        running = false;
+        return;
+      }
       const waiting = await pendingCount().catch(() => 0);
       const end = waiting > 0 ? beginSync() : () => undefined;
       try {
@@ -43,6 +49,7 @@ export function useSyncEngine(pulse: number) {
         }
       } finally {
         end();
+        running = false;
       }
     };
 

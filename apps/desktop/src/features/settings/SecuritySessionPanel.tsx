@@ -334,8 +334,8 @@ export function SecuritySessionPanel({
               </dl>
               {session.mode === "offline" ? (
                 <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  Offline unlock never issues an online access token. Cached authentication stays on this register
-                  until an online unlock refreshes permissions.
+                  The register opens from the cached PIN first. An online refresh then issues the access token
+                  when the server accepts the same cashier.
                 </p>
               ) : null}
             </SettingsCard>

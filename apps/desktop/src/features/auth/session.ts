@@ -104,47 +104,67 @@ function cacheFailure(reason: "missing" | "invalid" | "locked" | "disabled"): Er
   return new Error(NO_CACHED_PIN);
 }
 
+async function acceptOnline(pin: string, online: () => Promise<TokenResponse>): Promise<CashierSession> {
+  const response = await online();
+  const session = sessionFrom(response);
+  const store = pinStore();
+  if (store) {
+    try {
+      await rememberBrowserPin(session, pin, store);
+    } catch {
+      // A failed local cache must not block a server unlock.
+    }
+  }
+  accessToken = response.access_token;
+  return acceptUnlock(session);
+}
+
+function refreshBrowserOnline(pin: string, online: () => Promise<TokenResponse>): void {
+  void acceptOnline(pin, online).catch(() => undefined);
+}
+
 /**
- * The server is asked first. When it cannot be reached, the PIN is checked against the verifier
- * synced for this register. That path does not create an access token.
+ * The cached verifier opens the register first. The server is asked only when that cache cannot
+ * unlock, and a successful local unlock still refreshes the online session in the background.
  */
-async function onlineThenCached(
+async function cachedThenOnline(
   pin: string,
   online: () => Promise<TokenResponse>,
   match: { userId?: string; username?: string },
 ): Promise<CashierSession> {
-  try {
-    const response = await online();
-    const session = sessionFrom(response);
-    const store = pinStore();
-    if (store) {
+  const store = pinStore();
+  if (store) {
+    const local = await unlockFromBrowserCache({ ...match, pin, now: Math.floor(Date.now() / 1000) }, store);
+    if (local.ok) {
+      accessToken = null;
+      refreshBrowserOnline(pin, online);
+      return acceptUnlock(local.session);
+    }
+    if (local.reason !== "missing") {
       try {
-        await rememberBrowserPin(session, pin, store);
-      } catch {
-        // A failed local cache must not block a server unlock.
+        return await acceptOnline(pin, online);
+      } catch (caught) {
+        if (caught instanceof ApiUnavailableError) throw cacheFailure(local.reason);
+        throw caught;
       }
     }
-    accessToken = response.access_token;
-    return acceptUnlock(session);
+  }
+  try {
+    return await acceptOnline(pin, online);
   } catch (caught) {
     if (!(caught instanceof ApiUnavailableError)) throw caught;
-    const store = pinStore();
-    if (store === null) throw new Error(NO_CACHED_PIN);
-    const local = await unlockFromBrowserCache({ ...match, pin, now: Math.floor(Date.now() / 1000) }, store);
-    if (!local.ok) throw cacheFailure(local.reason);
-    accessToken = null;
-    return acceptUnlock(local.session);
+    throw new Error(NO_CACHED_PIN);
   }
 }
 
-/** Tauri verifies online first, then against the local Argon2 cache. The browser uses the same order. */
+/** Tauri verifies the register cache first. The browser preview uses the same order. */
 export async function unlock(username: string, pin: string): Promise<CashierSession> {
   const normalized = username.trim().toLowerCase();
   if (inTauri()) {
     accessToken = null;
     return acceptUnlock(await pinLogin(normalized, pin));
   }
-  return onlineThenCached(pin, () => loginPin(normalized, pin), { username: normalized });
+  return cachedThenOnline(pin, () => loginPin(normalized, pin), { username: normalized });
 }
 
 /** A chosen profile. The PIN is still checked; selecting a card does not unlock the register. */
@@ -153,7 +173,7 @@ export async function unlockSelected(userId: string, pin: string): Promise<Cashi
     accessToken = null;
     return acceptUnlock(await unlockSelectedCashier(userId, pin));
   }
-  return onlineThenCached(pin, () => unlockCashier(userId, pin), { userId });
+  return cachedThenOnline(pin, () => unlockCashier(userId, pin), { userId });
 }
 
 export async function lock(): Promise<void> {

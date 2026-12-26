@@ -153,13 +153,17 @@ export function effectiveTier(saleType: SaleType, customerTier: PriceTier | null
  * against fixtures/pricing-cases.json. A tier without its own row, or whose minimum order quantity is not
  * met, falls back to the nearest lower tier.
  */
+function listOf<T>(value: readonly T[] | null | undefined): readonly T[] {
+  return Array.isArray(value) ? value : [];
+}
+
 export function resolveUnitPrice(
   retailCents: number,
   prices: readonly ProductPrice[] | undefined,
   tier: PriceTier,
   pieces: number,
 ): PriceResolution {
-  const rows = new Map((prices ?? []).map((row) => [row.price_tier, row]));
+  const rows = new Map(listOf(prices).map((row) => [row.price_tier, row]));
   const wanted = Math.max(0, PRICE_TIERS.indexOf(tier));
   let shortfall = 0;
   for (let index = wanted; index >= 0; index -= 1) {
@@ -173,7 +177,7 @@ export function resolveUnitPrice(
     }
     const base = name === "RETAIL" ? retailCents : (row?.price_cents ?? retailCents);
     let best = base;
-    for (const item of row?.volume_discounts ?? []) {
+    for (const item of listOf(row?.volume_discounts)) {
       if (pieces >= item.min_qty && item.price_cents < best) best = item.price_cents;
     }
     const source: PriceSource = best < base ? "volume" : name === "RETAIL" ? "retail" : "tier";
@@ -213,13 +217,13 @@ export function resolveWithLists(
   let best: [number, number, number] = [base.price_cents, 4, 0];
   let source: PriceSource = base.source;
   let listId: string | null = null;
-  for (const entry of entries ?? []) {
+  for (const entry of listOf(entries)) {
     if (!entryApplies(entry, context) || pieces < (entry.min_qty || 1)) continue;
     let price =
       entry.price_cents !== null
         ? entry.price_cents
         : Math.floor((base.price_cents * (10_000 - (entry.discount_bps ?? 0)) + 5_000) / 10_000);
-    for (const item of entry.volume_breaks ?? []) {
+    for (const item of listOf(entry.volume_breaks)) {
       if (pieces >= item.min_qty && item.price_cents < price) price = item.price_cents;
     }
     const rank: [number, number, number] = [price, SCOPE_RANK[entry.scope], -(entry.priority || 0)];
@@ -238,8 +242,8 @@ export function nextVolumeBreak(
   tier: PriceTier,
   pieces: number,
 ): VolumeBreak | null {
-  const row = (prices ?? []).find((item) => item.price_tier === tier);
-  const ahead = (row?.volume_discounts ?? []).filter((item) => item.min_qty > pieces);
+  const row = listOf(prices).find((item) => item.price_tier === tier);
+  const ahead = listOf(row?.volume_discounts).filter((item) => item.min_qty > pieces);
   ahead.sort((left, right) => left.min_qty - right.min_qty);
   return ahead[0] ?? null;
 }

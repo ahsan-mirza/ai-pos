@@ -23,7 +23,11 @@ interface ComboBuilderModalProps {
 /** Build a meal slot by slot (main, side, drink); defaults are preselected so most meals are one tap. */
 export function ComboBuilderModal({ product, slots, currency, onClose, onConfirm }: ComboBuilderModalProps) {
   const titleId = useId();
-  const [chosen, setChosen] = useState<ComboChoice[]>(() => comboDefaults(slots));
+  const safeSlots = (Array.isArray(slots) ? slots : []).map((slot) => ({
+    ...slot,
+    options: Array.isArray(slot.options) ? slot.options : [],
+  }));
+  const [chosen, setChosen] = useState<ComboChoice[]>(() => comboDefaults(safeSlots));
   const [quantity, setQuantity] = useState("1");
   const [error, setError] = useState<string | null>(null);
 
@@ -37,11 +41,11 @@ export function ComboBuilderModal({ product, slots, currency, onClose, onConfirm
 
   const ordered = useMemo(
     () =>
-      slots.flatMap((slot) =>
+      safeSlots.flatMap((slot) =>
         slot.options.filter((option) => chosen.some((item) => item.slot_id === slot.id && item.product_id === option.product_id))
           .map((option) => comboChoiceOf(slot, option)),
       ),
-    [slots, chosen],
+    [safeSlots, chosen],
   );
   const price = product.price_cents + comboDelta(ordered);
 
@@ -86,7 +90,7 @@ export function ComboBuilderModal({ product, slots, currency, onClose, onConfirm
           className="mt-4 space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
-            const problem = comboSelectionError(slots, ordered);
+            const problem = comboSelectionError(safeSlots, ordered);
             if (problem) {
               setError(problem);
               return;
@@ -100,7 +104,7 @@ export function ComboBuilderModal({ product, slots, currency, onClose, onConfirm
           }}
         >
           <div className="custom-scrollbar max-h-[60vh] space-y-4 overflow-y-auto pr-1">
-            {slots.map((slot, index) => (
+            {safeSlots.map((slot, index) => (
               <fieldset key={slot.id}>
                 <legend className="mb-2 flex w-full items-baseline justify-between text-sm font-semibold">
                   <span>

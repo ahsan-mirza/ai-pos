@@ -99,7 +99,8 @@ export interface RegisterMenu {
 
 /** Active options in display order. Inactive rows are omitted. */
 export function activePriceOptions(options: readonly MenuPriceOption[] | undefined): MenuPriceOption[] {
-  return (options ?? []).filter((option) => option.is_active).sort((left, right) => left.position - right.position || left.name.localeCompare(right.name));
+  const rows = Array.isArray(options) ? options : [];
+  return rows.filter((option) => option.is_active).sort((left, right) => left.position - right.position || left.name.localeCompare(right.name));
 }
 
 /** Two or more active options require an explicit cashier choice. */
@@ -250,9 +251,11 @@ export function priceOptionsPayload(
 
 /** The default picks of a meal, so a cashier only changes what the customer asks to swap. */
 export function comboDefaults(slots: readonly ComboSlot[]): ComboChoice[] {
-  return slots.flatMap((slot) => {
-    const defaults = slot.options.filter((option) => option.is_default);
-    const picked = defaults.length > 0 ? defaults : slot.min_select === 1 && slot.options.length === 1 ? slot.options : [];
+  const rows = Array.isArray(slots) ? (slots as readonly ComboSlot[]) : [];
+  return rows.flatMap((slot) => {
+    const options = Array.isArray(slot.options) ? (slot.options as ComboSlotOption[]) : [];
+    const defaults = options.filter((option) => option.is_default);
+    const picked = defaults.length > 0 ? defaults : slot.min_select === 1 && options.length === 1 ? options : [];
     return picked.slice(0, slot.max_select).map((option) => comboChoiceOf(slot, option));
   });
 }
@@ -269,7 +272,7 @@ export function comboChoiceOf(slot: ComboSlot, option: ComboSlotOption): ComboCh
 
 /** Why a meal is not complete yet, or null when it can be added. */
 export function comboSelectionError(slots: readonly ComboSlot[], chosen: readonly ComboChoice[]): string | null {
-  for (const slot of slots) {
+  for (const slot of Array.isArray(slots) ? slots : []) {
     const count = chosen.filter((item) => item.slot_id === slot.id).length;
     if (count < slot.min_select) return `Choose ${slot.min_select === 1 ? "a" : slot.min_select} ${slot.name.toLowerCase()}.`;
     if (count > slot.max_select) return `${slot.name} allows at most ${slot.max_select}.`;
@@ -278,17 +281,17 @@ export function comboSelectionError(slots: readonly ComboSlot[], chosen: readonl
 }
 
 export function comboDelta(chosen: readonly ComboChoice[] | undefined): number {
-  return (chosen ?? []).reduce((sum, item) => sum + item.surcharge_cents, 0);
+  return (Array.isArray(chosen) ? chosen : []).reduce((sum, item) => sum + item.surcharge_cents, 0);
 }
 
 /** "Classic burger, Fries, Cola" */
 export function comboSummary(chosen: readonly ComboChoice[] | undefined): string {
-  return (chosen ?? []).map((item) => item.name ?? "").filter(Boolean).join(", ");
+  return (Array.isArray(chosen) ? chosen : []).map((item) => item.name ?? "").filter(Boolean).join(", ");
 }
 
 /** Why a selection is not complete yet, or null when it can be added. */
 export function modifierSelectionError(groups: ModifierGroup[], chosen: ModifierChoice[]): string | null {
-  for (const group of groups) {
+  for (const group of Array.isArray(groups) ? groups : []) {
     const count = chosen.filter((item) => item.group_id === group.id).length;
     if (count < group.min_select) return `Choose ${group.min_select === 1 ? "a" : group.min_select} ${group.name.toLowerCase()}.`;
     if (count > group.max_select) return `${group.name} allows at most ${group.max_select}.`;
@@ -297,9 +300,9 @@ export function modifierSelectionError(groups: ModifierGroup[], chosen: Modifier
 }
 
 export function modifierDelta(chosen: readonly ModifierChoice[] | undefined): number {
-  return (chosen ?? []).reduce((sum, item) => sum + item.price_delta_cents, 0);
+  return (Array.isArray(chosen) ? chosen : []).reduce((sum, item) => sum + item.price_delta_cents, 0);
 }
 
 export function modifierSummary(chosen: readonly ModifierChoice[] | undefined): string {
-  return (chosen ?? []).map((item) => item.option ?? "").filter(Boolean).join(", ");
+  return (Array.isArray(chosen) ? chosen : []).map((item) => item.option ?? "").filter(Boolean).join(", ");
 }

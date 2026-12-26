@@ -140,7 +140,9 @@ function now(): string {
 function readLocal(): TableSession[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw === null ? [] : (JSON.parse(raw) as TableSession[]);
+    if (raw === null) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as TableSession[]) : [];
   } catch {
     return [];
   }
@@ -220,8 +222,10 @@ async function invoke<T>(command: string, args: Record<string, unknown>): Promis
 
 export async function listSessions(storeId: string): Promise<TableSession[]> {
   const remote = await invoke<TableSession[]>("list_table_sessions", { storeId });
-  const rows = remote ?? readLocal();
-  return rows.filter((row) => row.store_id === storeId && row.status !== "CLOSED");
+  const rows = Array.isArray(remote) ? remote : readLocal();
+  return rows
+    .filter((row) => row && row.store_id === storeId && row.status !== "CLOSED")
+    .map((row) => ({ ...row, items: Array.isArray(row.items) ? row.items : [] }));
 }
 
 export async function saveSession(session: TableSession, userId?: string): Promise<TableSession> {

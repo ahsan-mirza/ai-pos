@@ -99,21 +99,103 @@ async fn list_cashiers(
 ) -> Result<Vec<auth::CashierCard>, String> {
     let db = state.db.clone();
     let config = state.config.clone();
-    tauri::async_runtime::spawn_blocking(move || auth::cashier_directory(&db, &config))
-        .await
-        .map_err(|err| err.to_string())?
+    let cards = tauri::async_runtime::spawn_blocking({
+        let db = db.clone();
+        let config = config.clone();
+        move || auth::cashier_directory(&db, &config)
+    })
+    .await
+    .map_err(|err| err.to_string())??;
+    if !cards.is_empty() {
+        tauri::async_runtime::spawn_blocking(move || {
+            let _ = auth::refresh_cashier_directory(&db, &config);
+        });
+    }
+    Ok(cards)
+}
+
+fn spawn_staff_delivery(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _ = deliver_staff_provisioning(&state);
+    });
+}
+
+fn spawn_online_unlock(
+    app: tauri::AppHandle,
+    user_id: Option<String>,
+    username: Option<String>,
+    pin: String,
+) {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let refreshed = if let Some(user_id) = user_id.as_deref() {
+            auth::refresh_online_unlock_by_id(&state.db, &state.config, user_id, &pin)
+        } else if let Some(username) = username.as_deref() {
+            auth::refresh_online_pin_login(&state.db, &state.config, username, &pin)
+        } else {
+            return;
+        };
+        match refreshed {
+            Ok(Some(unlocked)) => {
+                let same_cashier = state
+                    .session
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.as_ref().map(|session| session.user.id.clone()))
+                    .as_deref()
+                    == Some(unlocked.session.user.id.as_str());
+                if !same_cashier {
+                    return;
+                }
+                if let Ok(mut session) = state.session.lock() {
+                    *session = Some(unlocked.session.clone());
+                }
+                if let Ok(mut token) = state.user_token.lock() {
+                    *token = unlocked.access_token.clone();
+                }
+                let _ = state.db.save_register_session(
+                    &unlocked.session.user,
+                    unlocked.session.mode,
+                    unlocked.session.unlocked_at,
+                );
+                let _ = app.emit("register-session-upgraded", unlocked.session);
+                if unlocked.access_token.is_some() {
+                    let _ = deliver_staff_provisioning(&state);
+                }
+            }
+            Ok(None) => {}
+            Err(_) => {
+                let still_open = state.session.lock().ok().is_some_and(|guard| guard.is_some());
+                if !still_open {
+                    return;
+                }
+                if let Ok(mut session) = state.session.lock() {
+                    *session = None;
+                }
+                if let Ok(mut token) = state.user_token.lock() {
+                    *token = None;
+                }
+                let _ = state.db.clear_register_session();
+                let _ = app.emit("register-session-ended", ());
+            }
+        }
+    });
 }
 
 #[tauri::command]
 async fn unlock_cashier(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     user_id: String,
     pin: String,
 ) -> Result<Session, String> {
     let db = state.db.clone();
     let config = state.config.clone();
+    let unlock_id = user_id.clone();
+    let unlock_pin = pin.clone();
     let (session, access_token) = tauri::async_runtime::spawn_blocking(move || {
-        let unlocked = auth::unlock_by_id(&db, &config, &user_id, &pin)?;
+        let unlocked = auth::unlock_by_id(&db, &config, &unlock_id, &unlock_pin)?;
         if unlocked.session.mode == "offline" {
             audit::record_offline_login(&db, &unlocked.session, &config.store_id)?;
         }
@@ -122,31 +204,31 @@ async fn unlock_cashier(
     .await
     .map_err(|err| err.to_string())??;
     *state.session.lock().map_err(|err| err.to_string())? = Some(session.clone());
-    *state.user_token.lock().map_err(|err| err.to_string())? = access_token;
+    *state.user_token.lock().map_err(|err| err.to_string())? = access_token.clone();
     state
         .db
         .save_register_session(&session.user, session.mode, session.unlocked_at)?;
-    if state
-        .user_token
-        .lock()
-        .map_err(|err| err.to_string())?
-        .is_some()
-    {
-        let _ = deliver_staff_provisioning(&state);
+    if session.mode == "offline" {
+        spawn_online_unlock(app, Some(user_id), None, pin);
+    } else if access_token.is_some() {
+        spawn_staff_delivery(app);
     }
     Ok(session)
 }
 
 #[tauri::command]
 async fn pin_login(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     username: String,
     pin: String,
 ) -> Result<Session, String> {
     let db = state.db.clone();
     let config = state.config.clone();
+    let unlock_username = username.clone();
+    let unlock_pin = pin.clone();
     let (session, access_token) = tauri::async_runtime::spawn_blocking(move || {
-        let unlocked = auth::pin_login(&db, &config, &username, &pin)?;
+        let unlocked = auth::pin_login(&db, &config, &unlock_username, &unlock_pin)?;
         if unlocked.session.mode == "offline" {
             audit::record_offline_login(&db, &unlocked.session, &config.store_id)?;
         }
@@ -155,17 +237,14 @@ async fn pin_login(
     .await
     .map_err(|err| err.to_string())??;
     *state.session.lock().map_err(|err| err.to_string())? = Some(session.clone());
-    *state.user_token.lock().map_err(|err| err.to_string())? = access_token;
+    *state.user_token.lock().map_err(|err| err.to_string())? = access_token.clone();
     state
         .db
         .save_register_session(&session.user, session.mode, session.unlocked_at)?;
-    if state
-        .user_token
-        .lock()
-        .map_err(|err| err.to_string())?
-        .is_some()
-    {
-        let _ = deliver_staff_provisioning(&state);
+    if session.mode == "offline" {
+        spawn_online_unlock(app, None, Some(username), pin);
+    } else if access_token.is_some() {
+        spawn_staff_delivery(app);
     }
     Ok(session)
 }
@@ -1125,7 +1204,9 @@ fn recent_returns(
 
 #[tauri::command]
 fn pending_count(state: tauri::State<AppState>) -> Result<i64, String> {
-    state.db.pending_count()
+    let queued = state.db.pending_count()?;
+    let outbox = crate::api_cache::pending_count(&state.db).unwrap_or(0);
+    Ok(queued + outbox)
 }
 
 #[derive(serde::Serialize)]
@@ -1269,12 +1350,15 @@ async fn flush_sync(state: tauri::State<'_, AppState>) -> Result<sync::SyncRepor
     let state_token = state.user_token.lock().map_err(|err| err.to_string())?.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = lock.lock().map_err(|err| err.to_string())?;
-        let report = sync::flush(&db, &config);
-        // The audit ledger syncs on the same cadence; its failures surface through audit_status.
-        let _ = audit::flush(&db, &config);
-        let token = state_token;
-        let _ = api_cache::flush(&db, &config, token.as_deref());
-        report
+        let mut report = sync::flush(&db, &config)?;
+        if !report.server_unavailable {
+            // The audit ledger syncs on the same cadence; its failures surface through audit_status.
+            let _ = audit::flush(&db, &config);
+            let token = state_token;
+            let _ = api_cache::flush(&db, &config, token.as_deref());
+        }
+        report.pending += api_cache::pending_count(&db).unwrap_or(0);
+        Ok(report)
     })
     .await
     .map_err(|err| err.to_string())?

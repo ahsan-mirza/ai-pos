@@ -191,6 +191,19 @@ describe("cart pricing", () => {
     expect(state.lines[0]?.unitPriceCents).toBe(1500);
   });
 
+  it("still adds a dish when price lists or volume breaks are not lists", () => {
+    const broken = {
+      ...cable,
+      prices: [{ price_tier: "RETAIL", price_cents: 1500, min_order_quantity: 1, volume_discounts: { min_qty: 2 } }],
+      price_lists: { scope: "global" },
+      sellable_units: "PIECE",
+    } as unknown as ProductUpsert;
+    const added = applyCart(emptyCart, { type: "add_product", product: broken });
+    expect(added.error).toBeNull();
+    expect(added.state.lines).toHaveLength(1);
+    expect(added.state.lines[0]?.unitPriceCents).toBe(1500);
+  });
+
   it("attaching a wholesale customer switches mode and applies the tier", () => {
     const state = run(
       { type: "add_product", product: cable, unitType: "BOX_10" },

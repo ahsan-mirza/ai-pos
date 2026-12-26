@@ -75,10 +75,16 @@ function percentOf(amount: number, bps: number): number {
   return Math.floor((amount * bps + 5000) / 10000);
 }
 
+function listOf<T>(value: readonly T[] | null | undefined): readonly T[] {
+  return Array.isArray(value) ? value : [];
+}
+
 function eligible(rule: PromotionRule, line: PromotionLine): boolean {
-  if (rule.kind === "BUNDLE") return (rule.components ?? []).some((part) => part.product_id === line.product_id);
-  if (rule.product_ids.length === 0 && rule.category_ids.length === 0) return true;
-  return rule.product_ids.includes(line.product_id) || (line.category_id !== null && rule.category_ids.includes(line.category_id));
+  if (rule.kind === "BUNDLE") return listOf(rule.components).some((part) => part.product_id === line.product_id);
+  const productIds = listOf(rule.product_ids);
+  const categoryIds = listOf(rule.category_ids);
+  if (productIds.length === 0 && categoryIds.length === 0) return true;
+  return productIds.includes(line.product_id) || (line.category_id !== null && categoryIds.includes(line.category_id));
 }
 
 function unitsOf(lines: { line: PromotionLine; order: number }[]): Unit[] {
@@ -163,7 +169,7 @@ function evaluate(rule: PromotionRule, lines: { line: PromotionLine; order: numb
       }
     }
   } else if (rule.kind === "BUNDLE") {
-    const parts = (rule.components ?? []).filter((part) => part.quantity > 0);
+    const parts = listOf(rule.components).filter((part) => part.quantity > 0);
     const byProduct = new Map<string, Unit[]>();
     for (const part of parts) byProduct.set(part.product_id, unitsOf(pool.filter((entry) => entry.line.product_id === part.product_id)));
     const bundles = parts.length
@@ -186,9 +192,10 @@ function evaluate(rule: PromotionRule, lines: { line: PromotionLine; order: numb
 
 /** Discounts for a cart. Pass only rules already active for this store, time and coupon. */
 export function applyPromotions(lines: PromotionLine[], rules: PromotionRule[]): PromotionAward[] {
-  const cartGross = lines.reduce((sum, line) => sum + line.unit_price_cents * line.quantity, 0);
-  let remaining = lines.map((line, order) => ({ line, order })).filter((entry) => entry.line.quantity > 0);
-  let candidates = rules
+  const safeLines = listOf(lines);
+  const cartGross = safeLines.reduce((sum, line) => sum + line.unit_price_cents * line.quantity, 0);
+  let remaining = safeLines.map((line, order) => ({ line, order })).filter((entry) => entry.line.quantity > 0);
+  let candidates = listOf(rules)
     .filter((rule) => cartGross >= (rule.min_spend_cents ?? 0))
     .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
   const awards: PromotionAward[] = [];
@@ -207,7 +214,7 @@ export function applyPromotions(lines: PromotionLine[], rules: PromotionRule[]):
     remaining = remaining.filter((entry) => !chosen.result.used.has(entry.line.line_id));
     candidates = candidates.filter((rule) => rule.id !== chosen.rule.id);
   }
-  const order = new Map(lines.map((line, index) => [line.line_id, index]));
+  const order = new Map(safeLines.map((line, index) => [line.line_id, index]));
   return awards.sort((left, right) => (order.get(left.line_id) ?? 0) - (order.get(right.line_id) ?? 0));
 }
 
@@ -228,12 +235,12 @@ export interface Promotion extends PromotionRule {
 /** Rules that apply right now at this store, given the coupon the cashier entered (if any). */
 export function activeRules(promotions: Promotion[], at: Date, storeId: string, coupon: string | null): PromotionRule[] {
   const code = coupon?.trim().toUpperCase() || null;
-  return promotions.filter(
+  return listOf(promotions).filter(
     (promo) =>
       promo.is_active &&
       (promo.starts_at === null || new Date(promo.starts_at) <= at) &&
       (promo.ends_at === null || new Date(promo.ends_at) > at) &&
-      (promo.store_ids.length === 0 || promo.store_ids.includes(storeId)) &&
+      (listOf(promo.store_ids).length === 0 || listOf(promo.store_ids).includes(storeId)) &&
       !promo.customer_issued &&
       (promo.coupon_code === null || promo.coupon_code === code) &&
       (promo.max_uses === null || promo.uses_count < promo.max_uses),

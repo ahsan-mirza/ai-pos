@@ -49,7 +49,7 @@ export async function findReceipt(code: string): Promise<LoadedReceipt> {
   return { receipt, source: "register", message: found.message, serials };
 }
 
-/** Tauri checks the PIN online first, then the cached hash; the browser preview is online only. */
+/** Tauri checks the cached PIN first, then the server; the browser preview is online only. */
 export async function verifyApprover(session: CashierSession, username: string, pin: string): Promise<CashierProfile> {
   if (inTauri()) return approveReturn(username.trim().toLowerCase(), pin);
   const { user } = await loginPin(username.trim().toLowerCase(), pin);

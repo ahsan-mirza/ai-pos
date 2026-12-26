@@ -90,7 +90,7 @@ describe("SecuritySessionPanel", () => {
       />,
     );
     expect(html).toContain("Offline");
-    expect(html).toContain("no access token");
+    expect(html).toContain("cached PIN first");
     expect(html).not.toContain("Save changes");
   });
 });

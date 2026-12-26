@@ -45,6 +45,9 @@ describe("applyPromotions matches the API's promotion fixture", () => {
       line_total_cents: 2835,
     });
     expect(withPromotions({ mode: "WHOLESALE", lines: [line] }, [promo], null)[0]?.promotion ?? null).toBeNull();
+    expect(withPromotions({ mode: "RETAIL", lines: [line] }, { name: "bad" } as never, null)[0]?.promotion ?? null).toBeNull();
+    const broken = { ...promo, product_ids: null, category_ids: null, store_ids: null } as unknown as Promotion;
+    expect(withPromotions({ mode: "RETAIL", lines: [line] }, [broken], null)[0]?.promotion?.discountCents).toBe(300);
   });
 
   const cases = fixture.cases as unknown as { name: string; lines: PromotionLine[]; rules: PromotionRule[]; awards: unknown[] }[];

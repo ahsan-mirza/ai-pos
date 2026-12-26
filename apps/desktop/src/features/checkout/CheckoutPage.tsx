@@ -202,11 +202,13 @@ function tierPreview(product: ProductUpsert, tier: PriceTier): TierPreview | nul
     product.price_cents,
     product.prices,
     tier,
-    product.prices?.find((row) => row.price_tier === tier)?.min_order_quantity ?? 1,
+    (Array.isArray(product.prices) ? product.prices : []).find((row) => row.price_tier === tier)?.min_order_quantity ?? 1,
   );
   if (base.tier === "RETAIL" && atMoq.tier === "RETAIL") return null;
-  const row = product.prices?.find((item) => item.price_tier === base.tier);
-  const deepest = [...(row?.volume_discounts ?? [])].sort((left, right) => right.min_qty - left.min_qty)[0];
+  const prices = Array.isArray(product.prices) ? product.prices : [];
+  const row = prices.find((item) => item.price_tier === base.tier);
+  const breaks = Array.isArray(row?.volume_discounts) ? row.volume_discounts : [];
+  const deepest = [...breaks].sort((left, right) => right.min_qty - left.min_qty)[0];
   return {
     base: base.price_cents,
     label: `${PRICE_TIER_LABELS[base.tier]}${row && row.min_order_quantity > 1 ? ` · min ${row.min_order_quantity}` : ""}`,
@@ -547,15 +549,20 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
   }, [cart.lines, payment]);
 
   const dispatch = useCallback((action: CartAction): boolean => {
-    const result = applyCart(cartRef.current, action);
-    if (result.error !== null) {
-      setNotice(result.error);
+    try {
+      const result = applyCart(cartRef.current, action);
+      if (result.error !== null) {
+        setNotice(result.error);
+        return false;
+      }
+      cartRef.current = result.state;
+      setCart(result.state);
+      if (result.notice !== null) setNotice(result.notice);
+      return true;
+    } catch {
+      setNotice("This item could not be added.");
       return false;
     }
-    cartRef.current = result.state;
-    setCart(result.state);
-    if (result.notice !== null) setNotice(result.notice);
-    return true;
   }, []);
 
   const reloadCatalog = useCallback(async () => {
@@ -604,7 +611,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
 
   useEffect(() => {
     if (!promotionsOn) return;
-    const load = () => void loadPromotions().then(setPromotions);
+    const load = () => void loadPromotions().then((rows) => setPromotions(Array.isArray(rows) ? rows : []));
     load();
     window.addEventListener(CATALOGUE_SYNC_EVENT, load);
     return () => window.removeEventListener(CATALOGUE_SYNC_EVENT, load);
@@ -890,6 +897,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
 
   const select = useCallback(
     (raw: ProductUpsert, askQuantity = false, forceSell = false) => {
+      try {
       const product = stamp(raw);
       if (charging) return;
       const blocked = inactiveSaleMessage(product);
@@ -943,6 +951,9 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
         product,
         ...(menuItems && product.sell_without_recipe === true ? { skipRecipe: true } : {}),
       });
+      } catch (caught) {
+        setNotice(caught instanceof Error ? caught.message : "This item could not be added.");
+      }
     },
     [charging, dispatch, menu, menuItems, rentalIds, stamp],
   );
@@ -2258,7 +2269,13 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
       {priceFor ? (
         <PriceOptionModal
           product={priceFor}
-          options={priceFor.price_options ?? menu.price_options?.[priceFor.id] ?? []}
+          options={
+            Array.isArray(priceFor.price_options)
+              ? priceFor.price_options
+              : Array.isArray(menu.price_options?.[priceFor.id])
+                ? menu.price_options[priceFor.id]!
+                : []
+          }
           groups={groupsFor(menu, priceFor.id)}
           currency={currency}
           hasRecipe={Boolean(priceFor.has_recipe)}

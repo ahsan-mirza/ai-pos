@@ -44,4 +44,11 @@ describe("resolveUnitPrice matches the API's pricing fixture", () => {
       expect(result.moq_shortfall).toBe(item.moq_shortfall);
     });
   }
+
+  it("keeps the shelf price when a cached price row is not a list", () => {
+    const result = resolveUnitPrice(1500, { price_tier: "RETAIL" } as never, "RETAIL", 1);
+    expect(result.price_cents).toBe(1500);
+    const listed = resolveWithLists(1500, [], "RETAIL", 1, { scope: "global" } as never);
+    expect(listed.price_cents).toBe(1500);
+  });
 });

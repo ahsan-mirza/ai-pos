@@ -18,7 +18,9 @@ function cached(): Promotion[] {
   try {
     localStorage.removeItem(LEGACY_CACHE_KEY);
     const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as Promotion[]) : [];
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as Promotion[]) : [];
   } catch {
     return [];
   }
@@ -102,7 +104,8 @@ export function withPromotions(
 ): CartLine[] {
   const cleared = state.lines.map((line) => (line.promotion ? { ...line, promotion: null } : line));
   const personal = enteredVoucher(vouchers, coupon);
-  const pool = state.mode === "RETAIL" ? [...promotions, ...(personal ? [personal] : [])] : personal ? [personal] : [];
+  const loaded = Array.isArray(promotions) ? promotions : [];
+  const pool = state.mode === "RETAIL" ? [...loaded, ...(personal ? [personal] : [])] : personal ? [personal] : [];
   if (pool.length === 0) return cleared;
   const rules = activeRules(pool, at, env.storeId, coupon);
   if (rules.length === 0) return cleared;
@@ -132,5 +135,5 @@ export function withPromotions(
 /** Whether a typed coupon matches one of the loaded coupon promotions. */
 export function couponKnown(promotions: Promotion[], coupon: string): Promotion | null {
   const code = coupon.trim().toUpperCase();
-  return promotions.find((promo) => promo.coupon_code !== null && promo.coupon_code === code) ?? null;
+  return (Array.isArray(promotions) ? promotions : []).find((promo) => promo.coupon_code !== null && promo.coupon_code === code) ?? null;
 }

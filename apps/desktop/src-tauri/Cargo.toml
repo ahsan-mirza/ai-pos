@@ -1,6 +1,6 @@
 [package]
 name = "ai-pos-desktop"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2021"
 description = "Offline-first AxizPOS cashier shell"
 publish = false

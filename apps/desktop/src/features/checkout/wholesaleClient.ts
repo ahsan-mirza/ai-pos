@@ -130,7 +130,7 @@ export async function createCustomer(session: CashierSession, input: QuickCustom
   return created;
 }
 
-/** Online first in the browser preview; the desktop shell also accepts the manager's cached PIN. */
+/** The desktop shell checks the manager's cached PIN first. The browser preview stays online. */
 export async function verifyManager(
   session: CashierSession,
   username: string,

@@ -180,7 +180,34 @@ function RegisterApp() {
   }, [session]);
 
   useEffect(() => {
-    if (inTauri() || session === null || currentAccessToken() !== null) return;
+    if (!inTauri()) return;
+    let stopped = false;
+    let stop = () => {};
+    void import("@tauri-apps/api/event").then(async ({ listen }) => {
+      const upgraded = await listen<CashierSession>("register-session-upgraded", (event) => {
+        if (!stopped) setSession(event.payload);
+      });
+      const ended = await listen("register-session-ended", () => {
+        if (!stopped) setSession(null);
+      });
+      if (stopped) {
+        upgraded();
+        ended();
+      } else {
+        stop = () => {
+          upgraded();
+          ended();
+        };
+      }
+    });
+    return () => {
+      stopped = true;
+      stop();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (inTauri() || session === null || session.mode === "offline" || currentAccessToken() !== null) return;
     void lock().finally(() => setSession(null));
   }, [session]);
 

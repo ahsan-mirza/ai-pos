@@ -131,8 +131,8 @@ fn require_pin(pin: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Online first: the API is the source of truth for credentials. When it cannot be reached, the PIN is
-/// checked against the Argon2 verifier cached on this register after the cashier's last online unlock.
+/// Offline first: a cashier already cached on this register unlocks from the local verifier.
+/// The server is asked only when that cache cannot open the register, so a PIN change still works online.
 pub fn pin_login(
     db: &Db,
     config: &DesktopConfig,
@@ -141,19 +141,16 @@ pub fn pin_login(
 ) -> Result<PinUnlock, String> {
     let username = username.trim().to_lowercase();
     require_pin(pin)?;
-    match remote_login(config, &username, pin) {
-        Remote::Accepted(response) => accept_remote(db, response, pin),
-        Remote::Refused { status, message } => {
-            if status == 403 {
-                db.remove_cached_user(&username)?;
-            }
-            Err(message)
-        }
-        Remote::Unreachable => offline_login(db, &username, pin),
+    if db.cached_user(&username)?.is_some() {
+        return match offline_login(db, &username, pin) {
+            Ok(unlocked) => Ok(unlocked),
+            Err(local_error) => finish_remote_login(db, config, &username, pin, local_error),
+        };
     }
+    finish_remote_login(db, config, &username, pin, OFFLINE_QUIET.into())
 }
 
-/// A selected profile. The PIN still goes through the same online check, then the local Argon2 cache.
+/// A selected profile. The PIN is checked on this register first, then online if the local verifier refuses.
 pub fn unlock_by_id(
     db: &Db,
     config: &DesktopConfig,
@@ -161,19 +158,79 @@ pub fn unlock_by_id(
     pin: &str,
 ) -> Result<PinUnlock, String> {
     require_pin(pin)?;
-    match remote_unlock(config, user_id, pin) {
+    if db.cached_user_by_id(user_id)?.is_some() {
+        return match offline_login_id(db, config, user_id, pin) {
+            Ok(unlocked) => Ok(unlocked),
+            Err(local_error) => finish_remote_unlock(db, config, user_id, pin, local_error),
+        };
+    }
+    finish_remote_unlock(db, config, user_id, pin, OFFLINE_QUIET.into())
+}
+
+fn finish_remote_login(
+    db: &Db,
+    config: &DesktopConfig,
+    username: &str,
+    pin: &str,
+    local_error: String,
+) -> Result<PinUnlock, String> {
+    match remote_login(config, username, pin) {
         Remote::Accepted(response) => accept_remote(db, response, pin),
         Remote::Refused { status, message } => {
-            if status == 401 {
-                if let Ok(Some(cached)) = db.cached_user_by_id(user_id) {
-                    if cached.provisioning_status == "pending" {
-                        return offline_login_id(db, config, user_id, pin);
-                    }
-                }
+            if status == 403 {
+                db.remove_cached_user(username)?;
             }
             Err(message)
         }
-        Remote::Unreachable => offline_login_id(db, config, user_id, pin),
+        Remote::Unreachable => Err(local_error),
+    }
+}
+
+fn finish_remote_unlock(
+    db: &Db,
+    config: &DesktopConfig,
+    user_id: &str,
+    pin: &str,
+    local_error: String,
+) -> Result<PinUnlock, String> {
+    match remote_unlock(config, user_id, pin) {
+        Remote::Accepted(response) => accept_remote(db, response, pin),
+        Remote::Refused { message, .. } => Err(message),
+        Remote::Unreachable => Err(local_error),
+    }
+}
+
+/// After a local unlock, refresh the online session without holding the keypad.
+/// `Ok(None)` means the server could not be reached. The offline session stays.
+pub fn refresh_online_unlock_by_id(
+    db: &Db,
+    config: &DesktopConfig,
+    user_id: &str,
+    pin: &str,
+) -> Result<Option<PinUnlock>, String> {
+    match remote_unlock(config, user_id, pin) {
+        Remote::Accepted(response) => accept_remote(db, response, pin).map(Some),
+        Remote::Refused { message, .. } => Err(message),
+        Remote::Unreachable => Ok(None),
+    }
+}
+
+pub fn refresh_online_pin_login(
+    db: &Db,
+    config: &DesktopConfig,
+    username: &str,
+    pin: &str,
+) -> Result<Option<PinUnlock>, String> {
+    let username = username.trim().to_lowercase();
+    match remote_login(config, &username, pin) {
+        Remote::Accepted(response) => accept_remote(db, response, pin).map(Some),
+        Remote::Refused { status, message } => {
+            if status == 403 {
+                let _ = db.remove_cached_user(&username);
+            }
+            Err(message)
+        }
+        Remote::Unreachable => Ok(None),
     }
 }
 
@@ -347,8 +404,26 @@ impl From<crate::db::CashierDirectoryRow> for CashierCard {
     }
 }
 
-/// The latest directory from the server, or the last directory saved for this branch when the server is down.
+fn cached_cashier_cards(db: &Db, scope: &str) -> Result<Vec<CashierCard>, String> {
+    Ok(db
+        .list_cashier_directory(scope)?
+        .into_iter()
+        .map(CashierCard::from)
+        .collect())
+}
+
+/// The cashiers already saved for this branch. The lock screen does not wait on the server when that list exists.
 pub fn cashier_directory(db: &Db, config: &DesktopConfig) -> Result<Vec<CashierCard>, String> {
+    let scope = directory_scope(config);
+    let cached = cached_cashier_cards(db, &scope)?;
+    if !cached.is_empty() {
+        return Ok(cached);
+    }
+    refresh_cashier_directory(db, config)
+}
+
+/// Pulls the latest directory and PIN verifiers. A failure leaves the saved cashiers in place.
+pub fn refresh_cashier_directory(db: &Db, config: &DesktopConfig) -> Result<Vec<CashierCard>, String> {
     let scope = directory_scope(config);
     match remote_cashiers(config) {
         Ok(cards) => {
@@ -367,10 +442,10 @@ pub fn cashier_directory(db: &Db, config: &DesktopConfig) -> Result<Vec<CashierC
             Ok(cards)
         }
         Err(unreachable) => {
-            let cached = db.list_cashier_directory(&scope)?;
+            let cached = cached_cashier_cards(db, &scope)?;
             if !cached.is_empty() {
                 // A refusal or a slow server must not hide cashiers this register already saved.
-                return Ok(cached.into_iter().map(CashierCard::from).collect());
+                return Ok(cached);
             }
             if unreachable {
                 Ok(Vec::new())
@@ -389,12 +464,16 @@ fn directory_scope(config: &DesktopConfig) -> String {
     }
 }
 
-fn remote_cashiers(config: &DesktopConfig) -> Result<Vec<CashierCard>, bool> {
-    let Ok(client) = reqwest::blocking::Client::builder()
+fn auth_client(timeout_secs: u64) -> Result<reqwest::blocking::Client, ()> {
+    reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(2))
-        .timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(timeout_secs))
         .build()
-    else {
+        .map_err(|_| ())
+}
+
+fn remote_cashiers(config: &DesktopConfig) -> Result<Vec<CashierCard>, bool> {
+    let Ok(client) = auth_client(3) else {
         return Err(true);
     };
     let Ok(response) = client
@@ -412,10 +491,7 @@ fn remote_cashiers(config: &DesktopConfig) -> Result<Vec<CashierCard>, bool> {
 }
 
 fn remote_unlock(config: &DesktopConfig, user_id: &str, pin: &str) -> Remote {
-    let Ok(client) = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .build()
-    else {
+    let Ok(client) = auth_client(4) else {
         return Remote::Unreachable;
     };
     let Ok(response) = client
@@ -430,10 +506,7 @@ fn remote_unlock(config: &DesktopConfig, user_id: &str, pin: &str) -> Remote {
 }
 
 fn remote_login(config: &DesktopConfig, username: &str, pin: &str) -> Remote {
-    let Ok(client) = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .build()
-    else {
+    let Ok(client) = auth_client(4) else {
         return Remote::Unreachable;
     };
     let Ok(response) = client
@@ -623,6 +696,52 @@ mod tests {
             panic!("a cashier who was never synced was allowed in");
         };
         assert_eq!(missing, super::OFFLINE_QUIET);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_cached_pin_unlocks_without_waiting_for_the_server() {
+        let path = std::env::temp_dir().join(format!("axiz-o7-fast-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = crate::db::Db::open(&path).unwrap();
+        let encoded = "scrypt$00112233445566778899aabbccddeeff$9de2f8791a80046bf8fb9d6d1280be7829d2d602181373450149888af19475d6";
+        db.set_local_meta("pin_salt", "test-pin-pepper-16chars")
+            .unwrap();
+        db.replace_synced_staff(
+            "branch-a",
+            &[crate::db::SyncedStaff {
+                user_id: "bilal".into(),
+                username: "bilal".into(),
+                full_name: "Bilal".into(),
+                store_id: Some("branch-a".into()),
+                role_name: "Cashier".into(),
+                permissions: "[\"pos:access\"]".into(),
+                pin_hash: encoded.into(),
+                is_active: true,
+                max_discount_bps: None,
+            }],
+            1,
+        )
+        .unwrap();
+        let config = crate::sync::DesktopConfig {
+            api_base_url: "http://192.0.2.1:9".into(),
+            api_key: "terminal-token-16".into(),
+            device_id: "till-a".into(),
+            store_id: "branch-a".into(),
+            tenant_domain: "baristo".into(),
+            tenant_slug: "baristo".into(),
+        };
+        let started = std::time::Instant::now();
+        let unlocked = super::unlock_by_id(&db, &config, "bilal", "1357").unwrap();
+        assert_eq!(unlocked.session.mode, "offline");
+        assert!(unlocked.access_token.is_none());
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "cached unlock waited on the server for {:?}",
+            started.elapsed()
+        );
+        let named = super::pin_login(&db, &config, "bilal", "1357").unwrap();
+        assert_eq!(named.session.mode, "offline");
         let _ = std::fs::remove_file(&path);
     }
 }

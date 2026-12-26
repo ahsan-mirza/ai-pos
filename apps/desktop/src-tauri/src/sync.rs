@@ -55,6 +55,9 @@ pub struct SyncReport {
     pub message: String,
     /// Product, menu, or floor rows written by this flush's catalogue pull.
     pub catalogue_changes: i64,
+    /// The sale push could not reach the server. Later pulls in this flush were skipped.
+    #[serde(default)]
+    pub server_unavailable: bool,
 }
 
 enum PushError {
@@ -283,8 +286,11 @@ pub fn flush(db: &Db, config: &DesktopConfig) -> Result<SyncReport, String> {
 
     // The sale queue is already marked. A missing first snapshot is reported.
     // A later pull miss stays on the cursor and retries on the next flush.
+    // A till that could not reach the server does not spend another set of timeouts on catalogue pulls.
     let mut catalogue_changes: usize = 0;
-    let catalogue_note = if db.bootstrap_cursor()?.is_none() {
+    let catalogue_note = if unavailable.is_some() {
+        None
+    } else if db.bootstrap_cursor()?.is_none() {
         match refresh_catalogue(config, db) {
             Ok(count) => {
                 catalogue_changes = count;
@@ -308,6 +314,7 @@ pub fn flush(db: &Db, config: &DesktopConfig) -> Result<SyncReport, String> {
         }
         seen.join(", ")
     };
+    let server_unavailable = unavailable.is_some();
     let message = match (unavailable, last_rejection, catalogue_note, blocked.is_empty(), synced > 0) {
         (Some(reason), _, _, _, _) => format!("Not synced: {reason}"),
         (None, _, _, false, true) => format!(
@@ -331,6 +338,7 @@ pub fn flush(db: &Db, config: &DesktopConfig) -> Result<SyncReport, String> {
         duplicates,
         message,
         catalogue_changes: catalogue_changes as i64,
+        server_unavailable,
     })
 }
 

@@ -596,14 +596,16 @@ impl Db {
         let sql = if skip.is_empty() {
             "SELECT batch_id FROM sync_queue WHERE status = 'pending'
                AND (attempts = 0 OR last_attempt_at IS NULL
-                    OR julianday('now') >= julianday(last_attempt_at) + (MIN(60, 1 << MIN(attempts, 6)) / 86400.0))
+                    OR datetime(replace(replace(last_attempt_at, 'T', ' '), 'Z', '')) IS NULL
+                    OR datetime('now') >= datetime(replace(replace(last_attempt_at, 'T', ' '), 'Z', ''), '+' || MIN(60, 1 << MIN(attempts, 6)) || ' seconds'))
              GROUP BY batch_id ORDER BY MIN(rowid) LIMIT 1"
                 .to_string()
         } else {
             format!(
                 "SELECT batch_id FROM sync_queue WHERE status = 'pending' AND batch_id NOT IN ({placeholders})
                    AND (attempts = 0 OR last_attempt_at IS NULL
-                        OR julianday('now') >= julianday(last_attempt_at) + (MIN(60, 1 << MIN(attempts, 6)) / 86400.0))
+                        OR datetime(replace(replace(last_attempt_at, 'T', ' '), 'Z', '')) IS NULL
+                        OR datetime('now') >= datetime(replace(replace(last_attempt_at, 'T', ' '), 'Z', ''), '+' || MIN(60, 1 << MIN(attempts, 6)) || ' seconds'))
                  GROUP BY batch_id ORDER BY MIN(rowid) LIMIT 1"
             )
         };

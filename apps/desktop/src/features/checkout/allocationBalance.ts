@@ -38,7 +38,7 @@ export function withTerminalAllocation<T extends ProductUpsert>(
 }
 
 export function allocationMap(rows: AllocationBalance[]): Map<string, number> {
-  return new Map(rows.map((row) => [row.product_id, row.remaining]));
+  return new Map((Array.isArray(rows) ? rows : []).map((row) => [row.product_id, row.remaining]));
 }
 
 export function allocationLabel(product: StockProduct & { allocation_status?: string }): string | null {
