@@ -61,12 +61,11 @@ export function StockPanel({
   }, [access.storeId]);
 
   useEffect(() => {
-    if (!access.online) return;
     void inventoryApi
       .stores()
-      .then(setStores)
+      .then((rows) => setStores(Array.isArray(rows) ? rows : []))
       .catch(() => setStores([]));
-  }, [access.online]);
+  }, []);
 
   const load = useCallback(
     () =>
@@ -78,7 +77,20 @@ export function StockPanel({
       }),
     [scopeStoreId, debounced, status, stockView],
   );
-  const { data, error: loadError, loading, reload } = useResource(load, access.online);
+  const { data, error: loadError, loading, reload } = useResource(load, true);
+
+  useEffect(() => {
+    void inventoryApi
+      .refreshStock({
+        store_id: scopeStoreId,
+        q: debounced,
+        status: status || null,
+        view: stockView,
+      })
+      .then((updated) => {
+        if (updated) reload();
+      });
+  }, [debounced, reload, scopeStoreId, status, stockView]);
   const notice = error ?? loadError;
 
   const allRows = data?.rows ?? [];
@@ -96,12 +108,12 @@ export function StockPanel({
   }, [allRows, category]);
 
   const branchLabel =
-    stores.find((store) => store.id === scopeStoreId)?.name ??
+    (Array.isArray(stores) ? stores : []).find((store) => store.id === scopeStoreId)?.name ??
     (scopeStoreId ? "This branch" : "All stores");
 
   const branchOptions =
     access.storeId === null
-      ? [{ id: "", label: "All stores" }, ...stores.map((store) => ({ id: store.id, label: `${store.name}` }))]
+      ? [{ id: "", label: "All stores" }, ...(Array.isArray(stores) ? stores : []).map((store) => ({ id: store.id, label: `${store.name}` }))]
       : undefined;
 
   const columns: DataTableColumn<StockRow>[] = useMemo(
@@ -201,8 +213,6 @@ export function StockPanel({
                 label: "Adjust stock",
                 icon: Pencil,
                 hidden: !access.canAdjust || !row.store_id,
-                disabled: !access.online,
-                title: !access.online ? "Adjust needs a live connection." : undefined,
                 onSelect: () => setAdjust(row),
               },
             ]}
@@ -210,7 +220,7 @@ export function StockPanel({
         ),
       },
     ],
-    [access.canAdjust, access.fnb, access.online],
+    [access.canAdjust, access.fnb],
   );
 
   return (
@@ -257,7 +267,6 @@ export function StockPanel({
       </div>
 
       {notice ? <Banner tone="error">{notice}</Banner> : null}
-      {!access.online ? <Banner tone="info">Stock figures need the live ledger. The open sale is unchanged.</Banner> : null}
 
       <DataTable
         aria-label={title}
@@ -307,7 +316,7 @@ export function StockPanel({
             <div className="flex flex-wrap items-center gap-2" data-ingredient-stock="toolbar-actions">
               <button
                 type="button"
-                disabled={!access.online || loading}
+                disabled={loading}
                 onClick={() => reload()}
                 aria-label="Refresh"
                 title="Refresh"
@@ -318,7 +327,6 @@ export function StockPanel({
               {access.canAdjust ? (
                 <button
                   type="button"
-                  disabled={!access.online}
                   onClick={() => setAdjust("pick")}
                   className="box-border inline-flex h-11 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-sm font-semibold text-zinc-800 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
                   data-adjust-stock="toolbar"
@@ -330,7 +338,13 @@ export function StockPanel({
               {access.manage && onOpenPurchaseOrders ? (
                 <button
                   type="button"
-                  onClick={onOpenPurchaseOrders}
+                  onClick={() => {
+                    if (!access.online) {
+                      setError("Purchase-order receiving needs a connection.");
+                      return;
+                    }
+                    onOpenPurchaseOrders?.();
+                  }}
                   className="box-border inline-flex h-11 items-center gap-1.5 rounded-xl bg-primary-500 px-3 text-sm font-semibold text-white shadow-sm shadow-primary-500/25"
                   data-receive-stock="toolbar"
                 >

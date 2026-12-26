@@ -2,7 +2,7 @@ import type { ComboSlot, MenuPriceOption, ModifierGroup, ModifierOption, Registe
 import { useSyncExternalStore } from "react";
 import { env, previewHeaders } from "../../config/env";
 import { hasCapability } from "../../lib/capabilities";
-import { inTauri } from "../../lib/tauri";
+import { cachedMenu, inTauri } from "../../lib/tauri";
 
 const EMPTY: RegisterMenu = { groups: [], products: {}, combos: {} };
 let current: RegisterMenu = EMPTY;
@@ -52,19 +52,42 @@ async function fetchMenu(): Promise<RegisterMenu> {
   return response.ok ? normalizeMenu(await response.json()) : EMPTY;
 }
 
-/** Loads (or reloads) the menu modifiers; the Tauri shell falls back to its cached copy offline. */
-export async function refreshMenu(): Promise<RegisterMenu> {
+let menuInflight: Promise<RegisterMenu> | null = null;
+
+/** Paint the menu already stored on this till. Does not call the API. */
+export async function loadCachedMenu(): Promise<RegisterMenu> {
   if (!hasCapability("menu_modifiers")) {
     current = EMPTY;
-  } else {
+  } else if (inTauri()) {
     try {
-      current = normalizeMenu(await fetchMenu());
+      current = normalizeMenu(await cachedMenu());
     } catch {
       // Keep the last menu this session saw.
     }
   }
   for (const listener of listeners) listener();
   return current;
+}
+
+/** Worker refresh of the live menu. Screens paint `loadCachedMenu` first. */
+export async function refreshMenu(): Promise<RegisterMenu> {
+  if (menuInflight) return menuInflight;
+  menuInflight = (async () => {
+    if (!hasCapability("menu_modifiers")) {
+      current = EMPTY;
+    } else {
+      try {
+        current = normalizeMenu(await fetchMenu());
+      } catch {
+        await loadCachedMenu();
+      }
+    }
+    for (const listener of listeners) listener();
+    return current;
+  })().finally(() => {
+    menuInflight = null;
+  });
+  return menuInflight;
 }
 
 export function groupsFor(menu: RegisterMenu, productId: string): ModifierGroup[] {

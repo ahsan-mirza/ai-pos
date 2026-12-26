@@ -17,8 +17,11 @@ import { useConfirm } from "../../components/ConfirmDialog";
 import { PageFrame } from "../../components/shell/RegisterShell";
 import { useCapability } from "../../lib/capabilities";
 import { RetailRequestError, retailCall, retailPage } from "../../lib/retailClient";
-import { currentSession, flushSync, inTauri, pendingCustomerSettlements, refreshCustomers, settleCustomerBalance } from "../../lib/tauri";
-import { receiptProfile, useApiReachable, useBusinessCurrency } from "../checkout/currency";
+import { retailProblem } from "../../lib/retailProblem";
+import { currentSession, flushSync, inTauri, pendingCustomerSettlements, searchCustomersLocal, settleCustomerBalance } from "../../lib/tauri";
+import { CATALOGUE_SYNC_EVENT } from "../checkout/catalog";
+import { receiptProfile, useBusinessCurrency } from "../checkout/currency";
+import { useRegisterConnection } from "../sync/registerConnection";
 import { PrimaryButton } from "../inventory/ui";
 import { printReceipt } from "../printing/print";
 import {
@@ -74,7 +77,7 @@ interface InventorySupplier {
 
 function problem(caught: unknown, fallback: string): string {
   if (caught instanceof RetailRequestError && caught.offline) return "Showing customers saved on this register.";
-  return caught instanceof Error ? caught.message : fallback;
+  return retailProblem(caught, fallback);
 }
 
 function moneyOrDash(cents: number | null, currency: string): string {
@@ -88,7 +91,7 @@ export function CustomerCreditPage() {
 
 export function CustomersPage() {
   const currency = useBusinessCurrency();
-  const online = useApiReachable();
+  const online = !useRegisterConnection().offline;
   const confirm = useConfirm();
   const b2bCredit = useCapability(Capability.B2bCredit);
   const [tab, setTab] = useState<CustomerDirectoryTab>("customers");
@@ -119,20 +122,20 @@ export function CustomersPage() {
   const [supplierPayError, setSupplierPayError] = useState<string | null>(null);
 
   const loadCustomers = useCallback(async () => {
+    if (inTauri()) {
+      try {
+        setCustomers((await searchCustomersLocal("", 500)) as Customer[]);
+        setCustomerError(null);
+      } catch (caught) {
+        setCustomers([]);
+        setCustomerError(problem(caught, "Customers could not be loaded."));
+      }
+      return;
+    }
     try {
       setCustomers(await loadEveryCustomer((path) => retailPage<Customer>(path)));
       setCustomerError(null);
     } catch (caught) {
-      if (inTauri()) {
-        try {
-          const snapshot = await refreshCustomers();
-          setCustomers(snapshot.customers as Customer[]);
-          setCustomerError(snapshot.customers.length === 0 ? problem(caught, "Customers could not be loaded.") : null);
-          return;
-        } catch {
-          // The directory message below is enough when the local copy is also unavailable.
-        }
-      }
       setCustomers([]);
       setCustomerError(problem(caught, "Customers could not be loaded."));
     }
@@ -187,6 +190,9 @@ export function CustomersPage() {
   useEffect(() => {
     void loadCustomers();
     void loadSuppliers();
+    const again = () => void loadCustomers();
+    window.addEventListener(CATALOGUE_SYNC_EVENT, again);
+    return () => window.removeEventListener(CATALOGUE_SYNC_EVENT, again);
   }, [loadCustomers, loadSuppliers]);
 
   const openSupplierStatement = useCallback(async (supplierId: string) => {

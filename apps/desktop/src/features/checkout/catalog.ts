@@ -1,15 +1,13 @@
 import seed from "@ai-pos/catalog/seed.json";
 import type { ProductUpsert, StoreUpsert } from "@ai-pos/shared-types";
 import { useEffect } from "react";
-import { catalogRevision as fetchCatalogRevision, listProducts } from "../../lib/api";
-import { beginSync } from "../../lib/syncActivity";
-import { cachedProducts, catalogRevision as readDesktopRevision, inTauri, refreshProducts } from "../../lib/tauri";
+import { listProducts } from "../../lib/api";
+import { cachedProducts, inTauri, refreshProducts } from "../../lib/tauri";
 import { registerCapabilities } from "../../lib/capabilities";
 import { productFitsRegister } from "../../lib/industry";
 import { GIFT_CARD_SKU } from "./cart";
 import { LINK_RESTORED_EVENT } from "../sync/autoReconnect";
-import { activeStore, businessCurrency, syncBusinessCurrency } from "./currency";
-import { refreshMenu } from "./menu";
+import { activeStore, businessCurrency } from "./currency";
 
 /** Store identity only; its currency comes from `activeStore()` / `useBusinessCurrency()`. */
 export const store: StoreUpsert = activeStore();
@@ -179,25 +177,29 @@ let inflight: Promise<Catalog> | null = null;
 
 async function fetchCatalog(): Promise<Catalog> {
   const started = performance.now();
-  void syncBusinessCurrency();
   let catalog: Catalog;
   if (inTauri()) {
-    const snapshot = await refreshProducts();
-    if (snapshot.unchanged) {
-      catalog = {
-        products: withoutBundledDemo(snapshot.products),
-        source: "api",
-        message: null,
-        unchanged: true,
-      };
+    const cached = await localCatalog();
+    if (cached && cached.products.length > 0) {
+      catalog = cached;
     } else {
-      const products = withoutBundledDemo(snapshot.products);
-      if (snapshot.source === "api") remember(products);
-      catalog = {
-        products,
-        source: snapshot.source === "api" ? "api" : "cache",
-        message: snapshot.source === "api" || products.length > 0 ? null : UNAVAILABLE_NOTICE,
-      };
+      const snapshot = await refreshProducts();
+      if (snapshot.unchanged) {
+        catalog = {
+          products: withoutBundledDemo(snapshot.products),
+          source: "api",
+          message: null,
+          unchanged: true,
+        };
+      } else {
+        const products = withoutBundledDemo(snapshot.products);
+        if (snapshot.source === "api") remember(products);
+        catalog = {
+          products,
+          source: snapshot.source === "api" ? "api" : "cache",
+          message: snapshot.source === "api" || products.length > 0 ? null : UNAVAILABLE_NOTICE,
+        };
+      }
     }
   } else {
     try {
@@ -220,106 +222,34 @@ async function fetchCatalog(): Promise<Catalog> {
 
 export function loadCatalog(): Promise<Catalog> {
   if (inflight) return inflight;
-  const end = beginSync();
   inflight = fetchCatalog().finally(() => {
     inflight = null;
-    end();
   });
   return inflight;
 }
 
-/** Cheap cursor. Null when the register cannot reach the API; the local catalog stays as it is. */
-export async function readCatalogRevision(): Promise<string | null> {
-  try {
-    if (inTauri()) return await readDesktopRevision();
-    const body = await fetchCatalogRevision();
-    return `${body.updated_at ?? ""}:${body.count}:${body.stock_updated_at ?? ""}`;
-  } catch {
-    return null;
-  }
-}
-
-const CATALOG_POLL_MS = 5_000;
-
 /** Checkout and Orders listen for this after a portal commit has been applied. */
 export const CATALOGUE_SYNC_EVENT = "pos-catalogue-sync";
 
-let catalogueSyncing = false;
-let catalogueSyncAgain = false;
-
-/**
- * One refresh for a committed catalogue change. A second event during the refresh runs once more
- * after it finishes, so a burst does not stack requests and a late event is not dropped.
- * The sale queue is not read or written.
- */
+/** Re-read the catalogue already stored on this till. The worker is the only writer that talks to the server. */
 export function requestCatalogueSync(): void {
-  if (catalogueSyncing) {
-    catalogueSyncAgain = true;
-    return;
-  }
-  catalogueSyncing = true;
-  catalogueSyncAgain = false;
-  // The selling grid re-reads SQLite immediately. Menu and currency refresh in the same turn.
   window.dispatchEvent(new CustomEvent(CATALOGUE_SYNC_EVENT));
-  void (async () => {
-    try {
-      await syncBusinessCurrency().catch(() => undefined);
-      await refreshMenu().catch(() => undefined);
-    } finally {
-      catalogueSyncing = false;
-      window.dispatchEvent(new CustomEvent(CATALOGUE_SYNC_EVENT));
-      if (catalogueSyncAgain) requestCatalogueSync();
-    }
-  })();
 }
 
-/**
- * While the register is online, reload the catalog only after the server cursor moves.
- * A failed check keeps the products already on screen and does not touch the offline sale queue.
- * A `catalogue.changed` frame from the register socket refreshes immediately.
- */
+/** Screens re-read SQLite after the worker or a socket catalogue event. */
 export function useCatalogUpdates(reload: () => void): void {
   useEffect(() => {
-    let seen: string | null = null;
-    let missed = false;
-    let cancelled = false;
-    const poll = async () => {
-      const revision = await readCatalogRevision();
-      if (cancelled) return;
-      if (revision === null) {
-        missed = true;
-        return;
-      }
-      if (seen === null) {
-        seen = revision;
-        missed = false;
-        return;
-      }
-      if (!missed && revision === seen) return;
-      seen = revision;
-      missed = false;
-      requestCatalogueSync();
-    };
     const onSync = () => reload();
-    const onRestored = () => {
-      missed = true;
-      void poll();
-    };
-    void poll();
-    const timer = window.setInterval(() => void poll(), CATALOG_POLL_MS);
-    const again = () => void poll();
     const onReturn = () => reload();
-    window.addEventListener("online", again);
-    window.addEventListener("focus", again);
-    window.addEventListener(LINK_RESTORED_EVENT, onRestored);
+    window.addEventListener("online", onSync);
+    window.addEventListener("focus", onSync);
+    window.addEventListener(LINK_RESTORED_EVENT, onSync);
     window.addEventListener("pos-return-processed", onReturn);
     window.addEventListener(CATALOGUE_SYNC_EVENT, onSync);
     return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      window.removeEventListener("online", again);
-      window.removeEventListener("focus", again);
-      window.removeEventListener(LINK_RESTORED_EVENT, onRestored);
+      window.removeEventListener("online", onSync);
+      window.removeEventListener("focus", onSync);
+      window.removeEventListener(LINK_RESTORED_EVENT, onSync);
       window.removeEventListener("pos-return-processed", onReturn);
       window.removeEventListener(CATALOGUE_SYNC_EVENT, onSync);
     };

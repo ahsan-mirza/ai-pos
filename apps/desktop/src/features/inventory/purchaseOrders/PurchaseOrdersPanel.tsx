@@ -155,6 +155,7 @@ export function PurchaseOrdersPanel(access: WorkspaceAccess) {
       <Banner tone="info">
         Creating or placing an order does not increase stock. Stock moves when goods are received.
       </Banner>
+      {!access.online ? <Banner tone="info">Purchase-order receiving needs a connection.</Banner> : null}
       {!access.storeId ? (
         <Banner tone="info">Sign in with a store to create purchase orders for that receiving location.</Banner>
       ) : null}

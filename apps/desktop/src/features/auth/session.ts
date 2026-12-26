@@ -157,7 +157,7 @@ async function cachedThenOnline(
   }
 }
 
-/** Tauri verifies the register cache first. The browser preview uses the same order. */
+/** Tauri unlocks online first when the API is reachable. The browser preview still uses the local cache first. */
 export async function unlock(username: string, pin: string): Promise<CashierSession> {
   const normalized = username.trim().toLowerCase();
   if (inTauri()) {

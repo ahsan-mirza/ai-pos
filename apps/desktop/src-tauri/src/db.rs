@@ -291,6 +291,8 @@ impl Db {
         crate::menu::migrate(&conn)?;
         crate::api_cache::migrate(&conn)?;
         crate::orders_local::migrate(&conn)?;
+        crate::floor_local::migrate(&conn)?;
+        crate::stock_local::migrate(&conn)?;
         drop_bundled_demo(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -588,37 +590,53 @@ impl Db {
         &self,
         skip: &[String],
     ) -> Result<Option<(String, Vec<QueuedEvent>)>, String> {
+        self.next_pending_except_force(skip, false)
+    }
+
+    /// Same selection as [`Self::next_pending_except`]. `force` ignores the backoff delay.
+    pub fn next_pending_except_force(
+        &self,
+        skip: &[String],
+        force: bool,
+    ) -> Result<Option<(String, Vec<QueuedEvent>)>, String> {
+        self.promote_exhausted()?;
         let conn = self.lock()?;
-        let placeholders = (1..=skip.len())
-            .map(|index| format!("?{index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = if skip.is_empty() {
-            "SELECT batch_id FROM sync_queue WHERE status = 'pending'
-               AND (attempts = 0 OR last_attempt_at IS NULL
-                    OR datetime(replace(replace(last_attempt_at, 'T', ' '), 'Z', '')) IS NULL
-                    OR datetime('now') >= datetime(replace(replace(last_attempt_at, 'T', ' '), 'Z', ''), '+' || MIN(60, 1 << MIN(attempts, 6)) || ' seconds'))
-             GROUP BY batch_id ORDER BY MIN(rowid) LIMIT 1"
-                .to_string()
-        } else {
-            format!(
-                "SELECT batch_id FROM sync_queue WHERE status = 'pending' AND batch_id NOT IN ({placeholders})
-                   AND (attempts = 0 OR last_attempt_at IS NULL
-                        OR datetime(replace(replace(last_attempt_at, 'T', ' '), 'Z', '')) IS NULL
-                        OR datetime('now') >= datetime(replace(replace(last_attempt_at, 'T', ' '), 'Z', ''), '+' || MIN(60, 1 << MIN(attempts, 6)) || ' seconds'))
-                 GROUP BY batch_id ORDER BY MIN(rowid) LIMIT 1"
+        let mut statement = conn
+            .prepare(
+                "SELECT batch_id, MAX(attempts), MAX(last_attempt_at)
+                 FROM sync_queue
+                 WHERE status = 'pending'
+                   AND entity_type NOT IN ('dining_table', 'dining_area', 'stock_adjustment')
+                 GROUP BY batch_id
+                 ORDER BY MIN(rowid)",
             )
-        };
-        let mut statement = conn.prepare(&sql).map_err(|err| err.to_string())?;
-        let batch_id: Option<String> = statement
-            .query_row(rusqlite::params_from_iter(skip.iter()), |row| row.get(0))
-            .map(Some)
-            .or_else(|err| match err {
-                rusqlite::Error::QueryReturnedNoRows => Ok(None),
-                other => Err(other),
-            })
             .map_err(|err| err.to_string())?;
-        let Some(batch_id) = batch_id else {
+        let candidates = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .map_err(|err| err.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| err.to_string())?;
+        drop(statement);
+        let now = crate::sync_retry::now_secs();
+        let Some(batch_id) = candidates.into_iter().find_map(|(batch_id, attempts, last_attempt_at)| {
+            if skip.iter().any(|id| id == &batch_id) {
+                return None;
+            }
+            crate::sync_retry::due(
+                attempts,
+                last_attempt_at.as_deref(),
+                &batch_id,
+                now,
+                force,
+            )
+            .then_some(batch_id)
+        }) else {
             return Ok(None);
         };
         let mut statement = conn
@@ -896,6 +914,10 @@ impl Db {
                         next = *seq;
                         continue;
                     }
+                    if dataset == "floor" && crate::floor_local::pending_edit(tx, id)? {
+                        next = *seq;
+                        continue;
+                    }
                     let table = if dataset == "menu" { "register_menu" } else { "register_floor" };
                     upsert_config(tx, table, id, operation, payload.as_deref(), *seq)?;
                     next = *seq;
@@ -1105,6 +1127,28 @@ impl Db {
         .map_err(|err| err.to_string())
     }
 
+    /// Stored send failures for rows that are still waiting, stopped, or rejected.
+    pub fn waiting_sync_errors(&self) -> Result<Vec<String>, String> {
+        self.read(|conn| {
+            let mut statement = conn
+                .prepare(
+                    "SELECT last_error FROM sync_queue
+                     WHERE status IN ('pending', 'failed', 'needs_attention', 'conflict', 'rejected')
+                       AND last_error IS NOT NULL
+                       AND TRIM(last_error) != ''
+                     GROUP BY last_error
+                     ORDER BY MIN(rowid)",
+                )
+                .map_err(|err| err.to_string())?;
+            let rows = statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+            Ok(rows)
+        })
+    }
+
     pub fn batch_status(&self, batch_id: &str) -> Result<Option<BatchStatus>, String> {
         let conn = self.lock()?;
         conn.query_row(
@@ -1125,6 +1169,18 @@ impl Db {
         .map_err(|err| err.to_string())
     }
 
+    /// Pending rows that already failed eight times stop auto-retrying.
+    pub fn promote_exhausted(&self) -> Result<(), String> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE sync_queue SET status = 'needs_attention'
+             WHERE status IN ('pending', 'failed') AND attempts >= ?1",
+            params![crate::sync_retry::ATTENTION_AFTER],
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(())
+    }
+
     pub fn mark_batch(
         &self,
         batch_id: &str,
@@ -1137,9 +1193,16 @@ impl Db {
             params![status, error, batch_id],
         )
         .map_err(|err| err.to_string())?;
+        if matches!(status, "needs_attention" | "rejected" | "conflict" | "failed") {
+            conn.execute(
+                "UPDATE sync_queue SET attempts = attempts + 1, last_attempt_at = ?1 WHERE batch_id = ?2",
+                params![utc_stamp(), batch_id],
+            )
+            .map_err(|err| err.to_string())?;
+        }
         let outbox = match status {
             "synced" | "awaiting_review" => "synced",
-            "conflict" | "rejected" => "failed",
+            "conflict" | "rejected" | "needs_attention" | "failed" => "failed",
             _ => "",
         };
         if !outbox.is_empty() {
@@ -1364,6 +1427,12 @@ impl Db {
         conn.execute(
             "UPDATE sync_queue SET attempts = attempts + 1, last_error = ?1, last_attempt_at = ?2 WHERE batch_id = ?3",
             params![message, attempted_at, batch_id],
+        )
+        .map_err(|err| err.to_string())?;
+        conn.execute(
+            "UPDATE sync_queue SET status = 'needs_attention'
+             WHERE batch_id = ?1 AND status = 'pending' AND attempts >= ?2",
+            params![batch_id, crate::sync_retry::ATTENTION_AFTER],
         )
         .map_err(|err| err.to_string())?;
         conn.execute(
@@ -1661,31 +1730,43 @@ impl Db {
         self.conn.lock().map_err(|err| err.to_string())
     }
 
-    /// Who is unlocked on this register. The PIN hash and access token stay out of this row.
+    /// Who is unlocked on this register. The PIN hash stays out of this row.
+    /// The access token is stored so a restart can keep calling user-only routes.
     pub fn save_register_session(
         &self,
         user: &CashierProfile,
         mode: &str,
         unlocked_at: i64,
+        access_token: Option<&str>,
     ) -> Result<(), String> {
         let user_json = serde_json::to_string(user).map_err(|err| err.to_string())?;
+        let token = access_token
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
         self.lock()?
             .execute(
-                "INSERT INTO register_session (id, user_json, mode, unlocked_at) VALUES (1, ?1, ?2, ?3)
+                "INSERT INTO register_session (id, user_json, mode, unlocked_at, access_token)
+                 VALUES (1, ?1, ?2, ?3, ?4)
                  ON CONFLICT(id) DO UPDATE SET
                    user_json = excluded.user_json,
                    mode = excluded.mode,
-                   unlocked_at = excluded.unlocked_at",
-                params![user_json, mode, unlocked_at],
+                   unlocked_at = excluded.unlocked_at,
+                   access_token = COALESCE(excluded.access_token, register_session.access_token)",
+                params![user_json, mode, unlocked_at, token],
             )
             .map_err(|err| err.to_string())?;
         Ok(())
     }
 
-    pub fn load_register_session(&self) -> Result<Option<(CashierProfile, String, i64)>, String> {
+    pub fn load_register_session(
+        &self,
+    ) -> Result<Option<(CashierProfile, String, i64, Option<String>)>, String> {
         let conn = self.lock()?;
         let mut statement = conn
-            .prepare("SELECT user_json, mode, unlocked_at FROM register_session WHERE id = 1")
+            .prepare(
+                "SELECT user_json, mode, unlocked_at, access_token FROM register_session WHERE id = 1",
+            )
             .map_err(|err| err.to_string())?;
         let mut rows = statement.query([]).map_err(|err| err.to_string())?;
         let Some(row) = rows.next().map_err(|err| err.to_string())? else {
@@ -1695,7 +1776,11 @@ impl Db {
         let user = serde_json::from_str(&encoded).map_err(|err| err.to_string())?;
         let mode: String = row.get(1).map_err(|err| err.to_string())?;
         let unlocked_at: i64 = row.get(2).map_err(|err| err.to_string())?;
-        Ok(Some((user, mode, unlocked_at)))
+        let access_token: Option<String> = row.get(3).map_err(|err| err.to_string())?;
+        let access_token = access_token
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        Ok(Some((user, mode, unlocked_at, access_token)))
     }
 
     pub fn clear_register_session(&self) -> Result<(), String> {
@@ -1974,7 +2059,8 @@ fn migrate(conn: &Connection) -> Result<(), String> {
             id INTEGER PRIMARY KEY CHECK (id = 1),
             user_json TEXT NOT NULL,
             mode TEXT NOT NULL,
-            unlocked_at INTEGER NOT NULL
+            unlocked_at INTEGER NOT NULL,
+            access_token TEXT
          );
          CREATE TABLE IF NOT EXISTS user_preferences (
             tenant_id TEXT NOT NULL,
@@ -2019,7 +2105,12 @@ fn migrate(conn: &Connection) -> Result<(), String> {
             value TEXT NOT NULL
          );",
     )
-    .map_err(|err| err.to_string())
+    .map_err(|err| err.to_string())?;
+    if !has_column(conn, "register_session", "access_token")? {
+        conn.execute_batch("ALTER TABLE register_session ADD COLUMN access_token TEXT;")
+            .map_err(|err| err.to_string())?;
+    }
+    Ok(())
 }
 
 fn replace_config(
@@ -2558,6 +2649,17 @@ fn merge_product_identity(
 }
 
 fn insert_product(conn: &Connection, product: &ProductRow) -> Result<(), String> {
+    insert_product_row(conn, product)?;
+    crate::stock_local::remember_product(
+        conn,
+        &product.id,
+        &product.name,
+        product.stock_quantity,
+        product.sold_by_weight,
+    )
+}
+
+fn insert_product_row(conn: &Connection, product: &ProductRow) -> Result<(), String> {
     let units = serde_json::to_string(&product.sellable_units).map_err(|err| err.to_string())?;
     let prices = serde_json::to_string(&product.prices).map_err(|err| err.to_string())?;
     let variant =
@@ -2981,6 +3083,135 @@ mod preference_tests {
         assert_eq!(exported.len(), 2);
         assert!(exported[0].3.contains("INV-9"));
         assert_eq!(db.pending_count().unwrap(), 2);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_recent_failure_waits_and_does_not_hide_the_next_batch() {
+        let path = std::env::temp_dir().join(format!(
+            "axiz-backoff-{}-{}.db",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let db = Db::open(&path).expect("database");
+        for (batch, key) in [("batch-stuck", "sale-stuck"), ("batch-next", "sale-next")] {
+            db.enqueue(
+                batch,
+                &[super::QueuedEvent {
+                    id: key.into(),
+                    idempotency_key: key.into(),
+                    entity_type: "sale".into(),
+                    operation: "create".into(),
+                    payload: serde_json::json!({"invoice_number": key}),
+                    occurred_at: "2026-12-26T00:00:00Z".into(),
+                }],
+            )
+            .unwrap();
+        }
+        db.record_failure("batch-stuck", "The server failed. Reference: sync-test.")
+            .unwrap();
+        let next = db.next_pending_except(&[]).unwrap().expect("later batch");
+        assert_eq!(next.0, "batch-next");
+        assert!(db.next_pending_except_force(&[], true).unwrap().is_some());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn eight_transient_failures_stop_auto_retry_and_keep_the_local_row() {
+        let path = std::env::temp_dir().join(format!(
+            "axiz-attention-{}-{}.db",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let db = Db::open(&path).expect("database");
+        db.enqueue(
+            "batch-500",
+            &[super::QueuedEvent {
+                id: "sale-500".into(),
+                idempotency_key: "sale-500".into(),
+                entity_type: "sale".into(),
+                operation: "create".into(),
+                payload: serde_json::json!({"invoice_number": "INV-500"}),
+                occurred_at: "2026-12-26T00:00:00Z".into(),
+            }],
+        )
+        .unwrap();
+        for _ in 0..7 {
+            db.record_failure("batch-500", "The server failed. Reference: sync-500.")
+                .unwrap();
+        }
+        let status: String = db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT status FROM sync_queue WHERE batch_id = 'batch-500'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())
+            })
+            .unwrap();
+        assert_eq!(status, "pending");
+        db.record_failure("batch-500", "The server failed. Reference: sync-500.")
+            .unwrap();
+        let (status, payload): (String, String) = db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT status, payload FROM sync_queue WHERE batch_id = 'batch-500'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(|err| err.to_string())
+            })
+            .unwrap();
+        assert_eq!(status, "needs_attention");
+        assert!(payload.contains("INV-500"));
+        assert!(db.next_pending_except_force(&[], true).unwrap().is_none());
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+#[cfg(test)]
+mod register_session_tests {
+    use super::Db;
+    use crate::auth::CashierProfile;
+
+    fn cashier() -> CashierProfile {
+        CashierProfile {
+            id: "user-1".into(),
+            username: "cashier".into(),
+            full_name: "Cashier".into(),
+            store_id: Some("store-1".into()),
+            role_name: "Manager".into(),
+            permissions: vec!["expenses:manage".into()],
+            max_discount_bps: None,
+            addon_modules: Vec::new(),
+            addon_synced_at: 0,
+            avatar_url: None,
+        }
+    }
+
+    #[test]
+    fn saved_session_restores_the_access_token_and_lock_clears_it() {
+        let path = std::env::temp_dir().join(format!(
+            "axiz-session-{}-{}.db",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let db = Db::open(&path).expect("database");
+        db.save_register_session(&cashier(), "online", 1_700_000_000, Some("tok-live"))
+            .expect("save");
+        let loaded = db.load_register_session().expect("load").expect("row");
+        assert_eq!(loaded.1, "online");
+        assert_eq!(loaded.3.as_deref(), Some("tok-live"));
+        db.save_register_session(&cashier(), "online", 1_700_000_000, None)
+            .expect("keep token");
+        let kept = db.load_register_session().expect("load").expect("row");
+        assert_eq!(kept.3.as_deref(), Some("tok-live"));
+        db.clear_register_session().expect("lock");
+        assert!(db.load_register_session().expect("cleared").is_none());
         let _ = std::fs::remove_file(&path);
     }
 }

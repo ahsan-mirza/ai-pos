@@ -111,18 +111,12 @@ async function localOrder(id: string): Promise<Order | null> {
 export const ordersApi = {
   list: async (storeId: string) => {
     const local = await localOpenOrders(storeId);
-    if (local && local.length > 0) {
-      void call<Order[]>("GET", `/api/v1/orders?store_id=${storeId}&status=OPEN`).catch(() => undefined);
-      return local;
-    }
+    if (local) return local;
     return call<Order[]>("GET", `/api/v1/orders?store_id=${storeId}&status=OPEN`);
   },
   get: async (id: string) => {
     const local = await localOrder(id);
-    if (local) {
-      void call<Order>("GET", `/api/v1/orders/${id}`).catch(() => undefined);
-      return local;
-    }
+    if (local) return local;
     return call<Order>("GET", `/api/v1/orders/${id}`);
   },
   create: (input: OpenOrderInput, id: string = crypto.randomUUID()) =>
@@ -236,19 +230,79 @@ export const ordersApi = {
       into_revision: into.revision,
     }),
   floor: async (storeId: string) => {
-    let floor: Floor;
-    try {
-      floor = await call<Floor>("GET", `/api/v1/dining/floor?store_id=${storeId}`);
-    } catch (error) {
-      if (!(error instanceof OrderRequestError) || !error.offline || !inTauri()) throw error;
+    const { normalizeFloor } = await import("./floorMoney");
+    const paint = async (floor: Floor) => {
+      const normalized = normalizeFloor(floor);
+      if (!inTauri()) return normalized;
+      const { listSessions, occupyAreas } = await import("../checkout/fnb/tableSessions");
+      return normalizeFloor({ ...normalized, areas: occupyAreas(normalized.areas, await listSessions(storeId)) });
+    };
+    if (inTauri()) {
       const core = await import("@tauri-apps/api/core");
-      floor = await core.invoke<Floor>("local_dining_floor");
+      const local = await core.invoke<Floor>("local_dining_floor");
+      return paint(local);
     }
-    if (!inTauri()) return floor;
-    const { listSessions, occupyAreas } = await import("../checkout/fnb/tableSessions");
-    return { ...floor, areas: occupyAreas(floor.areas, await listSessions(storeId)) };
+    return paint(await call<Floor>("GET", `/api/v1/dining/floor?store_id=${storeId}`));
   },
   tickets: (orderId: string) => call<KitchenTicket[]>("GET", `/api/v1/kds/orders/${orderId}/tickets`),
+  saveTable: async (input: {
+    localId?: string | null;
+    areaId: string;
+    label: string;
+    seats: number;
+    shape: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    isActive: boolean;
+    revision?: number | null;
+  }) => {
+    if (!inTauri()) {
+      const body = {
+        area_id: input.areaId,
+        label: input.label,
+        seats: input.seats,
+        shape: input.shape,
+        x: input.x,
+        y: input.y,
+        w: input.w,
+        h: input.h,
+        is_active: input.isActive,
+        revision: input.revision ?? undefined,
+      };
+      if (input.localId) return call<Floor>("PUT", `/api/v1/dining/tables/${input.localId}`, body);
+      return call<Floor>("POST", "/api/v1/dining/tables", body);
+    }
+    const core = await import("@tauri-apps/api/core");
+    const saved = await core.invoke<{ floor: Floor }>("local_floor_save_table", {
+      input: {
+        local_id: input.localId,
+        area_id: input.areaId,
+        label: input.label,
+        seats: input.seats,
+        shape: input.shape,
+        x: input.x,
+        y: input.y,
+        w: input.w,
+        h: input.h,
+        is_active: input.isActive,
+      },
+    });
+    return saved.floor;
+  },
+  deleteTable: async (tableId: string) => {
+    if (!inTauri()) {
+      const response = await fetch(`${env.apiBaseUrl}/api/v1/dining/tables/${tableId}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json", ...previewHeaders() },
+      });
+      if (!response.ok) throw new OrderRequestError(response.status, "rejected", "The table could not be deleted.");
+      return null;
+    }
+    const core = await import("@tauri-apps/api/core");
+    return core.invoke<Floor>("local_floor_delete_table", { tableId });
+  },
 };
 
 export const channelsApi = {

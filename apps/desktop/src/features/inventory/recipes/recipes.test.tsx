@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { RecipeDetail } from "../api";
+import { RecipeConfigurationPanel } from "../menuItems/RecipeConfigurationPanel";
 import { RecipesPageHeader } from "./RecipesPageHeader";
 import { RecipeRowIdentity, RecipeYieldCell } from "./RecipeRow";
 import { RecipeStatusBadge } from "./RecipeStatusBadge";
@@ -146,5 +147,13 @@ describe("recipe building blocks", () => {
     expect(renderToStaticMarkup(<RecipeRowIdentity recipe={burger} />)).toContain("Classic Burger");
     expect(renderToStaticMarkup(<RecipeYieldCell recipe={burger} />)).toContain("1 portion");
     expect(renderToStaticMarkup(<RecipeStatusBadge active />)).toContain("Active");
+  });
+
+  it("shows the ingredient requirement without a till toggle", () => {
+    const html = renderToStaticMarkup(<RecipeConfigurationPanel sellWithoutRecipe />);
+    expect(html).toContain("Prepared item — no recipe consumption");
+    expect(html).toContain("This register cannot change it.");
+    expect(html).not.toContain('role="switch"');
+    expect(html).not.toContain("Sell without recipe / ingredient consumption");
   });
 });

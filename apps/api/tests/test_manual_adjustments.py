@@ -47,6 +47,22 @@ def portal_user(client, admin_headers, username: str, role_id: str, store_id: st
     return bearer(token)
 
 
+def test_a_pos_super_admin_token_can_adjust_register_stock(client) -> None:
+    """A Super Admin POS token has no home store. The register key supplies the branch."""
+    seed(client)
+    pin = client.post(
+        "/api/v1/auth/login-pin",
+        json={"username": "admin", "pin": "2468"},
+        headers={"X-Api-Key": "test-api-key-value"},
+    )
+    assert pin.status_code == 200, pin.text
+    assert pin.json()["scope"] == "pos"
+    headers = {**bearer(pin.json()["access_token"]), "X-Api-Key": "test-api-key-value"}
+    added = adjust(client, headers, adjustment(CABLE, DT, "add", 2, "PHYSICAL_COUNT_AUDIT"))
+    assert added.status_code == 201, added.text
+    assert added.json()["quantity_change"] == 2
+
+
 def test_add_remove_and_set_exact_count_write_reasoned_ledger_rows(client) -> None:
     seed(client)
     headers = admin(client)

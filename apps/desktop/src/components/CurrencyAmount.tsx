@@ -1,4 +1,4 @@
-import { formatMoney } from "@ai-pos/shared-types";
+import { currencyCode, formatMoney } from "@ai-pos/shared-types";
 
 const sizeClass = {
   summary: { code: "text-[0.625rem]", amount: "text-lg" },
@@ -26,8 +26,9 @@ export function CurrencyAmount({
   className?: string;
 }) {
   const absolute = Math.abs(cents);
-  const label = `${sign}${formatMoney(absolute, currency)}`;
-  const parts = moneyParts(absolute, currency);
+  const code = currencyCode(currency) ?? "";
+  const label = `${sign}${formatMoney(absolute, code)}`;
+  const parts = moneyParts(absolute, code);
   const scale = sizeClass[size];
 
   return (

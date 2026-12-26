@@ -14,7 +14,7 @@ export function MovementHistoryDrawer({ row, onClose }: { row: StockRow; onClose
     <Drawer title={`${row.name} movements`} onClose={onClose}>
       {error ? <Banner tone="error">{error}</Banner> : null}
       <ul className="space-y-2 text-sm">
-        {(data ?? []).map((movement) => (
+        {(Array.isArray(data) ? data : []).map((movement) => (
           <li key={movement.id} className="rounded-xl bg-zinc-50 p-2 dark:bg-zinc-900">
             <p className="font-semibold">
               {movement.movement_type} · {movement.quantity}

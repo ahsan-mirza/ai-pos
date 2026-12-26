@@ -15,7 +15,6 @@ import {
   conflictCount,
   connectivityStatus,
   exportRegisterDiagnostics,
-  flushSync,
   inTauri,
   pendingCount,
   probePrinter,
@@ -30,7 +29,7 @@ import { PrinterSettingsModal } from "../printing/PrinterSettingsModal";
 import { ReceiptHardwareCard } from "../printing/ReceiptHardwareCard";
 import { sampleReceipt } from "../printing/saleReceipt";
 import { SyncCenterModal } from "../sync/SyncCenterModal";
-import { linkSnapshot, subscribeLink } from "../sync/autoReconnect";
+import { linkSnapshot, requestRegisterSync, subscribeLink, syncReportSnapshot } from "../sync/autoReconnect";
 import { endpointKind, OFFLINE_NOTICE } from "../sync/connectivity";
 import { ScaleSettingsCard } from "./ScaleSettingsCard";
 import {
@@ -200,7 +199,8 @@ export function ConnectivityOfflinePanel({
     setSyncBusy(true);
     setSyncNotice(null);
     try {
-      const report = await flushSync();
+      await requestRegisterSync({ force: true });
+      const report = syncReportSnapshot();
       setLastFlushAt(Date.now());
       setSyncNotice(report.message || `Applied ${report.applied}. Pending ${report.pending}.`);
       await refreshQueues();
@@ -266,7 +266,7 @@ export function ConnectivityOfflinePanel({
                     {rejected + conflicts > 0 ? "Needs attention" : pending > 0 ? `${pending} pending` : "Clear"}
                   </RegisterSettingsStatus>
                 }
-                detail={`Pending ${pending} · Rejected ${rejected} · Conflicts ${conflicts}`}
+                detail={`Pending ${pending} · Needs attention ${rejected} · Conflicts ${conflicts}`}
                 actionLabel="Open Synchronization"
                 onOpen={() => chooseTab("sync")}
               />
@@ -458,7 +458,7 @@ export function ConnectivityOfflinePanel({
             />
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <RegisterSettingsMetric label="Pending" value={pending} tone={pending > 0 ? "warn" : "ok"} />
-              <RegisterSettingsMetric label="Rejected" value={rejected} tone={rejected > 0 ? "danger" : "neutral"} />
+              <RegisterSettingsMetric label="Needs attention" value={rejected} tone={rejected > 0 ? "danger" : "neutral"} />
               <RegisterSettingsMetric label="Conflicts" value={conflicts} tone={conflicts > 0 ? "danger" : "neutral"} />
               <RegisterSettingsMetric label="Last upload" value={formatRegisterWhen(lastFlushAt ? lastFlushAt / 1000 : null)} />
             </div>

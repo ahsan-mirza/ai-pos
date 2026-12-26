@@ -264,13 +264,19 @@ class TableConflictDecision(ApiModel):
 
 
 class DiningAreaIn(ApiModel):
+    # A register mints the id so an area created offline keeps the same id after sync.
+    id: UUID | None = None
     store_id: UUID
     name: str = Field(min_length=1, max_length=60)
     position: int = Field(default=0, ge=0, le=1000)
     is_active: bool = True
+    # Required on update. A create leaves it empty and the server starts at 1.
+    revision: int | None = Field(default=None, ge=1)
 
 
 class DiningTableIn(ApiModel):
+    # A register mints the id so a table created offline keeps the same id after sync.
+    id: UUID | None = None
     area_id: UUID
     label: str = Field(min_length=1, max_length=16)
     seats: int = Field(default=4, ge=1, le=50)
@@ -280,10 +286,13 @@ class DiningTableIn(ApiModel):
     w: int = Field(default=2, ge=1, le=20)
     h: int = Field(default=2, ge=1, le=20)
     is_active: bool = True
+    # Required on update. A create leaves it empty and the server starts at 1.
+    revision: int | None = Field(default=None, ge=1)
 
 
 class DiningTableOut(DiningTableIn):
     id: UUID
+    revision: int = 1
     # Live state from the open orders seated at it.
     status: TableStatus = "free"
     order_id: UUID | None = None
@@ -302,6 +311,7 @@ class DiningTableOut(DiningTableIn):
 
 class DiningAreaOut(DiningAreaIn):
     id: UUID
+    revision: int = 1
     tables: list[DiningTableOut]
 
 

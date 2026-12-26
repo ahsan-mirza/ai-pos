@@ -106,7 +106,7 @@ function ProductSelect({
   return (
     <select className={control} aria-label="Product" value={value} onChange={(event) => onChange(event.target.value)} required>
       <option value="">Product</option>
-      {(data ?? []).map((product) => (
+      {(Array.isArray(data) ? data : []).map((product) => (
         <option key={product.id} value={product.id}>{product.sku} · {product.name}</option>
       ))}
     </select>
@@ -139,6 +139,10 @@ export function ProductsPanel(access: WorkspaceAccess) {
   const loadStoreId = access.catalogAdmin ? branchId || access.storeId : access.storeId;
   const load = useCallback(async () => {
     try {
+      if (inTauri() && !access.pharmacy) {
+        const local = localMenuRows(await cachedProducts(), debounced);
+        if (local.length > 0) return local;
+      }
       if (access.pharmacy) return await inventoryApi.pharmacyProducts(debounced);
       if (debounced.trim()) {
         const hits = await inventoryApi.searchProducts(debounced.trim(), loadStoreId);
@@ -152,7 +156,7 @@ export function ProductsPanel(access: WorkspaceAccess) {
   }, [access.pharmacy, debounced, loadStoreId]);
   const { data, error, loading, reload } = useResource(load, true);
 
-  const rows = data ?? [];
+  const rows = Array.isArray(data) ? data : [];
   const metrics = useMemo(() => menuItemMetrics(rows), [rows]);
   const categories = useMemo(
     () =>
@@ -447,7 +451,7 @@ export function PricingPanel(access: WorkspaceAccess) {
   }, [canSeeCost, currency, debounced, loadStoreId]);
   const { data, error, loading, reload } = useResource(load, access.online);
 
-  const rows = data?.rows ?? [];
+  const rows = Array.isArray(data?.rows) ? data.rows : [];
   const moneyCurrency = data?.currency || currency;
   const metrics = useMemo(() => pricingMetrics(rows, changes), [changes, rows]);
   const categories = useMemo(
@@ -725,6 +729,7 @@ export function CountsPanel(access: WorkspaceAccess) {
           Start stock count
         </PrimaryButton>
       ) : null}
+      {!access.online ? <Banner tone="info">A formal stock count needs a connection. A simple count can be saved from Adjust stock.</Banner> : null}
       {error ? <Banner tone="error">{error}</Banner> : null}
       {message ? <Banner tone="info">{message}</Banner> : null}
       <Table headers={["Count", "Store", "Status", ""]}>

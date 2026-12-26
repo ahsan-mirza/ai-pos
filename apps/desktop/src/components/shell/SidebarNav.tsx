@@ -29,7 +29,8 @@ import { ShiftModal } from "../../features/shifts/ShiftModal";
 import { SyncCenterModal } from "../../features/sync/SyncCenterModal";
 import { ClockModal } from "../../features/timeclock/ClockModal";
 import { useCapabilities } from "../../lib/capabilities";
-import { inTauri, rejectedCount } from "../../lib/tauri";
+import { inTauri } from "../../lib/tauri";
+import { subscribeSyncActivity } from "../../lib/syncActivity";
 import { useRegisterLayout } from "../RegisterLayout";
 import { registerPageLabel, registerPageTarget } from "../../features/laundry/laundryNav";
 import { visibleStations } from "../../features/laundry/productionAccess";
@@ -140,11 +141,8 @@ export function SidebarNav({ busy, onNavigate, onLock }: SidebarNavProps) {
 
   useEffect(() => {
     if (!desktop) return;
-    const poll = () => void rejectedCount().then(setRejected).catch(() => undefined);
-    poll();
-    const timer = window.setInterval(poll, 15_000);
-    return () => window.clearInterval(timer);
-  }, [desktop, tool]);
+    return subscribeSyncActivity((snapshot) => setRejected(snapshot.failed ?? 0));
+  }, [desktop]);
 
   const toolAvailable = (item: (typeof allTools)[number]) =>
     (!item.desktopOnly || desktop) &&

@@ -405,7 +405,7 @@ def test_an_offline_order_cannot_replace_the_seated_party(client) -> None:
         },
     )
     assert pushed.status_code == 200, pushed.text
-    assert pushed.json()["results"][0]["status"] == "awaiting_review"
+    assert pushed.json()["results"][0]["status"] == "applied"
     order = client.get(f"/api/v1/orders/{seated['order_id']}", headers=device())
     assert order.json()["customer_id"] == customer["id"]
     assert order.json()["status"] == "OPEN"

@@ -7,6 +7,7 @@ import { useLocale } from "@ai-pos/ui";
 import { useSubscriptionLocked } from "../../lib/capabilities";
 import { useRegisterLayout } from "../RegisterLayout";
 import { POSAlertBanner } from "../POSAlertBanner";
+import { useRegisterConnection } from "../../features/sync/registerConnection";
 import { HeaderBar } from "./HeaderBar";
 import type { SyncState } from "./syncState";
 import { KeyboardStatusBar } from "./KeyboardStatusBar";
@@ -105,10 +106,32 @@ interface PageFrameProps {
   children: ReactNode;
 }
 
+/** Soft, dismissible queue notice. It does not block checkout, expenses, or tables. */
+export function QueueNoticeBanner({ notice }: { notice: string | null }) {
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  if (!notice || dismissed === notice) return null;
+  return (
+    <p
+      role="status"
+      className="flex items-center gap-3 bg-amber-50 px-4 py-2 text-sm text-amber-950 dark:bg-amber-500/10 dark:text-amber-100"
+    >
+      <span className="min-w-0 flex-1">{notice}</span>
+      <button
+        type="button"
+        className="shrink-0 text-sm font-medium underline-offset-2 hover:underline"
+        onClick={() => setDismissed(notice)}
+      >
+        Dismiss
+      </button>
+    </p>
+  );
+}
+
 /** Header spans the workspace; the scrolling canvas and the right drawer sit on the row beneath it. */
 export function PageFrame({ title, sync, actions, leading, drawer, footer, children }: PageFrameProps) {
   const locked = useSubscriptionLocked();
   const { t } = useLocale();
+  const connection = useRegisterConnection();
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
       <HeaderBar title={title} sync={sync} actions={actions} leading={leading} />
@@ -117,6 +140,7 @@ export function PageFrame({ title, sync, actions, leading, drawer, footer, child
           {t("New sales and returns stay closed until the subscription is verified.")}
         </p>
       ) : null}
+      <QueueNoticeBanner notice={connection.queueNotice} />
       <POSAlertBanner />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">

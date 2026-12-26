@@ -240,6 +240,25 @@ pub fn cached_currency(db: &Db) -> Result<Option<String>, String> {
     Ok(cached(db)?.map(|(currency, _, _, _)| currency))
 }
 
+/// Cached settings snapshot. Does not call the API.
+pub fn cached_snapshot(db: &Db) -> Result<CurrencySnapshot, String> {
+    let cached = cached(db)?;
+    let tax = parse(cached.as_ref().and_then(|(_, raw, _, _)| raw.as_deref()));
+    let profile = parse(cached.as_ref().and_then(|(_, _, raw, _)| raw.as_deref()));
+    let receipt = overlay_receipt_language(
+        parse(cached.as_ref().and_then(|(_, _, _, raw)| raw.as_deref())),
+        pending_receipt_language(db)?.as_deref(),
+    );
+    Ok(CurrencySnapshot {
+        source: if cached.is_some() { "cache" } else { "seed" },
+        currency: cached.map(|(currency, _, _, _)| currency),
+        tax,
+        profile,
+        receipt,
+        message: None,
+    })
+}
+
 fn cached(db: &Db) -> Result<Option<CachedRow>, String> {
     db.read(|conn| {
         conn.query_row(

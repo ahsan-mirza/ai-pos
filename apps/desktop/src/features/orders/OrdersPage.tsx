@@ -30,7 +30,8 @@ import { useCapabilities } from "../../lib/capabilities";
 import type { CashierSession } from "../auth/session";
 import { loadCatalog, mergeCatalog, openingCatalog, useCatalogUpdates } from "../checkout/catalog";
 import { activeStore, useBusinessCurrency } from "../checkout/currency";
-import { combosFor, groupsFor, refreshMenu, useMenu } from "../checkout/menu";
+import { useRegisterConnection } from "../sync/registerConnection";
+import { combosFor, groupsFor, loadCachedMenu, useMenu } from "../checkout/menu";
 import { ComboBuilderModal } from "../checkout/ComboBuilderModal";
 import { ModifierPickerModal } from "../checkout/ModifierPickerModal";
 import { PriceOptionModal } from "../checkout/PriceOptionModal";
@@ -41,6 +42,7 @@ import { printKitchenTickets } from "./kitchenPrint";
 import { SplitChecksModal } from "./SplitChecksModal";
 import { IncomingDeliveries } from "./IncomingDeliveries";
 import { TableConflictPanel } from "./TableConflictPanel";
+import { draftFrom, emptyDraft, FloorManageBar, type TableDraft } from "./FloorManageBar";
 import { OrderRequestError, channelsApi, ordersApi, queueOfflineOrder, queueOrderVoid } from "./ordersClient";
 import { clearTableSessions } from "../checkout/fnb/tableSessions";
 import { presentOrderLines, type PresentedLine } from "./tableQuantity";
@@ -58,7 +60,7 @@ import { TableStatusLegend } from "./TableStatusLegend";
 import { UnassignedOrderCard } from "./UnassignedOrderCard";
 import { UnassignedOrdersSection } from "./UnassignedOrdersSection";
 
-const POLL_MS = 3000;
+const POLL_MS = 30_000;
 
 function itemStatus(item: OrderItem): string {
   if (item.voided_at) return "Cancelled";
@@ -251,7 +253,9 @@ export function OrdersPage({ session }: { session: CashierSession }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [floor, setFloor] = useState<Floor | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const connection = useRegisterConnection();
   const [offline, setOffline] = useState(false);
+  const registerOffline = offline && connection.offline;
   const [notice, setNotice] = useState<string | null>(null);
   const [products, setProducts] = useState<ProductUpsert[]>(() => openingCatalog().products);
   const [query, setQuery] = useState("");
@@ -271,6 +275,8 @@ export function OrdersPage({ session }: { session: CashierSession }) {
   const [busy, setBusy] = useState(false);
   useDrawerHold(busy);
   const [seating, setSeating] = useState<DiningTable | null>(null);
+  const [managing, setManaging] = useState(false);
+  const [tableDraft, setTableDraft] = useState<TableDraft | null>(null);
   const [adding, setAdding] = useState(false);
   const [riders, setRiders] = useState<RegisterStaff[]>([]);
   const [riderId, setRiderId] = useState("");
@@ -289,6 +295,10 @@ export function OrdersPage({ session }: { session: CashierSession }) {
       else setNotice(caught instanceof Error ? caught.message : String(caught));
     }
   }, [storeId, tablesOn]);
+
+  useEffect(() => {
+    if (!connection.offline) setOffline(false);
+  }, [connection.offline]);
 
   useEffect(() => {
     void refresh();
@@ -345,7 +355,11 @@ export function OrdersPage({ session }: { session: CashierSession }) {
 
   useEffect(() => {
     refreshCatalog();
-    if (capabilities.enabled.has(Capability.MenuModifiers)) void refreshMenu();
+    if (!capabilities.enabled.has(Capability.MenuModifiers)) return;
+    void loadCachedMenu();
+    const again = () => void loadCachedMenu();
+    window.addEventListener("pos-catalogue-sync", again);
+    return () => window.removeEventListener("pos-catalogue-sync", again);
   }, [capabilities.enabled, refreshCatalog]);
 
   useEffect(() => {
@@ -578,7 +592,7 @@ export function OrdersPage({ session }: { session: CashierSession }) {
       unit_price_cents: (line.priceOption?.price_cents ?? line.product.price_cents) + modifierDelta(line.modifiers) + comboDelta(line.components),
       modifiers: line.modifiers,
       ...(line.priceOption ? { price_option_id: line.priceOption.id } : {}),
-      ...(line.product.sell_without_recipe ? { skip_recipe: true } : {}),
+      skip_recipe: line.product.sell_without_recipe === true,
       ...(line.components.length ? { components: line.components } : {}),
       seat: line.seat,
       ...(line.note.trim() ? { note: line.note.trim() } : {}),
@@ -663,7 +677,7 @@ export function OrdersPage({ session }: { session: CashierSession }) {
   return (
     <PageFrame
       title="Orders & Tables"
-      sync={{ tone: offline ? "offline" : "live", label: offline ? "Offline" : "Live", title: offline ? "Orders sync when the connection returns." : "Shared with every register." }}
+      sync={{ tone: registerOffline ? "offline" : "live", label: registerOffline ? "Offline" : "Live", title: registerOffline ? "Orders sync when the connection returns." : "Shared with every register." }}
       actions={
         !tablesOn ? (
           <div className="flex gap-2">
@@ -1030,8 +1044,62 @@ export function OrdersPage({ session }: { session: CashierSession }) {
     >
       <div className="space-y-4 p-5">
         <OrdersTablesHeader
-          actions={!tablesOn ? undefined : <TableStatusLegend />}
+          actions={!tablesOn ? undefined : (
+            <>
+              <button
+                type="button"
+                className={`${ui.secondaryAction} h-10 px-3`}
+                onClick={() => {
+                  setManaging((open) => !open);
+                  setTableDraft(floor ? emptyDraft(floor.areas) : emptyDraft([]));
+                }}
+              >
+                {managing ? "Close floor editor" : "Manage tables"}
+              </button>
+              <TableStatusLegend />
+            </>
+          )}
         />
+        {tablesOn && managing && tableDraft ? (
+          <FloorManageBar
+            areas={floor?.areas ?? []}
+            draft={tableDraft}
+            busy={busy}
+            onDraft={setTableDraft}
+            onClose={() => {
+              setManaging(false);
+              setTableDraft(null);
+            }}
+            onSave={() => {
+              const label = tableDraft.label;
+              setBusy(true);
+              void ordersApi
+                .saveTable(tableDraft)
+                .then(async () => {
+                  await refresh();
+                  setTableDraft(emptyDraft(floor?.areas ?? []));
+                  setNotice(`${label} saved on this register.`);
+                })
+                .catch((caught: unknown) => setNotice(caught instanceof Error ? caught.message : String(caught)))
+                .finally(() => setBusy(false));
+            }}
+            onDelete={() => {
+              if (!tableDraft.localId) return;
+              const id = tableDraft.localId;
+              const label = tableDraft.label;
+              setBusy(true);
+              void ordersApi
+                .deleteTable(id)
+                .then(async () => {
+                  await refresh();
+                  setTableDraft(emptyDraft(floor?.areas ?? []));
+                  setNotice(`${label} deleted on this register.`);
+                })
+                .catch((caught: unknown) => setNotice(caught instanceof Error ? caught.message : String(caught)))
+                .finally(() => setBusy(false));
+            }}
+          />
+        ) : null}
         {notice ? (
           <p role="status" className="rounded-2xl bg-zinc-100 px-4 py-2.5 text-sm dark:bg-white/[0.06]">
             {notice}
@@ -1066,7 +1134,7 @@ export function OrdersPage({ session }: { session: CashierSession }) {
         ) : null}
         {tablesOn && floor ? (
           <section aria-label="Floor plan">
-            {floor.areas.length === 0 ? <p className="mb-2 text-sm text-zinc-500">No dining areas yet. Add them in the portal under Inventory › Floor plan.</p> : null}
+            {floor.areas.length === 0 ? <p className="mb-2 text-sm text-zinc-500">No dining areas yet. Add a table here, or set up the floor in Business Pro.</p> : null}
             <FloorBoard
               sections={floor.areas.map((item) => ({ id: item.id, name: item.name }))}
               items={floorCards}
@@ -1093,6 +1161,10 @@ export function OrdersPage({ session }: { session: CashierSession }) {
                   selected={Boolean(selectedId && card.table.order_id === selectedId)}
                   disabled={busy}
                   onClick={() => {
+                    if (managing) {
+                      setTableDraft(draftFrom(card.table));
+                      return;
+                    }
                     if (!card.active) return;
                     const order = card.order;
                     if (moving) {

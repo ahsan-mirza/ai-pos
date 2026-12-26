@@ -138,6 +138,8 @@ export interface DiningTable {
   w: number;
   h: number;
   is_active: boolean;
+  /** Layout revision. Updates must send the value they last read. */
+  revision?: number;
   status: TableStatus;
   order_id: string | null;
   order_number: number | null;
@@ -161,6 +163,8 @@ export interface DiningArea {
   name: string;
   position: number;
   is_active: boolean;
+  /** Layout revision. Updates must send the value they last read. */
+  revision?: number;
   tables: DiningTable[];
 }
 

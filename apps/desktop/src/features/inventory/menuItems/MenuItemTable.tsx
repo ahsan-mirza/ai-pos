@@ -120,7 +120,7 @@ export function MenuItemTable({
         className: "hidden md:table-cell",
         cell: (product) =>
           product.unit_cost_cents != null ? (
-            <span className="tabular-nums">{formatMoney(product.unit_cost_cents, product.currency ?? currency)}</span>
+            <span className="tabular-nums">{formatMoney(product.unit_cost_cents, product.currency || currency)}</span>
           ) : (
             "—"
           ),

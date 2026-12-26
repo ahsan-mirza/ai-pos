@@ -22,4 +22,19 @@ describe("checkout financial snapshot", () => {
     expect(item.tax_cents).toBe(75);
     expect(item.line_total_cents).toBe(1575);
   });
+
+  it("sends skip_recipe when the menu item is prepared", () => {
+    const line = {
+      product: { id: "dish", tax_category: "STANDARD", price_includes_tax: false, sell_without_recipe: true },
+      quantity: 1,
+      unitPriceCents: 1500,
+      unitType: "PIECE",
+      serialValue: null,
+      serialKind: null,
+      listPriceCents: 1500,
+      override: null,
+    } as CartLine;
+    const [item] = saleItems([line], { enforced: true, prices_include_vat: false, standard_rate_bps: 500 });
+    expect(item?.skip_recipe).toBe(true);
+  });
 });

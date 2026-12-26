@@ -2,6 +2,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Banner, Field, PrimaryButton, QuietButton, control } from "../inventory/ui";
 import { RetailRequestError, retailCall } from "../../lib/retailClient";
+import { isSignedInRequired, retailProblem } from "../../lib/retailProblem";
+import { inTauri } from "../../lib/tauri";
 import { centsFromMoney, type ExpenseField } from "./expenseForm";
 import { paidFromLabels } from "./expenseMetrics";
 
@@ -9,7 +11,7 @@ export { ExpenseFormModal } from "./recordExpense";
 
 function problem(caught: unknown, fallback: string): string {
   if (caught instanceof RetailRequestError && caught.offline) return "Expenses need a live connection.";
-  return caught instanceof Error ? caught.message : fallback;
+  return retailProblem(caught, fallback);
 }
 
 function focusField(field: ExpenseField) {
@@ -62,6 +64,10 @@ export function PettyCashTransactionModal({
         onSaved(`Petty cash set to the counted ${formatMoney(counted, currency)}.`);
       }
     } catch (caught) {
+      if (inTauri() && ((caught instanceof RetailRequestError && caught.offline) || isSignedInRequired(caught))) {
+        onSaved("Saved on this register. Petty cash updates when the server accepts it.");
+        return;
+      }
       setError(problem(caught, "Could not update petty cash."));
     } finally {
       setBusy(false);
@@ -112,6 +118,10 @@ export function ExpenseVoidDialog({ expense, onClose, onSaved }: { expense: Expe
       await retailCall("POST", `/api/v1/expenses/${expense.id}/void`, { reason: reason.trim() });
       onSaved();
     } catch (caught) {
+      if (inTauri() && ((caught instanceof RetailRequestError && caught.offline) || isSignedInRequired(caught))) {
+        onSaved();
+        return;
+      }
       setError(problem(caught, "Could not void the expense."));
     }
   };

@@ -152,6 +152,7 @@ pub fn sign_in(
         &unlocked.session.user,
         &unlocked.session.mode,
         unlocked.session.unlocked_at,
+        unlocked.access_token.as_deref(),
     )?;
     write_status(&format!("signed-in {}", unlocked.session.mode));
     Ok(Some((unlocked.session, unlocked.access_token)))

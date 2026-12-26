@@ -6,6 +6,7 @@ import type { CashierSession } from "../lib/tauri";
 import { RegisterLayoutProvider } from "./RegisterLayout";
 import { RegisterErrorBoundary, RegisterFailure } from "./RegisterErrorBoundary";
 import { ShellContext, type ShellValue } from "./shell/ShellContext";
+import { ScreenModeProvider } from "./shell/ScreenToggle";
 
 function session(): CashierSession {
   return {
@@ -54,11 +55,13 @@ describe("register screen recovery", () => {
       onSession: () => undefined,
     };
     const html = renderToStaticMarkup(
-      <RegisterLayoutProvider>
-        <ShellContext.Provider value={shell}>
-          <LaundryWorkspace session={session()} />
-        </ShellContext.Provider>
-      </RegisterLayoutProvider>,
+      <ScreenModeProvider>
+        <RegisterLayoutProvider>
+          <ShellContext.Provider value={shell}>
+            <LaundryWorkspace session={session()} />
+          </ShellContext.Provider>
+        </RegisterLayoutProvider>
+      </ScreenModeProvider>,
     );
     expect(html).toContain("data-laundry-scroll");
     expect(html).toContain(">Orders<");

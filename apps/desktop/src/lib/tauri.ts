@@ -16,6 +16,23 @@ import type {
   SyncEvent,
 } from "@ai-pos/shared-types";
 import { env } from "../config/env";
+import { shareInflight } from "./inflight";
+
+const inflight = {
+  flush: { current: null as Promise<SyncReport> | null },
+  flushForce: { current: null as Promise<SyncReport> | null },
+  connectivity: { current: null as Promise<ConnectivityStatus> | null },
+  currency: { current: null as Promise<CurrencySnapshot> | null },
+  products: { current: null as Promise<CatalogSnapshot> | null },
+  bills: { current: null as Promise<number> | null },
+  expenses: { current: null as Promise<{ uploaded: number; pending: number; failed: number; message: string }> | null },
+};
+
+export const QUEUE_CHANGED_EVENT = "pos-queue-changed";
+
+function noteQueueChanged(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(QUEUE_CHANGED_EVENT));
+}
 
 export interface SyncReport {
   pending: number;
@@ -27,7 +44,7 @@ export interface SyncReport {
 }
 
 export interface BatchStatus {
-  status: "pending" | "synced" | "rejected";
+  status: "pending" | "synced" | "rejected" | "needs_attention" | "failed" | "conflict" | "discarded";
   error: string | null;
 }
 
@@ -484,14 +501,16 @@ export function checkBranchesViaShell(params: { productId?: string; serial?: str
 
 export function enqueueBatch(batchId: string, events: SyncEvent[]): Promise<void> {
   const queued = events.map((event) => ({ id: crypto.randomUUID(), ...event }));
-  return invoke("enqueue_events", { batchId, events: queued });
+  return invoke("enqueue_events", { batchId, events: queued }).then(() => {
+    noteQueueChanged();
+  });
 }
 
 export function batchStatus(batchId: string): Promise<BatchStatus | null> {
   return invoke<BatchStatus | null>("batch_status", { batchId });
 }
 
-export function flushSync(): Promise<SyncReport> {
+export function flushSync(force = false): Promise<SyncReport> {
   if (!inTauri()) {
     return Promise.resolve({
       pending: 0,
@@ -500,7 +519,13 @@ export function flushSync(): Promise<SyncReport> {
       message: "Sync runs on the desktop register shell.",
     });
   }
-  return invoke<SyncReport>("flush_sync");
+  const slot = force ? inflight.flushForce : inflight.flush;
+  return shareInflight(slot, () =>
+    invoke<SyncReport>("flush_sync", { force }).then((report) => {
+      noteQueueChanged();
+      return report;
+    }),
+  );
 }
 
 export interface LocalBillKpis {
@@ -516,7 +541,7 @@ export function localBillArchive<T>(from: string, to: string, query = ""): Promi
 }
 
 export function pullLocalBills(): Promise<number> {
-  return invoke<number>("pull_local_bills");
+  return shareInflight(inflight.bills, () => invoke<number>("pull_local_bills"));
 }
 
 export function rememberLocalBills(bills: readonly unknown[]): Promise<number> {
@@ -528,7 +553,7 @@ export function pendingCount(): Promise<number> {
 }
 
 export function refreshProducts(): Promise<CatalogSnapshot> {
-  return invoke<CatalogSnapshot>("refresh_products");
+  return shareInflight(inflight.products, () => invoke<CatalogSnapshot>("refresh_products"));
 }
 
 /** Products already stored on this till. Does not call the API. */
@@ -759,7 +784,7 @@ export interface ConnectivityStatus {
 }
 
 export function connectivityStatus(): Promise<ConnectivityStatus> {
-  return invoke<ConnectivityStatus>("connectivity_status");
+  return shareInflight(inflight.connectivity, () => invoke<ConnectivityStatus>("connectivity_status"));
 }
 
 export interface StorageStats {
@@ -815,7 +840,7 @@ export function rememberPettyBalance(storeId: string, balanceCents: number): Pro
 }
 
 export function flushLocalExpenses(): Promise<{ uploaded: number; pending: number; failed: number; message: string }> {
-  return invoke("flush_local_expenses");
+  return shareInflight(inflight.expenses, () => invoke("flush_local_expenses"));
 }
 
 export function savePrinterSettings(settings: PrinterSettings): Promise<PrinterSettings> {
@@ -992,7 +1017,7 @@ export function closeShift(input: {
 
 export interface QueuedBatch {
   batch_id: string;
-  status: "pending" | "synced" | "rejected" | "discarded";
+  status: "pending" | "synced" | "rejected" | "needs_attention" | "failed" | "conflict" | "discarded";
   entity_types: string[];
   event_count: number;
   attempts: number;
@@ -1002,9 +1027,17 @@ export interface QueuedBatch {
   summary: string;
 }
 
-export function listBatches(status: QueuedBatch["status"] | null, limit = 50): Promise<QueuedBatch[]> {
+export function listBatches(status: QueuedBatch["status"] | "attention" | null, limit = 50): Promise<QueuedBatch[]> {
   if (!inTauri()) return Promise.resolve([]);
   return invoke<QueuedBatch[]>("list_batches", { status, limit });
+}
+
+export function requeueStopped(): Promise<number> {
+  if (!inTauri()) return Promise.resolve(0);
+  return invoke<number>("requeue_stopped").then((count) => {
+    noteQueueChanged();
+    return count;
+  });
 }
 
 export function resolveBatch(batchId: string, action: "retry" | "discard"): Promise<void> {
@@ -1023,7 +1056,27 @@ export function conflictCount(): Promise<number> {
 }
 
 export function fetchBusinessCurrency(): Promise<CurrencySnapshot> {
-  return invoke<CurrencySnapshot>("business_currency");
+  return shareInflight(inflight.currency, () => invoke<CurrencySnapshot>("business_currency"));
+}
+
+/** Cached settings already stored on this till. Does not call the API. */
+export function fetchCachedBusinessCurrency(): Promise<CurrencySnapshot> {
+  if (!inTauri()) {
+    return Promise.resolve({
+      currency: null,
+      tax: null,
+      profile: null,
+      receipt: null,
+      source: "seed",
+      message: null,
+    });
+  }
+  return invoke<CurrencySnapshot>("cached_business_currency");
+}
+
+export function cachedMenu(): Promise<unknown> {
+  if (!inTauri()) return Promise.resolve({ groups: [], products: {} });
+  return invoke("cached_menu");
 }
 
 export function saveReceiptLanguage(language: ReceiptLanguage): Promise<void> {

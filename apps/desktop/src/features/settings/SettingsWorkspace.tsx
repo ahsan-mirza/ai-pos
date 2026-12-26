@@ -10,10 +10,12 @@ import { useCallback, useEffect, useState } from "react";
 import { useShell } from "../../components/shell/ShellContext";
 import { terminal } from "../../config/terminal";
 import { getBusinessSettings } from "../../lib/api";
-import { fetchBusinessCurrency, inTauri, refreshRegisterPermissions } from "../../lib/tauri";
+import { fetchCachedBusinessCurrency, inTauri, refreshRegisterPermissions } from "../../lib/tauri";
+import { CATALOGUE_SYNC_EVENT } from "../checkout/catalog";
 import { refreshBrowserPermissions } from "../auth/session";
 import { useCapabilities } from "../../lib/capabilities";
 import { activeStore, useBusinessSettingsMeta } from "../checkout/currency";
+import { useRegisterConnection } from "../sync/registerConnection";
 import { AppearancePanel } from "./AppearancePanel";
 import { BusinessProfilePage } from "./BusinessProfilePage";
 import { CurrencyPanel } from "./CurrencyPanel";
@@ -56,6 +58,8 @@ function blank(value: string | null | undefined, empty = "Not set"): string {
 
 export function SettingsWorkspace() {
   const { session, registerStatus, onSession } = useShell();
+  const connection = useRegisterConnection();
+  const settingsOffline = connection.offline;
   const { profile, enabled, foodAndBeverage } = useCapabilities();
   const staff = canManageStaff(session.user.role_name, session.user.permissions);
   const reports = session.user.permissions.includes(Permission.PortalReportsRead);
@@ -96,7 +100,7 @@ export function SettingsWorkspace() {
   }, []);
 
   useEffect(() => {
-    if (active !== "connectivity" || session.mode === "offline") return;
+    if (active !== "connectivity" || settingsOffline) return;
     let cancelled = false;
     const apply = (permissions: string[]) => {
       if (cancelled) return;
@@ -113,17 +117,16 @@ export function SettingsWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [active, onSession, session]);
+  }, [active, onSession, session, settingsOffline]);
 
   const loadSettings = useCallback(() => {
-    if (session.mode === "offline") {
-      setLoadError("This register is offline. Showing the last settings it stored.");
-      return;
-    }
     if (inTauri()) {
-      void fetchBusinessCurrency()
+      void fetchCachedBusinessCurrency()
         .then((snapshot) => {
-          if (!snapshot.currency || !isSupportedCurrency(snapshot.currency)) return;
+          if (!snapshot.currency || !isSupportedCurrency(snapshot.currency)) {
+            if (settingsOffline) setLoadError("This register is offline. Showing the last settings it stored.");
+            return;
+          }
           const tax = snapshot.tax;
           const profileSnapshot = snapshot.profile;
           applyLoaded({
@@ -151,10 +154,15 @@ export function SettingsWorkspace() {
               ? ({ ...profileSnapshot.module_settings } as BusinessSettings["module_settings"])
               : undefined,
           });
+          if (settingsOffline) setLoadError("This register is offline. Showing the last settings it stored.");
         })
         .catch((caught: unknown) => {
           setLoadError(caught instanceof Error ? caught.message : "Business settings could not be loaded.");
         });
+      return;
+    }
+    if (settingsOffline) {
+      setLoadError("This register is offline. Showing the last settings it stored.");
       return;
     }
     void getBusinessSettings()
@@ -162,7 +170,7 @@ export function SettingsWorkspace() {
       .catch((caught: unknown) => {
         setLoadError(caught instanceof Error ? caught.message : "Business settings could not be loaded.");
       });
-  }, [applyLoaded, session.mode]);
+  }, [applyLoaded, settingsOffline]);
 
   useEffect(() => {
     const sync = () => {
@@ -182,8 +190,9 @@ export function SettingsWorkspace() {
 
   useEffect(() => {
     loadSettings();
-    const timer = window.setInterval(loadSettings, 20_000);
-    return () => window.clearInterval(timer);
+    const again = () => loadSettings();
+    window.addEventListener(CATALOGUE_SYNC_EVENT, again);
+    return () => window.removeEventListener(CATALOGUE_SYNC_EVENT, again);
   }, [loadSettings]);
 
   useEffect(() => {
@@ -361,7 +370,7 @@ export function SettingsWorkspace() {
             <CurrencyPanel
               settings={settings}
               canManage={canManage}
-              offline={session.mode === "offline"}
+              offline={settingsOffline}
               onSaved={saveSettings}
             />
           ) : null}
@@ -372,7 +381,7 @@ export function SettingsWorkspace() {
               storeCode={blank(settings?.store_code ?? store.code, "")}
               canManage={canManage}
               restrictedReason={restrictedReason}
-              offline={session.mode === "offline"}
+              offline={settingsOffline}
               onSaved={applyLoaded}
               onReload={loadSettings}
             />
@@ -383,7 +392,7 @@ export function SettingsWorkspace() {
               currency={settings?.currency ?? store.currency}
               canManage={canManage}
               restrictedReason={restrictedReason}
-              offline={session.mode === "offline"}
+              offline={settingsOffline}
               onSaved={applyLoaded}
               onReload={loadSettings}
             />
@@ -392,7 +401,7 @@ export function SettingsWorkspace() {
             <ReceiptLayoutPanel
               canManage={canManage}
               restrictedReason={restrictedReason}
-              offline={session.mode === "offline"}
+              offline={settingsOffline}
               country={settings?.country}
               vatRegistered={Boolean(settings?.vat_registered)}
               pricesIncludeVat={Boolean(settings?.prices_include_vat)}
@@ -404,7 +413,7 @@ export function SettingsWorkspace() {
             <SalesPosRulesPanel
               settings={settings}
               currency={settings?.currency ?? store.currency}
-              offline={session.mode === "offline"}
+              offline={settingsOffline}
               canManage={canManage}
               restrictedReason={restrictedReason}
               onSaved={saveSettings}
@@ -414,7 +423,7 @@ export function SettingsWorkspace() {
             <ProductsInventoryPanel
               settings={settings}
               permissions={session.user.permissions}
-              offline={session.mode === "offline"}
+              offline={settingsOffline}
               canManage={canManage}
               restrictedReason={restrictedReason}
               onSaved={saveSettings}
@@ -425,7 +434,7 @@ export function SettingsWorkspace() {
               settings={settings}
               currency={settings?.currency ?? store.currency}
               permissions={session.user.permissions}
-              offline={session.mode === "offline"}
+              offline={settingsOffline}
               canManage={canManage}
               restrictedReason={restrictedReason}
             />
@@ -434,7 +443,7 @@ export function SettingsWorkspace() {
             <ExportDataPage
               storeId={session.user.store_id}
               canCustomers={session.user.permissions.includes(Permission.CustomersManage)}
-              offline={session.mode === "offline"}
+              offline={settingsOffline}
               settingsUpdatedAt={settings?.updated_at}
             />
           ) : null}
@@ -442,14 +451,14 @@ export function SettingsWorkspace() {
             <StaffAccessPanel
               actorRole={session.user.role_name}
               actorPermissions={session.user.permissions}
-              offline={session.mode === "offline"}
+              offline={settingsOffline}
               settingsUpdatedAt={settings?.updated_at}
             />
           ) : null}
           {active === "modules" ? (
             <ModulesAddonsPanel
               settings={settings}
-              offline={session.mode === "offline"}
+              offline={settingsOffline}
               canManage={canManage}
               onNavigate={select}
               onSaved={saveSettings}
@@ -465,7 +474,7 @@ export function SettingsWorkspace() {
           {active === "integrations" ? (
             <IntegrationsPanel
               settings={settings}
-              offline={session.mode === "offline"}
+              offline={settingsOffline}
               onNavigate={select}
               registerStatus={registerStatus}
             />
@@ -473,7 +482,7 @@ export function SettingsWorkspace() {
           {active === "notifications" ? (
             <AlertsNotificationsPanel
               settings={settings}
-              offline={session.mode === "offline"}
+              offline={settingsOffline}
               canManage={canManage}
               onNavigate={select}
               onSaved={saveSettings}
@@ -483,7 +492,7 @@ export function SettingsWorkspace() {
           {active === "audit" ? (
             <AuditTrailPanel
               permissions={session.user.permissions}
-              offline={session.mode === "offline"}
+              offline={settingsOffline}
               timezone={settings?.timezone}
               registerCode={activation?.register_code ?? null}
               settingsUpdatedAt={settings?.updated_at}
@@ -522,7 +531,7 @@ export function SettingsWorkspace() {
           {active === "security" ? (
             <SecuritySessionPanel
               session={session}
-              offline={session.mode === "offline"}
+              offline={settingsOffline}
               activation={activation}
               registerStatus={registerStatus}
               timezone={settings?.timezone}
@@ -535,14 +544,14 @@ export function SettingsWorkspace() {
             <KeyboardShortcutsPanel
               profile={profile}
               foodAndBeverage={foodAndBeverage}
-              offline={session.mode === "offline"}
+              offline={settingsOffline}
               registerStatus={registerStatus}
               onNavigate={select}
             />
           ) : null}
           {active === "updates" ? (
             <UpdatesPanel
-              offline={session.mode === "offline"}
+              offline={settingsOffline}
               registerStatus={registerStatus}
               settingsUpdatedAt={settings?.updated_at}
               entitlementRevision={settings?.entitlement_revision}

@@ -35,8 +35,8 @@ import { UpdatePrompt } from "./features/updates/UpdatePrompt";
 import { VirtualKeyboardProvider } from "./hooks/useVirtualKeyboard";
 import { env } from "./config/env";
 import { CatalogSkeleton } from "./features/checkout/CatalogSkeleton";
-import { syncBusinessCurrency } from "./features/checkout/currency";
-import { REGISTER_REVOKED_EVENT, useAutoReconnect } from "./features/sync/autoReconnect";
+import { hydrateCachedCurrency, syncBusinessCurrency } from "./features/checkout/currency";
+import { REGISTER_REVOKED_EVENT, requestRegisterSync, useAutoReconnect } from "./features/sync/autoReconnect";
 import { inTauri, openDemoSession, takeDemoNotice } from "./lib/tauri";
 
 const customerDisplay = new URLSearchParams(window.location.search).get("display") === "1";
@@ -172,11 +172,9 @@ function RegisterApp() {
   }, []);
 
   useEffect(() => {
-    if (session === null || session.mode === "offline") return;
-    const timer = window.setInterval(() => {
-      void syncBusinessCurrency();
-    }, 20_000);
-    return () => window.clearInterval(timer);
+    if (session === null) return;
+    void hydrateCachedCurrency();
+    if (!inTauri()) void syncBusinessCurrency();
   }, [session]);
 
   useEffect(() => {
@@ -185,7 +183,10 @@ function RegisterApp() {
     let stop = () => {};
     void import("@tauri-apps/api/event").then(async ({ listen }) => {
       const upgraded = await listen<CashierSession>("register-session-upgraded", (event) => {
-        if (!stopped) setSession(event.payload);
+        if (!stopped) {
+          setSession(event.payload);
+          void requestRegisterSync({ force: true });
+        }
       });
       const ended = await listen("register-session-ended", () => {
         if (!stopped) setSession(null);
@@ -209,6 +210,10 @@ function RegisterApp() {
   useEffect(() => {
     if (inTauri() || session === null || session.mode === "offline" || currentAccessToken() !== null) return;
     void lock().finally(() => setSession(null));
+  }, [session]);
+
+  useEffect(() => {
+    if (session !== null && inTauri()) void requestRegisterSync({ force: true });
   }, [session]);
 
   useEffect(() => {

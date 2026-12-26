@@ -230,3 +230,233 @@ def test_guest_socket_alerts_reach_pos_terminals(client) -> None:
         cleared = _until(pos, "pos:table-alert-cleared")
         assert cleared["alertId"] == bill["id"]
         assert cleared["tableId"] == table["id"]
+
+
+def test_a_register_can_create_a_table_with_its_own_id(client) -> None:
+    seed_catalog(client)
+    token = admin_token(client)
+    assert change_profile(client, bearer(token), "restaurant").status_code == 200
+    area_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    table_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    created_area = client.post(
+        "/api/v1/dining/areas",
+        headers=device(),
+        json={"id": area_id, "store_id": STORE_ID, "name": "Main Hall"},
+    )
+    assert created_area.status_code == 201, created_area.text
+    created = client.post(
+        "/api/v1/dining/tables",
+        headers=device(),
+        json={
+            "id": table_id,
+            "area_id": area_id,
+            "label": "T-13",
+            "seats": 4,
+            "shape": "square",
+            "x": 3,
+            "y": 1,
+            "w": 2,
+            "h": 2,
+        },
+    )
+    assert created.status_code == 201, created.text
+    table = next(item for area in created.json()["areas"] for item in area["tables"] if item["id"] == table_id)
+    assert table["label"] == "T-13"
+    again = client.post(
+        "/api/v1/dining/tables",
+        headers=device(),
+        json={"id": table_id, "area_id": area_id, "label": "T-13", "seats": 6, "revision": table["revision"]},
+    )
+    assert again.status_code == 201, again.text
+    updated = next(item for area in again.json()["areas"] for item in area["tables"] if item["id"] == table_id)
+    assert updated["seats"] == 6
+    assert updated["revision"] == table["revision"] + 1
+
+
+def test_stale_floor_put_is_rejected_and_matching_revision_succeeds(client) -> None:
+    seed_catalog(client)
+    token = admin_token(client)
+    assert change_profile(client, bearer(token), "restaurant").status_code == 200
+    created = client.post(
+        "/api/v1/dining/areas", headers=bearer(token), json={"store_id": STORE_ID, "name": "Main hall"}
+    )
+    assert created.status_code == 201, created.text
+    area = created.json()["areas"][0]
+    tables = client.post(
+        "/api/v1/dining/tables", headers=bearer(token), json={"area_id": area["id"], "label": "T2", "seats": 4}
+    )
+    assert tables.status_code == 201, tables.text
+    table = next(item for row in tables.json()["areas"] for item in row["tables"] if item["label"] == "T2")
+    assert table["revision"] == 1
+    first = client.put(
+        f"/api/v1/dining/tables/{table['id']}",
+        headers=bearer(token),
+        json={
+            "area_id": table["area_id"],
+            "label": "T2",
+            "seats": 6,
+            "shape": table["shape"],
+            "x": table["x"],
+            "y": table["y"],
+            "w": table["w"],
+            "h": table["h"],
+            "is_active": True,
+            "revision": 1,
+        },
+    )
+    assert first.status_code == 200, first.text
+    saved = next(item for row in first.json()["areas"] for item in row["tables"] if item["id"] == table["id"])
+    assert saved["seats"] == 6
+    assert saved["revision"] == 2
+    stale = client.put(
+        f"/api/v1/dining/tables/{table['id']}",
+        headers=bearer(token),
+        json={
+            "area_id": table["area_id"],
+            "label": "T2",
+            "seats": 8,
+            "shape": table["shape"],
+            "x": table["x"],
+            "y": table["y"],
+            "w": table["w"],
+            "h": table["h"],
+            "is_active": True,
+            "revision": 1,
+        },
+    )
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["error"]["code"] == "conflict"
+    assert stale.json()["error"]["details"]["revision"] == 2
+    current = client.get("/api/v1/dining/floor", headers=device(), params={"store_id": STORE_ID}).json()
+    kept = next(item for row in current["areas"] for item in row["tables"] if item["id"] == table["id"])
+    assert kept["seats"] == 6
+    matching = client.put(
+        f"/api/v1/dining/tables/{table['id']}",
+        headers=bearer(token),
+        json={
+            "area_id": table["area_id"],
+            "label": "Patio 2",
+            "seats": 6,
+            "shape": table["shape"],
+            "x": table["x"],
+            "y": table["y"],
+            "w": table["w"],
+            "h": table["h"],
+            "is_active": True,
+            "revision": 2,
+        },
+    )
+    assert matching.status_code == 200, matching.text
+    renamed = next(item for row in matching.json()["areas"] for item in row["tables"] if item["id"] == table["id"])
+    assert renamed["label"] == "Patio 2"
+    assert renamed["revision"] == 3
+    area_now = next(row for row in matching.json()["areas"] if row["id"] == area["id"])
+    stale_area = client.put(
+        f"/api/v1/dining/areas/{area['id']}",
+        headers=bearer(token),
+        json={
+            "store_id": STORE_ID,
+            "name": "Wrong room",
+            "position": area_now["position"],
+            "is_active": True,
+            "revision": area_now["revision"] + 5,
+        },
+    )
+    assert stale_area.status_code == 409, stale_area.text
+    renamed_area = client.put(
+        f"/api/v1/dining/areas/{area['id']}",
+        headers=bearer(token),
+        json={
+            "store_id": STORE_ID,
+            "name": "Terrace",
+            "position": area_now["position"],
+            "is_active": True,
+            "revision": area_now["revision"],
+        },
+    )
+    assert renamed_area.status_code == 200, renamed_area.text
+    assert next(row for row in renamed_area.json()["areas"] if row["id"] == area["id"])["name"] == "Terrace"
+
+
+def test_a_register_put_with_an_integer_revision_updates_the_table(client) -> None:
+    seed_catalog(client)
+    token = admin_token(client)
+    assert change_profile(client, bearer(token), "restaurant").status_code == 200
+    created = client.post(
+        "/api/v1/dining/areas", headers=device(), json={"store_id": STORE_ID, "name": "Main hall"}
+    )
+    assert created.status_code == 201, created.text
+    area = created.json()["areas"][0]
+    tables = client.post(
+        "/api/v1/dining/tables",
+        headers=device(),
+        json={"area_id": area["id"], "label": "T10", "seats": 4, "revision": 1},
+    )
+    assert tables.status_code == 201, tables.text
+    table = next(item for row in tables.json()["areas"] for item in row["tables"] if item["label"] == "T10")
+    updated = client.put(
+        f"/api/v1/dining/tables/{table['id']}",
+        headers=device(),
+        json={
+            "area_id": table["area_id"],
+            "label": "T10",
+            "seats": 6,
+            "shape": table["shape"],
+            "x": table["x"],
+            "y": table["y"],
+            "w": table["w"],
+            "h": table["h"],
+            "is_active": True,
+            "revision": table["revision"],
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    saved = next(item for row in updated.json()["areas"] for item in row["tables"] if item["id"] == table["id"])
+    assert saved["seats"] == 6
+    assert saved["revision"] == table["revision"] + 1
+
+
+def test_a_pos_token_can_update_a_table(client) -> None:
+    """Register unlock issues a pos-scoped token. Floor writes must accept that token."""
+    seed_catalog(client)
+    token = admin_token(client)
+    assert change_profile(client, bearer(token), "restaurant").status_code == 200
+    created = client.post(
+        "/api/v1/dining/areas", headers=device(), json={"store_id": STORE_ID, "name": "Main hall"}
+    )
+    assert created.status_code == 201, created.text
+    area = created.json()["areas"][0]
+    tables = client.post(
+        "/api/v1/dining/tables",
+        headers=device(),
+        json={"area_id": area["id"], "label": "T11", "seats": 4, "revision": 1},
+    )
+    assert tables.status_code == 201, tables.text
+    table = next(item for row in tables.json()["areas"] for item in row["tables"] if item["label"] == "T11")
+    pin = client.post(
+        "/api/v1/auth/login-pin",
+        json={"username": "admin", "pin": "2468"},
+        headers=device(),
+    )
+    assert pin.status_code == 200, pin.text
+    assert pin.json()["scope"] == "pos"
+    headers = {**bearer(pin.json()["access_token"]), **device()}
+    updated = client.put(
+        f"/api/v1/dining/tables/{table['id']}",
+        headers=headers,
+        json={
+            "area_id": table["area_id"],
+            "label": "T11",
+            "seats": 5,
+            "shape": table["shape"],
+            "x": table["x"],
+            "y": table["y"],
+            "w": table["w"],
+            "h": table["h"],
+            "is_active": True,
+            "revision": table["revision"],
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    saved = next(item for row in updated.json()["areas"] for item in row["tables"] if item["id"] == table["id"])
+    assert saved["seats"] == 5

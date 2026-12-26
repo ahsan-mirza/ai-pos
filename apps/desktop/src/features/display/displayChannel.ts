@@ -108,7 +108,7 @@ function noteCatalogue(raw: unknown): void {
     if (seq <= seenCatalogueSeq) return;
     seenCatalogueSeq = seq;
   }
-  void import("../checkout/catalog").then((catalog) => catalog.requestCatalogueSync());
+  void import("../sync/autoReconnect").then((sync) => sync.requestRegisterSync({ force: true }));
 }
 
 function noteReturn(raw: unknown): void {
@@ -154,7 +154,7 @@ function ensurePosSocket(): Promise<void> {
       catalogueSocketOpens += 1;
       // The first open is startup, which already loads the catalogue. A later open is a reconnect.
       if (catalogueSocketOpens > 1) {
-        void import("../checkout/catalog").then((catalog) => catalog.requestCatalogueSync());
+        void import("../sync/autoReconnect").then((sync) => sync.requestRegisterSync({ force: true }));
       }
     };
     socket.onmessage = (message) => {

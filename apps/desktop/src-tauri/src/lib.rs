@@ -21,7 +21,9 @@ mod local_expenses;
 mod margin;
 mod media_cache;
 mod menu;
+mod floor_local;
 mod orders_local;
+mod stock_local;
 mod payments;
 mod printer;
 mod printer_discovery;
@@ -38,7 +40,9 @@ mod settings;
 mod shifts;
 mod staff;
 mod sync;
+mod sync_auth;
 mod sync_center;
+mod sync_retry;
 mod table_sessions;
 mod terminal;
 mod timeclock;
@@ -65,7 +69,7 @@ pub struct AppState {
     terminal_path: PathBuf,
     flush_lock: Arc<Mutex<()>>,
     session: Mutex<Option<Session>>,
-    /// Bearer token from the last online unlock. Cleared on lock and on an offline unlock.
+    /// Bearer token from the last online unlock. Restored with the local session and cleared on lock.
     user_token: Mutex<Option<String>>,
     /// The access token that received HTTP 401 for staff provisioning. The same token is not sent again.
     provision_auth_block: Mutex<Option<String>>,
@@ -77,10 +81,66 @@ pub struct AppState {
 
 impl AppState {
     fn session(&self) -> Result<Option<Session>, String> {
-        self.session
+        if let Some(session) = self
+            .session
             .lock()
-            .map(|guard| guard.clone())
-            .map_err(|err| err.to_string())
+            .map_err(|err| err.to_string())?
+            .clone()
+        {
+            self.restore_token_if_needed()?;
+            let token = self.user_token.lock().map_err(|err| err.to_string())?.clone();
+            if session.mode == "online" && !auth::register_session_is_online_ready(token.as_deref()) {
+                *self.session.lock().map_err(|err| err.to_string())? = None;
+                return Ok(None);
+            }
+            return Ok(Some(session));
+        }
+        self.restore_disk_session()
+    }
+
+    fn restore_token_if_needed(&self) -> Result<(), String> {
+        if let Some((_, _, _, token)) = self.db.load_register_session()? {
+            if token.is_some() {
+                *self.user_token.lock().map_err(|err| err.to_string())? = token;
+            }
+        }
+        Ok(())
+    }
+
+    fn restore_disk_session(&self) -> Result<Option<Session>, String> {
+        let Some((user, mode, unlocked_at, token)) = self.db.load_register_session()? else {
+            return Ok(None);
+        };
+        let now = auth::now_secs();
+        let same_store = user
+            .store_id
+            .as_ref()
+            .map(|id| id == &self.config.store_id)
+            .unwrap_or(true);
+        let fresh = unlocked_at <= now && now - unlocked_at <= auth::REGISTER_SESSION_SECS;
+        if !same_store || !fresh {
+            self.db.clear_register_session()?;
+            *self.user_token.lock().map_err(|err| err.to_string())? = None;
+            return Ok(None);
+        }
+        // A signed-in row without a Bearer cannot send stock or refresh the online session.
+        // Return to unlock so a PIN can mint a new token. Do not invent a PIN.
+        if !auth::register_session_is_online_ready(token.as_deref()) {
+            *self.user_token.lock().map_err(|err| err.to_string())? = None;
+            return Ok(None);
+        }
+        let session = Session {
+            user,
+            mode: if mode == "offline" {
+                "offline"
+            } else {
+                "online"
+            },
+            unlocked_at,
+        };
+        *self.session.lock().map_err(|err| err.to_string())? = Some(session.clone());
+        *self.user_token.lock().map_err(|err| err.to_string())? = token;
+        Ok(Some(session))
     }
 }
 
@@ -158,10 +218,12 @@ fn spawn_online_unlock(
                     &unlocked.session.user,
                     unlocked.session.mode,
                     unlocked.session.unlocked_at,
+                    unlocked.access_token.as_deref(),
                 );
                 let _ = app.emit("register-session-upgraded", unlocked.session);
                 if unlocked.access_token.is_some() {
                     let _ = deliver_staff_provisioning(&state);
+                    let _ = flush_register(&state, true);
                 }
             }
             Ok(None) => {}
@@ -195,9 +257,16 @@ async fn unlock_cashier(
     let unlock_id = user_id.clone();
     let unlock_pin = pin.clone();
     let (session, access_token) = tauri::async_runtime::spawn_blocking(move || {
-        let unlocked = auth::unlock_by_id(&db, &config, &unlock_id, &unlock_pin)?;
-        if unlocked.session.mode == "offline" {
-            audit::record_offline_login(&db, &unlocked.session, &config.store_id)?;
+        let mut unlocked = auth::unlock_by_id(&db, &config, &unlock_id, &unlock_pin)?;
+        if unlocked.access_token.as_deref().filter(|value| !value.is_empty()).is_none() {
+            match auth::refresh_online_unlock_by_id(&db, &config, &unlock_id, &unlock_pin)? {
+                Some(online) => unlocked = online,
+                None => {
+                    if unlocked.session.mode == "offline" {
+                        audit::record_offline_login(&db, &unlocked.session, &config.store_id)?;
+                    }
+                }
+            }
         }
         Ok::<_, String>((unlocked.session, unlocked.access_token))
     })
@@ -207,11 +276,17 @@ async fn unlock_cashier(
     *state.user_token.lock().map_err(|err| err.to_string())? = access_token.clone();
     state
         .db
-        .save_register_session(&session.user, session.mode, session.unlocked_at)?;
-    if session.mode == "offline" {
+        .save_register_session(
+            &session.user,
+            session.mode,
+            session.unlocked_at,
+            access_token.as_deref(),
+        )?;
+    if access_token.is_some() {
+        spawn_staff_delivery(app.clone());
+        spawn_register_flush(app);
+    } else if session.mode == "offline" {
         spawn_online_unlock(app, Some(user_id), None, pin);
-    } else if access_token.is_some() {
-        spawn_staff_delivery(app);
     }
     Ok(session)
 }
@@ -228,9 +303,16 @@ async fn pin_login(
     let unlock_username = username.clone();
     let unlock_pin = pin.clone();
     let (session, access_token) = tauri::async_runtime::spawn_blocking(move || {
-        let unlocked = auth::pin_login(&db, &config, &unlock_username, &unlock_pin)?;
-        if unlocked.session.mode == "offline" {
-            audit::record_offline_login(&db, &unlocked.session, &config.store_id)?;
+        let mut unlocked = auth::pin_login(&db, &config, &unlock_username, &unlock_pin)?;
+        if unlocked.access_token.as_deref().filter(|value| !value.is_empty()).is_none() {
+            match auth::refresh_online_pin_login(&db, &config, &unlock_username, &unlock_pin)? {
+                Some(online) => unlocked = online,
+                None => {
+                    if unlocked.session.mode == "offline" {
+                        audit::record_offline_login(&db, &unlocked.session, &config.store_id)?;
+                    }
+                }
+            }
         }
         Ok::<_, String>((unlocked.session, unlocked.access_token))
     })
@@ -240,62 +322,25 @@ async fn pin_login(
     *state.user_token.lock().map_err(|err| err.to_string())? = access_token.clone();
     state
         .db
-        .save_register_session(&session.user, session.mode, session.unlocked_at)?;
-    if session.mode == "offline" {
+        .save_register_session(
+            &session.user,
+            session.mode,
+            session.unlocked_at,
+            access_token.as_deref(),
+        )?;
+    if access_token.is_some() {
+        spawn_staff_delivery(app.clone());
+        spawn_register_flush(app);
+    } else if session.mode == "offline" {
         spawn_online_unlock(app, None, Some(username), pin);
-    } else if access_token.is_some() {
-        spawn_staff_delivery(app);
     }
     Ok(session)
 }
 
 #[tauri::command]
 fn current_session(state: tauri::State<AppState>) -> Result<Option<Session>, String> {
-    {
-        let guard = state.session.lock().map_err(|err| err.to_string())?;
-        if guard.is_some() {
-            return Ok(guard.clone());
-        }
-    }
-    let Some((user, mode, unlocked_at)) = state.db.load_register_session()? else {
-        return Ok(None);
-    };
-    let now = auth::now_secs();
-    let same_store = user
-        .store_id
-        .as_ref()
-        .map(|id| id == &state.config.store_id)
-        .unwrap_or(true);
-    let fresh = unlocked_at <= now && now - unlocked_at <= auth::REGISTER_SESSION_SECS;
-    if !same_store || !fresh {
-        state.db.clear_register_session()?;
-        return Ok(None);
-    }
-    // The access token is memory-only. Restoring an online cashier without it
-    // makes the register look signed in while retail calls authenticate as the
-    // terminal, and user-only routes answer that a signed-in user is required.
-    if mode != "offline" {
-        let signed_in = state
-            .user_token
-            .lock()
-            .map_err(|err| err.to_string())?
-            .is_some();
-        if !signed_in {
-            state.db.clear_register_session()?;
-            return Ok(None);
-        }
-    }
-    let session = Session {
-        user,
-        mode: if mode == "offline" {
-            "offline"
-        } else {
-            "online"
-        },
-        unlocked_at,
-    };
-    *state.session.lock().map_err(|err| err.to_string())? = Some(session.clone());
-    Ok(Some(session))
+    // Restore only a register row that still has a Bearer. A tokenless row returns to unlock.
+    state.session()
 }
 
 #[tauri::command]
@@ -1019,10 +1064,13 @@ async fn open_demo_session(
         Ok(unlocked) => {
             let session = unlocked.session.clone();
             *state.session.lock().map_err(|err| err.to_string())? = Some(session.clone());
-            *state.user_token.lock().map_err(|err| err.to_string())? = unlocked.access_token;
-            state
-                .db
-                .save_register_session(&session.user, session.mode, session.unlocked_at)?;
+            *state.user_token.lock().map_err(|err| err.to_string())? = unlocked.access_token.clone();
+            state.db.save_register_session(
+                &session.user,
+                session.mode,
+                session.unlocked_at,
+                unlocked.access_token.as_deref(),
+            )?;
             Ok(session)
         }
         Err(demo::DemoFault::Offline(message)) => match current_session(state)? {
@@ -1342,26 +1390,79 @@ fn batch_status(
     state.db.batch_status(&batch_id)
 }
 
+fn spawn_register_flush(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _ = flush_register(&state, true);
+    });
+}
+
+fn flush_register(state: &AppState, force: bool) -> Result<sync::SyncReport, String> {
+    let _guard = state.flush_lock.lock().map_err(|err| err.to_string())?;
+    let prepared = sync_auth::prepare(&state.db, &state.config)?;
+    let token = prepared.token.clone();
+    let mut report = sync::flush_with(&state.db, &state.config, force, token.as_deref())?;
+    if !report.server_unavailable {
+        // The audit ledger syncs on the same cadence; its failures surface through audit_status.
+        let _ = audit::flush(&state.db, &state.config);
+        let _ = api_cache::flush(&state.db, &state.config, token.as_deref());
+        let _ = floor_local::flush_with(&state.db, &state.config, force, token.as_deref());
+        let _ = floor_local::pull(&state.db, &state.config);
+        let _ = orders_local::pull(&state.db, &state.config);
+        let _ = stock_local::flush_with(&state.db, &state.config, token.as_deref(), force);
+        let _ = stock_local::release_settled_sales(&state.db);
+        let _ = stock_local::pull(&state.db, &state.config, token.as_deref());
+    }
+    report.pending = state.db.pending_count().unwrap_or(report.pending)
+        + api_cache::pending_count(&state.db).unwrap_or(0);
+    if !report.server_unavailable {
+        let waiting = sync::waiting_queue_errors(&state.db)?;
+        if !waiting.is_empty() {
+            report.message = sync::compose_queue_message(&waiting);
+        }
+    }
+    *state.user_token.lock().map_err(|err| err.to_string())? = token;
+    Ok(report)
+}
+
 #[tauri::command]
-async fn flush_sync(state: tauri::State<'_, AppState>) -> Result<sync::SyncReport, String> {
+async fn flush_sync(state: tauri::State<'_, AppState>, force: Option<bool>) -> Result<sync::SyncReport, String> {
+    let force = force.unwrap_or(false);
+    let _ = state.session()?;
     let db = state.db.clone();
     let config = state.config.clone();
     let lock = state.flush_lock.clone();
-    let state_token = state.user_token.lock().map_err(|err| err.to_string())?.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let user_token = state.user_token.lock().ok().and_then(|guard| guard.clone());
+    // The command holds State, which cannot move into the blocking task. Flush through cloned handles,
+    // then write the prepared token back.
+    let (report, token) = tauri::async_runtime::spawn_blocking(move || {
         let _guard = lock.lock().map_err(|err| err.to_string())?;
-        let mut report = sync::flush(&db, &config)?;
+        let prepared = sync_auth::prepare(&db, &config)?;
+        let token = prepared.token.clone().or(user_token);
+        let mut report = sync::flush_with(&db, &config, force, token.as_deref())?;
         if !report.server_unavailable {
-            // The audit ledger syncs on the same cadence; its failures surface through audit_status.
             let _ = audit::flush(&db, &config);
-            let token = state_token;
             let _ = api_cache::flush(&db, &config, token.as_deref());
+            let _ = floor_local::flush_with(&db, &config, force, token.as_deref());
+            let _ = floor_local::pull(&db, &config);
+            let _ = orders_local::pull(&db, &config);
+            let _ = stock_local::flush_with(&db, &config, token.as_deref(), force);
+            let _ = stock_local::release_settled_sales(&db);
+            let _ = stock_local::pull(&db, &config, token.as_deref());
         }
-        report.pending += api_cache::pending_count(&db).unwrap_or(0);
-        Ok(report)
+        report.pending = db.pending_count().unwrap_or(report.pending) + api_cache::pending_count(&db).unwrap_or(0);
+        if !report.server_unavailable {
+            let waiting = sync::waiting_queue_errors(&db)?;
+            if !waiting.is_empty() {
+                report.message = sync::compose_queue_message(&waiting);
+            }
+        }
+        Ok::<_, String>((report, token))
     })
     .await
-    .map_err(|err| err.to_string())?
+    .map_err(|err| err.to_string())??;
+    *state.user_token.lock().map_err(|err| err.to_string())? = token;
+    Ok(report)
 }
 
 #[tauri::command]
@@ -1396,12 +1497,53 @@ fn local_order(state: tauri::State<AppState>, id: String) -> Result<Option<serde
 /// Open tickets on this till paint a free table as occupied, including before the server confirms.
 #[tauri::command]
 fn local_dining_floor(state: tauri::State<AppState>) -> Result<serde_json::Value, String> {
-    let payloads = state.db.config_payloads("floor")?;
-    let floor = assemble_local_floor(&state.config.store_id, &payloads);
+    let floor = crate::floor_local::current_floor(&state.db, &state.config.store_id)?;
     let sessions = crate::table_sessions::list(&state.db, &state.config.store_id)?;
     Ok(crate::table_sessions::occupy_floor(floor, &sessions))
 }
 
+#[tauri::command]
+fn local_floor_save_table(state: tauri::State<AppState>, input: serde_json::Value) -> Result<serde_json::Value, String> {
+    crate::floor_local::save_table(&state.db, &state.config.store_id, &input)
+}
+
+#[tauri::command]
+fn local_floor_delete_table(state: tauri::State<AppState>, table_id: String) -> Result<serde_json::Value, String> {
+    crate::floor_local::delete_table(&state.db, &state.config.store_id, &table_id)
+}
+
+#[tauri::command]
+fn local_stock_summary(
+    state: tauri::State<AppState>,
+    store_id: String,
+    query: String,
+    status: String,
+    view: String,
+) -> Result<serde_json::Value, String> {
+    let store = if store_id.is_empty() {
+        state.config.store_id.clone()
+    } else {
+        store_id
+    };
+    crate::stock_local::summary(&state.db, &store, &query, &status, &view)
+}
+
+#[tauri::command]
+fn remember_stock_summary(state: tauri::State<AppState>, summary: serde_json::Value) -> Result<(), String> {
+    crate::stock_local::remember_summary(&state.db, &summary)
+}
+
+#[tauri::command]
+fn local_stock_adjust(state: tauri::State<AppState>, body: serde_json::Value) -> Result<serde_json::Value, String> {
+    crate::stock_local::adjust(&state.db, &body)
+}
+
+#[tauri::command]
+fn local_stock_freshness(state: tauri::State<AppState>) -> Result<serde_json::Value, String> {
+    crate::stock_local::freshness(&state.db)
+}
+
+#[allow(dead_code)]
 fn assemble_local_floor(store_id: &str, payloads: &[String]) -> serde_json::Value {
     let mut areas = Vec::new();
     let mut tables = Vec::new();
@@ -1593,6 +1735,11 @@ async fn catalog_revision(state: tauri::State<'_, AppState>) -> Result<String, S
 #[tauri::command]
 fn local_product_image(state: tauri::State<AppState>, url: String) -> Option<String> {
     media_cache::local_path(&state.media_dir, &url).map(|path| path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn cached_business_currency(state: tauri::State<AppState>) -> Result<settings::CurrencySnapshot, String> {
+    settings::cached_snapshot(&state.db)
 }
 
 #[tauri::command]
@@ -2650,11 +2797,18 @@ pub fn run() {
             bootstrap_catalogue,
             pull_catalogue,
             local_dining_floor,
+            local_floor_save_table,
+            local_floor_delete_table,
+            local_stock_summary,
+            remember_stock_summary,
+            local_stock_adjust,
+            local_stock_freshness,
             local_open_orders,
             local_order,
             catalog_revision,
             local_product_image,
             business_currency,
+            cached_business_currency,
             set_receipt_language,
             approve_manager,
             refresh_customers,
@@ -2711,6 +2865,7 @@ pub fn run() {
             erp::add_layaway_payment,
             erp::list_batches,
             erp::resolve_batch,
+            erp::requeue_stopped,
             erp::rejected_count,
             erp::conflict_count,
             erp::refresh_floors,
@@ -2733,6 +2888,7 @@ pub fn run() {
             scale::scale_ports,
             scale::read_scale,
             menu::refresh_menu,
+            menu::cached_menu,
             zoom::acceptance_zoom_report,
             restaurant::restaurant_request,
             retail::retail_request,

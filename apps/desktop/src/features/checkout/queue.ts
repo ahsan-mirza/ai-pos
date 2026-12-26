@@ -120,7 +120,7 @@ export function saleItems(lines: CartLine[], policy: TaxPolicy = businessTax()):
         : {}),
       ...(line.modifiers?.length ? { modifiers: line.modifiers } : {}),
       ...priceOptionField(line),
-      ...(line.skipRecipe ? { skip_recipe: true } : {}),
+      ...(line.product.sell_without_recipe === true || line.skipRecipe ? { skip_recipe: true } : {}),
       ...(line.components?.length ? { components: line.components } : {}),
     };
   });

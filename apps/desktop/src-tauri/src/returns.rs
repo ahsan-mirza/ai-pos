@@ -143,6 +143,7 @@ fn offline_lookup(
             .into_iter()
             .filter(|item| {
                 item.status != "rejected"
+                    && item.status != "needs_attention"
                     && (item.created_at > fetched_at || excluded.contains(&item.id))
             })
             .collect();
@@ -159,7 +160,7 @@ fn offline_lookup(
         let mut statement = conn
             .prepare(
                 "SELECT payload FROM sync_queue
-                 WHERE entity_type = 'sale' AND status <> 'rejected'
+                 WHERE entity_type = 'sale' AND status NOT IN ('rejected', 'needs_attention')
                    AND (json_extract(payload, '$.id') = ?1
                      OR upper(COALESCE(json_extract(payload, '$.invoice_number'), '')) = upper(?1)
                      OR json_extract(payload, '$.client_sale_id') LIKE ?2)
@@ -184,7 +185,7 @@ fn offline_lookup(
     let sale_id = text(&sale, "id")?;
     let local = local_returns_for(db, &sale_id)?
         .into_iter()
-        .filter(|item| item.status != "rejected")
+        .filter(|item| item.status != "rejected" && item.status != "needs_attention")
         .collect();
     Ok(Some(ReceiptLookup {
         source: "register",

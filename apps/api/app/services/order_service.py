@@ -1515,11 +1515,12 @@ def apply_open_order(db: Session, settings: Settings, payload: dict[str, object]
             db.flush()
     elif order.store_id != data.store_id:
         raise SyncRejected("This order belongs to another store.")
-    elif order.status == "OPEN":
-        if "delivery_phone" in payload and not (order.delivery_phone or "").strip():
-            order.delivery_phone = _delivery_text(data.delivery_phone, 40)
-        if "delivery_address" in payload and not (order.delivery_address or "").strip():
-            order.delivery_address = _delivery_text(data.delivery_address, 255)
+    if order.status != "OPEN":
+        raise SyncRejected("This order is already closed. The later change was not applied.")
+    if "delivery_phone" in payload and not (order.delivery_phone or "").strip():
+        order.delivery_phone = _delivery_text(data.delivery_phone, 40)
+    if "delivery_address" in payload and not (order.delivery_address or "").strip():
+        order.delivery_address = _delivery_text(data.delivery_address, 255)
     if order.status == "OPEN" and "service_type" in payload and data.service_type != order.service_type:
         if data.name:
             order.name = data.name.strip() or order.name
@@ -1700,6 +1701,7 @@ def _table_out(table: DiningTable, order: OpenOrder | None, kitchen: dict[uuid.U
         w=table.w,
         h=table.h,
         is_active=table.is_active,
+        revision=table.revision,
         status=status,  # type: ignore[arg-type]
         order_id=order.id if order else None,
         order_number=order.number if order else None,
@@ -1748,6 +1750,7 @@ def floor(db: Session, principal: Principal, store_id: uuid.UUID) -> FloorOut:
                 name=area.name,
                 position=area.position,
                 is_active=area.is_active,
+                revision=area.revision,
                 tables=[
                     _table_out(table, open_by_table.get(table.id), kitchen)
                     for table in tables
@@ -1759,11 +1762,81 @@ def floor(db: Session, principal: Principal, store_id: uuid.UUID) -> FloorOut:
     )
 
 
+def _area_row(area: DiningArea) -> dict[str, object]:
+    return {
+        "id": str(area.id),
+        "store_id": str(area.store_id),
+        "name": area.name,
+        "position": area.position,
+        "is_active": area.is_active,
+        "revision": area.revision,
+    }
+
+
+def _table_row(table: DiningTable) -> dict[str, object]:
+    return {
+        "id": str(table.id),
+        "area_id": str(table.area_id),
+        "label": table.label,
+        "seats": table.seats,
+        "shape": table.shape,
+        "x": table.x,
+        "y": table.y,
+        "w": table.w,
+        "h": table.h,
+        "is_active": table.is_active,
+        "revision": table.revision,
+    }
+
+
+def _require_floor_revision(current: int, given: int | None, *, kind: str, row: dict[str, object]) -> None:
+    if given != current:
+        raise ApiError(
+            409,
+            "conflict",
+            f"This {kind} changed on another register.",
+            details={"revision": current, kind: row},
+        )
+
+
+def _area_unchanged(area: DiningArea, data: DiningAreaIn) -> bool:
+    return (
+        area.store_id == data.store_id
+        and area.name == data.name.strip()
+        and area.position == data.position
+        and area.is_active == data.is_active
+    )
+
+
+def _table_unchanged(table: DiningTable, data: DiningTableIn) -> bool:
+    return (
+        table.area_id == data.area_id
+        and table.label == data.label.strip()
+        and table.seats == data.seats
+        and table.shape == data.shape
+        and table.x == data.x
+        and table.y == data.y
+        and table.w == data.w
+        and table.h == data.h
+        and table.is_active == data.is_active
+    )
+
+
 def save_area(db: Session, principal: Principal, area_id: uuid.UUID | None, data: DiningAreaIn) -> FloorOut:
     _scope(principal, data.store_id)
-    area = db.get(DiningArea, area_id) if area_id else DiningArea()
-    if area is None:
-        raise ApiError(404, "not_found", "Dining area was not found.")
+    if area_id is None and data.id is not None:
+        area_id = data.id
+    existing = db.get(DiningArea, area_id) if area_id else None
+    if existing is None:
+        if area_id is not None and data.id is None:
+            raise ApiError(404, "not_found", "Dining area was not found.")
+        area = DiningArea(id=area_id) if area_id else DiningArea()
+        area.revision = 1
+    else:
+        area = existing
+        if not _area_unchanged(area, data):
+            _require_floor_revision(area.revision, data.revision, kind="area", row=_area_row(area))
+            area.revision += 1
     area.store_id, area.name, area.position, area.is_active = (
         data.store_id,
         data.name.strip(),
@@ -1780,9 +1853,16 @@ def save_table(db: Session, principal: Principal, table_id: uuid.UUID | None, da
     if area is None:
         raise ApiError(404, "not_found", "Dining area was not found.")
     _scope(principal, area.store_id)
-    table = db.get(DiningTable, table_id) if table_id else DiningTable()
-    if table is None:
-        raise ApiError(404, "not_found", "Table was not found.")
+    if table_id is None and data.id is not None:
+        table_id = data.id
+    existing = db.get(DiningTable, table_id) if table_id else None
+    if existing is None:
+        if table_id is not None and data.id is None:
+            raise ApiError(404, "not_found", "Table was not found.")
+        table = DiningTable(id=table_id) if table_id else DiningTable()
+        table.revision = 1
+    else:
+        table = existing
     clash = db.scalar(
         select(DiningTable.id).where(
             DiningTable.area_id == data.area_id, DiningTable.label == data.label.strip(), DiningTable.id != table.id
@@ -1790,7 +1870,12 @@ def save_table(db: Session, principal: Principal, table_id: uuid.UUID | None, da
     )
     if clash is not None:
         raise ApiError(409, "conflict", f"Table {data.label} already exists in {area.name}.")
+    if existing is not None and not _table_unchanged(table, data):
+        _require_floor_revision(table.revision, data.revision, kind="table", row=_table_row(table))
+        table.revision += 1
     for name, value in data.model_dump().items():
+        if name in {"id", "revision"}:
+            continue
         setattr(table, name, value.strip() if isinstance(value, str) and name == "label" else value)
     db.add(table)
     db.commit()

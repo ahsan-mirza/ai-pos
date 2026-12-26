@@ -14,6 +14,7 @@ describe("register header status", () => {
     expect(registerHeaderStatus({ ...base, sessionMode: "offline", apiReachable: true, pending: 2 }).label).toBe(
       "Online · Sync pending",
     );
+    expect(registerHeaderStatus({ ...base, sessionMode: "offline", apiReachable: true, pending: 0 }).tone).toBe("live");
     expect(registerHeaderStatus({ ...base, sessionMode: "online", apiReachable: true, pending: 2 }).label).toBe("Online · Sync pending");
     expect(registerHeaderStatus({ ...base, sessionMode: "online", apiReachable: true, pending: 0, failed: 1 }).label).toBe(
       "Online · 1 sync failed",

@@ -108,7 +108,8 @@ import {
 } from "./fnb/tableSessions";
 import { invoiceOf, preparePermittedBatch, submitCharge, submitQuote, thrownMessage, type ChargeBatch } from "./checkout";
 import { registerHeaderStatus } from "./registerStatus";
-import { activeStore, businessTax, customerTax, taxConfigurationRequired, useApiReachable, useBusinessCurrency } from "./currency";
+import { activeStore, businessTax, customerTax, taxConfigurationRequired, useBusinessCurrency } from "./currency";
+import { useRegisterConnection } from "../sync/registerConnection";
 import { RentModal } from "./RentModal";
 import { refreshPricing } from "./customerPricing";
 import { CreditCustomerModal, CustomerBar, GuestLookup } from "./CustomerBar";
@@ -126,7 +127,7 @@ import { WeighModal } from "./WeighModal";
 import { ComboBuilderModal } from "./ComboBuilderModal";
 import { ModifierPickerModal } from "./ModifierPickerModal";
 import { PriceOptionModal } from "./PriceOptionModal";
-import { combosFor, groupsFor, refreshMenu, useMenu } from "./menu";
+import { combosFor, groupsFor, loadCachedMenu, useMenu } from "./menu";
 import { OrderRequestError, ordersApi, queueOfflineOrder, queueOrderVoid } from "../orders/ordersClient";
 import { serviceCharge, takeSettlement, type SettlementIntent } from "../orders/settlement";
 import { receiptOutput, setReceiptOutput } from "../restaurant/splitReceipts";
@@ -276,7 +277,7 @@ function withPending(state: CartState, items: SessionItem[], products: ProductUp
       ...(priceOption ? { priceOption } : {}),
       ...(modifiers.length > 0 ? { modifiers } : {}),
       ...(item.note ? { instruction: item.note } : {}),
-      ...(item.skip_recipe ? { skipRecipe: true } : {}),
+      ...(item.skip_recipe || product.sell_without_recipe === true ? { skipRecipe: true } : {}),
     });
     if (added.error) return current;
     if (item.quantity <= 1) return added.state;
@@ -353,7 +354,6 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
   const [lastReceipt, setLastReceipt] = useState<{ doc: ReceiptDoc; saleId: string } | null>(null);
   const [receiptAsk, setReceiptAsk] = useState<ReceiptPrompt | null>(null);
   const [charging, setCharging] = useState(false);
-  const [pulse, setPulse] = useState(0);
   const [cartOpen, setCartOpen] = useState(false);
   const [category, setCategory] = useState<string | null>(null);
   const [chargeError, setChargeError] = useState<string | null>(null);
@@ -362,9 +362,10 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const closeCartRef = useRef<HTMLButtonElement>(null);
   const closeCart = useCallback(() => setCartOpen(false), []);
-  const { report, desktop } = useSyncEngine(pulse);
-  const failedSync = useRejectedSyncCount(desktop, pulse);
-  const apiReachable = useApiReachable();
+  const { report, desktop } = useSyncEngine(0);
+  const failedSync = useRejectedSyncCount(desktop);
+  const connection = useRegisterConnection();
+  const apiReachable = !connection.offline;
   const { hits, debouncedQuery, searching, resolve } = useProductSearch(query, catalog.products);
 
   const [promotions, setPromotions] = useState<Promotion[]>([]);
@@ -426,7 +427,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
   const promotionsOn = capabilities.enabled.has(Capability.Promotions);
   const canSellOnAccount =
     capabilities.enabled.has(Capability.B2bCredit) && session.user.permissions.includes(Permission.PosCreditSale);
-  const online = catalog.source === "api";
+  const online = !connection.offline;
   const [thanks, setThanks] = useState<string | null>(null);
   const [displayNotice, setDisplayNotice] = useState<string | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -570,8 +571,13 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
     try {
       const local = await localCatalog();
       if (local && local.products.length > 0) {
-        setCatalog((current) => (current.products.length > 0 ? current : local));
+        setCatalog((current) => {
+          const refreshed = catalogAfterRefresh(current.products, local);
+          if (refreshed.products.length > 0) return refreshed;
+          return local;
+        });
         setCatalogLoaded(true);
+        return;
       }
       const next = await loadCatalog();
       setCatalog((current) => {
@@ -645,7 +651,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
   // Contract prices for the attached customer: cached ones price at once, a fresh copy re-prices when it lands.
   const attachedId = cart.customer?.id ?? null;
   useEffect(() => {
-    if (attachedId === null || catalog.source !== "api") return;
+    if (attachedId === null || connection.offline) return;
     let current = true;
     void refreshPricing(attachedId).then((pricing) => {
       if (current && pricing) dispatch({ type: "refresh_prices" });
@@ -653,7 +659,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
     return () => {
       current = false;
     };
-  }, [attachedId, catalog.source, dispatch]);
+  }, [attachedId, connection.offline, dispatch]);
 
   const resetSale = useCallback(() => {
     batchRef.current = null;
@@ -762,7 +768,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
         void persistTicket(next).catch(() => undefined);
       }
     });
-    const timer = window.setInterval(loadFloor, 5000);
+    const timer = window.setInterval(loadFloor, 30_000);
     return () => {
       cancelled = true;
       stopLive();
@@ -792,7 +798,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
           ...(priceOption ? { priceOption } : {}),
           ...(modifiers.length > 0 ? { modifiers } : {}),
           ...(item.note ? { instruction: item.note } : {}),
-          ...(item.skip_recipe ? { skipRecipe: true } : {}),
+          ...(item.skip_recipe || product.sell_without_recipe === true ? { skipRecipe: true } : {}),
         });
         if (!added.error) state = added.state;
       }
@@ -866,7 +872,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
   }, [rentalsOn]);
 
   useEffect(() => {
-    if (session.mode !== "offline" || !inTauri()) {
+    if (!connection.offline || !inTauri()) {
       setAllocations(null);
       setAllocationFault(false);
       return;
@@ -888,11 +894,11 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [session.mode, catalogLoaded, pulse]);
+  }, [connection.offline, catalogLoaded]);
 
   const stamp = useCallback(
-    (product: ProductUpsert) => withTerminalAllocation(product, allocations, session.mode === "offline", allocationFault),
-    [allocations, allocationFault, session.mode],
+    (product: ProductUpsert) => withTerminalAllocation(product, allocations, connection.offline, allocationFault),
+    [allocations, allocationFault, connection.offline],
   );
 
   const select = useCallback(
@@ -960,7 +966,11 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
 
   const menuModules = capabilities.enabled.has(Capability.MenuModifiers);
   useEffect(() => {
-    if (menuModules) void refreshMenu();
+    if (!menuModules) return;
+    void loadCachedMenu();
+    const again = () => void loadCachedMenu();
+    window.addEventListener(CATALOGUE_SYNC_EVENT, again);
+    return () => window.removeEventListener(CATALOGUE_SYNC_EVENT, again);
   }, [menuModules]);
 
   // A tab handed over from Orders: its unpaid lines become the cart (each keeps its tab line id).
@@ -979,7 +989,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
               modifiers: item.modifiers ?? [],
               components: item.components ?? [],
               orderItemId: item.id,
-              skipRecipe: item.skip_recipe === true,
+              skipRecipe: item.skip_recipe === true || product.sell_without_recipe === true,
               unitPriceCents: item.unit_price_cents,
               ...portionOf(item),
             },
@@ -1360,7 +1370,6 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
     } finally {
       chargeLock.current = false;
       setCharging(false);
-      setPulse((value) => value + 1);
       void syncWholesaleCaches().catch(() => undefined);
     }
   };
@@ -2002,17 +2011,20 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
                   sessionRef.current = saved;
                   setTableSession(saved);
                   tableIdRef.current = tableId;
-                  const ordered = unpaid.map((item) => ({
-                    product: dishProduct(item, catalog.products, store.id, currency),
+                  const ordered = unpaid.map((item) => {
+                    const product = dishProduct(item, catalog.products, store.id, currency);
+                    return {
+                    product,
                     quantity: item.quantity,
                     modifiers: item.modifiers ?? [],
                     components: item.components ?? [],
                     orderItemId: item.id,
                     instruction: item.note ?? undefined,
-                    skipRecipe: item.skip_recipe === true,
+                    skipRecipe: item.skip_recipe === true || product.sell_without_recipe === true,
                     unitPriceCents: item.unit_price_cents,
                     ...portionOf(item),
-                  }));
+                    };
+                  });
                   const loaded =
                     ordered.length > 0 ? applyCart(emptyCart, { type: "load_order", lines: ordered }) : applyCart(emptyCart, { type: "clear" });
                   const state = withPending(loaded.error ? emptyCart : loaded.state, pending, catalog.products, store.id, currency);
@@ -2701,7 +2713,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
           title={details.title}
           perVariant={details.perVariant}
           currency={currency}
-          online={online && session.mode === "online"}
+          online={online}
           storeId={store.id}
           permissions={session.user.permissions}
           groups={groupsFor(menu, details.product.id)}

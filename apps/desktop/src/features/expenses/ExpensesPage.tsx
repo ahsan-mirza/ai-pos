@@ -14,8 +14,10 @@ import type { CashierSession } from "../auth/session";
 import { businessCurrency } from "../checkout/currency";
 import { Banner, control } from "../inventory/ui";
 import { RetailRequestError, retailCall } from "../../lib/retailClient";
+import { isSignedInRequired, retailProblem } from "../../lib/retailProblem";
 import { inTauri, listLocalExpenses, rememberPettyBalance, type LocalExpenseRow } from "../../lib/tauri";
 import { OFFLINE_NOTICE } from "../sync/connectivity";
+import { useRegisterConnection } from "../sync/registerConnection";
 import { localExpenseLabel } from "./localExpense";
 import { ExpenseCategoryBreakdown } from "./ExpenseCategoryBreakdown";
 import {
@@ -48,7 +50,7 @@ interface StoreRow {
 
 function problem(caught: unknown, fallback: string): string {
   if (caught instanceof RetailRequestError && caught.offline) return OFFLINE_NOTICE;
-  return caught instanceof Error ? caught.message : fallback;
+  return retailProblem(caught, fallback);
 }
 
 function localAsExpense(row: LocalExpenseRow): Expense {
@@ -85,7 +87,8 @@ function localAsExpense(row: LocalExpenseRow): Expense {
 }
 
 export function ExpensesPage({ session }: { session: CashierSession }) {
-  const online = session.mode === "online";
+  const connection = useRegisterConnection();
+  const online = !connection.offline;
   const desktop = inTauri();
   const lockedStore = session.user.store_id || terminal()?.store_id || null;
   const canRecord = online || desktop;
@@ -113,24 +116,31 @@ export function ExpensesPage({ session }: { session: CashierSession }) {
         setStores(rows);
         setStoreId((current) => current || lockedStore || rows.find((store) => !store.is_warehouse)?.id || rows[0]?.id || "");
       })
-      .catch((caught: unknown) => setError(problem(caught, "Branches could not be loaded.")));
+      .catch((caught: unknown) => {
+        if (desktop && isSignedInRequired(caught)) return;
+        setError(problem(caught, "Branches could not be loaded."));
+      });
   }, [lockedStore, online]);
 
   const load = useCallback(async () => {
     if (storeId === "") return;
     const localRows = desktop ? await listLocalExpenses(storeId).catch(() => []) : [];
     const pending = localRows.filter((row) => row.status !== "synced").map(localAsExpense);
+    const localPaint =
+      pending.length > 0
+        ? {
+            items: pending,
+            total_cents: pending.reduce((sum, row) => sum + row.total_cents, 0),
+            recoverable_tax_cents: 0,
+            by_category: [],
+          }
+        : null;
+    if (desktop) {
+      setData(localPaint);
+      setError(null);
+    }
     if (!online) {
-      setData(
-        pending.length > 0
-          ? {
-              items: pending,
-              total_cents: pending.reduce((sum, row) => sum + row.total_cents, 0),
-              recoverable_tax_cents: 0,
-              by_category: [],
-            }
-          : null,
-      );
+      if (!desktop) setData(localPaint);
       setError(null);
       return;
     }
@@ -145,7 +155,7 @@ export function ExpensesPage({ session }: { session: CashierSession }) {
         retailCall<PettyCash>("GET", `/api/v1/expenses/petty-cash/${storeId}`),
       ]);
       if (desktop) void rememberPettyBalance(storeId, float.balance_cents).catch(() => undefined);
-      setData({ ...list, items: [...pending, ...list.items] });
+      setData({ ...list, items: [...pending, ...(list.items ?? [])] });
       setPetty(float);
       setError(null);
     } catch (caught) {
@@ -156,6 +166,10 @@ export function ExpensesPage({ session }: { session: CashierSession }) {
           recoverable_tax_cents: 0,
           by_category: [],
         });
+      }
+      if (desktop && (isSignedInRequired(caught) || (caught instanceof RetailRequestError && caught.offline))) {
+        setError(null);
+        return;
       }
       setError(problem(caught, "Could not load expenses."));
     }

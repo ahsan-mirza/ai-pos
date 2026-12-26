@@ -1,5 +1,7 @@
 import { Permission } from "@ai-pos/shared-types";
 import { useEffect, useMemo, useState } from "react";
+import { inTauri } from "../../lib/tauri";
+import { useRegisterConnection } from "../sync/registerConnection";
 import { PageFrame } from "../../components/shell/RegisterShell";
 import type { CashierSession } from "../auth/session";
 import { useCapabilities } from "../../lib/capabilities";
@@ -53,7 +55,32 @@ export function InventoryPage({ session }: { session: CashierSession }) {
     window.addEventListener("ai-pos-inventory-tab", applyHandoff);
     return () => window.removeEventListener("ai-pos-inventory-tab", applyHandoff);
   }, [tabs]);
-  const online = session.mode === "online";
+  const connection = useRegisterConnection();
+  const online = !connection.offline;
+  const [stockStale, setStockStale] = useState(false);
+  useEffect(() => {
+    if (online || !inTauri()) {
+      setStockStale(false);
+      return;
+    }
+    let cancelled = false;
+    const read = () => {
+      void import("@tauri-apps/api/core")
+        .then((core) => core.invoke<{ stale?: boolean }>("local_stock_freshness"))
+        .then((freshness) => {
+          if (!cancelled) setStockStale(Boolean(freshness.stale));
+        })
+        .catch(() => {
+          if (!cancelled) setStockStale(false);
+        });
+    };
+    read();
+    const timer = window.setInterval(read, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [online]);
   const allow = (permission: string) => permissions.includes(permission);
   const manage = allow(Permission.PortalInventoryManage);
   const pharmacyCatalogue = manage || allow(Permission.PharmacyCatalogue);
@@ -81,7 +108,7 @@ export function InventoryPage({ session }: { session: CashierSession }) {
       sync={
         online
           ? { tone: "live", label: "Live", title: "Inventory changes use the server ledger." }
-          : { tone: "offline", label: "Offline", title: "Inventory changes stay closed until the connection returns." }
+          : { tone: "offline", label: "Offline", title: "Local stock syncs in the background." }
       }
       drawer={null}
     >
@@ -92,7 +119,7 @@ export function InventoryPage({ session }: { session: CashierSession }) {
           <>
             <InventoryTabNavigation tabs={tabs} activeTab={current} onChange={setTab} />
             <div className={inventoryContentClass}>
-              {!online ? <Banner tone="info">{inventoryConnectionNotice(profile)}</Banner> : null}
+              {!online && stockStale ? <Banner tone="info">{inventoryConnectionNotice(profile)}</Banner> : null}
               <Panel id={current} access={props} onOpenPurchaseOrders={() => setTab("purchase-orders")} />
             </div>
           </>

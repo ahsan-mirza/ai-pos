@@ -8,8 +8,6 @@ import {
   createCustomerLocal,
   flushSync,
   inTauri,
-  refreshCustomers,
-  refreshSerials,
   searchCustomersLocal,
   type CashierProfile,
   type NewRegisterCustomer,
@@ -30,8 +28,8 @@ export interface CustomerSync {
 /** Refreshes the register's customer and IMEI caches together; both fall back to what is cached. */
 export async function syncWholesaleCaches(): Promise<CustomerSync> {
   if (inTauri()) {
-    const [customers] = await Promise.all([refreshCustomers(), refreshSerials()]);
-    return { count: customers.customers.length, source: customers.source, message: customers.message };
+    const customers = await searchCustomersLocal("", 500);
+    return { count: customers.length, source: "cache", message: null };
   }
   try {
     browserCustomers = await listCustomersRemote();

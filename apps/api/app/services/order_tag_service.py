@@ -21,6 +21,8 @@ from app.core.errors import ApiError
 from app.models.restaurant import OrderTag, OrderTagCounter
 from app.models.store import Store
 from app.services import audit
+from app.tenancy.context import current_device_id
+from app.tenancy.scoping import bind_request_scope
 
 TAG_TYPES = ("TAKEAWAY", "DELIVERY")
 PREFIX = {"TAKEAWAY": "TW", "DELIVERY": "DL"}
@@ -28,9 +30,19 @@ SERVER_TAG = re.compile(r"^(TW|DL)[0-9]{3,6}$")
 OFFLINE_TAG = re.compile(r"^(TW|DL)-[A-Z0-9]{2,8}-[0-9]{3,6}$")
 
 
+def _bind_store(db: Session, store_id: uuid.UUID) -> None:
+    """Tag tables fail closed unless app.store_id is set. Bind the order's branch before reading or writing."""
+    bind_request_scope(db, store_id, current_device_id() or None)
+
+
 def tags_for(db: Session, order_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
     if not order_ids:
         return {}
+    from app.models.restaurant import OpenOrder
+
+    store_id = db.scalar(select(OpenOrder.store_id).where(OpenOrder.id.in_(order_ids)).limit(1))
+    if store_id is not None:
+        _bind_store(db, store_id)
     rows = db.scalars(select(OrderTag).where(OrderTag.id.in_(order_ids))).all()
     return {row.id: row.tag for row in rows}
 
@@ -63,6 +75,7 @@ def assign(
 ) -> str:
     if service_type not in TAG_TYPES:
         raise ApiError(422, "tag_rejected", "This order type keeps the table name.")
+    _bind_store(db, store_id)
     if db.get(Store, store_id) is None:
         raise ApiError(404, "not_found", "Store was not found.")
     existing = db.get(OrderTag, order_id)

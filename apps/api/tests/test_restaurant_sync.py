@@ -2,7 +2,7 @@
 
 import uuid
 
-from tests.test_orders import CASHIER_ID, STORE_ID, line, setup
+from tests.test_orders import CASHIER_ID, STORE_ID, line, settle, setup
 from tests.test_returns import bearer, device, push
 from tests.test_terminal_activation import _key
 
@@ -143,3 +143,203 @@ def test_same_table_items_merge_into_the_open_order(client) -> None:
         params={"store_id": STORE_ID},
     )
     assert conflicts.json() == []
+
+
+def test_closed_order_rejects_later_offline_lines(client) -> None:
+    _token, table = setup(client)
+    first_item = line()
+    order_id = str(uuid.uuid4())
+    opened = {
+        "id": order_id,
+        "store_id": STORE_ID,
+        "table_id": table["id"],
+        "covers": 2,
+        "opened_by_id": CASHIER_ID,
+        "opened_at": "2026-11-21T08:00:00Z",
+        "items": [first_item],
+    }
+    created = client.post(
+        "/api/v1/sync/push",
+        headers=device(),
+        json={
+            "device_id": "till-a",
+            "events": [
+                {
+                    "idempotency_key": f"order-{order_id}",
+                    "entity_type": "open_order",
+                    "operation": "upsert",
+                    "payload": opened,
+                    "occurred_at": "2026-11-21T08:00:00Z",
+                }
+            ],
+        },
+    )
+    assert created.status_code == 200, created.text
+    current = client.get(f"/api/v1/orders/{order_id}", headers=device()).json()
+    paid = push(client, "sale", settle(current, [first_item["id"]]))
+    assert paid.status_code == 200, paid.text
+    closed = client.get(f"/api/v1/orders/{order_id}", headers=device()).json()
+    assert closed["status"] != "OPEN"
+    extra = line()
+    later = {
+        **opened,
+        "items": [first_item, extra],
+    }
+    rejected = client.post(
+        "/api/v1/sync/push",
+        headers=device(),
+        json={
+            "device_id": "till-b",
+            "events": [
+                {
+                    "idempotency_key": f"order-{order_id}-late",
+                    "entity_type": "open_order",
+                    "operation": "upsert",
+                    "payload": later,
+                    "occurred_at": "2026-11-21T08:10:00Z",
+                }
+            ],
+        },
+    )
+    assert rejected.status_code == 422, rejected.text
+    assert rejected.json()["error"]["code"] == "sync_rejected"
+    unchanged = client.get(f"/api/v1/orders/{order_id}", headers=device()).json()
+    assert {item["id"] for item in unchanged["items"]} == {first_item["id"]}
+    assert extra["id"] not in {item["id"] for item in unchanged["items"]}
+
+
+def test_takeaway_open_order_with_offline_tag_is_idempotent(client) -> None:
+    token, _table = setup(client)
+    category = client.post("/api/v1/categories", headers=bearer(token), json={"name": f"Tag {uuid.uuid4().hex[:8]}"})
+    assert category.status_code in (200, 201), category.text
+    dish = client.post(
+        "/api/v1/inventory/products",
+        headers=bearer(token),
+        json={
+            "sku": f"ZING-{uuid.uuid4().hex[:8]}",
+            "barcode": f"29{uuid.uuid4().hex[:8]}",
+            "name": "Zinger Burger",
+            "category_id": category.json()["id"],
+            "price_cents": 1200,
+            "item_type": "MADE_TO_ORDER",
+            "sell_without_recipe": True,
+            "opening_quantity": 0,
+        },
+    )
+    assert dish.status_code in (200, 201), dish.text
+    order_id = str(uuid.uuid4())
+    item = {
+        **line(),
+        "product_id": dish.json()["id"],
+        "unit_price_cents": 1200,
+        "skip_recipe": True,
+        "price_option_id": None,
+        "modifiers": [],
+        "note": None,
+        "sent_at": None,
+        "voided_at": None,
+        "void_reason": None,
+        "seat": None,
+    }
+    payload = {
+        "id": order_id,
+        "store_id": STORE_ID,
+        "service_type": "TAKEAWAY",
+        "table_id": None,
+        "covers": 1,
+        "name": "Stock Check",
+        "note": None,
+        "delivery_phone": None,
+        "delivery_address": None,
+        "opened_by_id": CASHIER_ID,
+        "opened_at": "2026-12-26T10:48:17Z",
+        "display_tag": "TW-DA11-001",
+        "items": [item],
+    }
+    event = {
+        "idempotency_key": f"open_order-{order_id}-1",
+        "entity_type": "open_order",
+        "operation": "upsert",
+        "payload": payload,
+        "occurred_at": "2026-12-26T10:48:17Z",
+    }
+    first = client.post("/api/v1/sync/push", headers=device(), json={"device_id": "till-a", "events": [event]})
+    assert first.status_code == 200, first.text
+    assert first.json()["results"][0]["status"] == "applied"
+    again = client.post("/api/v1/sync/push", headers=device(), json={"device_id": "till-a", "events": [event]})
+    assert again.status_code == 200, again.text
+    assert again.json()["results"][0]["status"] == "duplicate"
+    stored = client.get(f"/api/v1/orders/{order_id}", headers=device())
+    assert stored.status_code == 200, stored.text
+    body = stored.json()
+    assert body["service_type"] == "TAKEAWAY"
+    assert body["display_tag"] == "TW-DA11-001"
+    assert body["items"][0]["id"] == item["id"]
+
+
+def test_a_pos_super_admin_token_can_push_a_takeaway_open_order(client) -> None:
+    token, _table = setup(client)
+    category = client.post("/api/v1/categories", headers=bearer(token), json={"name": f"Tag {uuid.uuid4().hex[:8]}"})
+    assert category.status_code in (200, 201), category.text
+    dish = client.post(
+        "/api/v1/inventory/products",
+        headers=bearer(token),
+        json={
+            "sku": f"ZING-{uuid.uuid4().hex[:8]}",
+            "barcode": f"29{uuid.uuid4().hex[:8]}",
+            "name": "Zinger Burger",
+            "category_id": category.json()["id"],
+            "price_cents": 1200,
+            "item_type": "MADE_TO_ORDER",
+            "sell_without_recipe": True,
+            "opening_quantity": 0,
+        },
+    )
+    assert dish.status_code in (200, 201), dish.text
+    pin = client.post(
+        "/api/v1/auth/login-pin",
+        json={"username": "admin", "pin": "2468"},
+        headers=device(),
+    )
+    assert pin.status_code == 200, pin.text
+    assert pin.json()["scope"] == "pos"
+    order_id = str(uuid.uuid4())
+    item = {
+        **line(),
+        "product_id": dish.json()["id"],
+        "unit_price_cents": 1200,
+        "skip_recipe": True,
+        "price_option_id": None,
+        "modifiers": [],
+        "note": None,
+        "sent_at": None,
+        "voided_at": None,
+        "void_reason": None,
+        "seat": None,
+    }
+    payload = {
+        "id": order_id,
+        "store_id": STORE_ID,
+        "service_type": "TAKEAWAY",
+        "table_id": None,
+        "covers": 1,
+        "name": "Stock Check",
+        "note": None,
+        "delivery_phone": None,
+        "delivery_address": None,
+        "opened_by_id": CASHIER_ID,
+        "opened_at": "2026-12-26T10:48:17Z",
+        "display_tag": "TW-DA11-002",
+        "items": [item],
+    }
+    event = {
+        "idempotency_key": f"open_order-{order_id}-1",
+        "entity_type": "open_order",
+        "operation": "upsert",
+        "payload": payload,
+        "occurred_at": "2026-12-26T10:48:17Z",
+    }
+    headers = {**bearer(pin.json()["access_token"]), **device()}
+    pushed = client.post("/api/v1/sync/push", headers=headers, json={"device_id": "till-a", "events": [event]})
+    assert pushed.status_code == 200, pushed.text
+    assert pushed.json()["results"][0]["status"] == "applied"

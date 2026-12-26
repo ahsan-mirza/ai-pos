@@ -8,6 +8,7 @@ import {
 import { useEffect, useState } from "react";
 import { businessCurrency, businessTax } from "../../checkout/currency";
 import { RetailRequestError, retailCall } from "../../../lib/retailClient";
+import { isSignedInRequired, retailProblem } from "../../../lib/retailProblem";
 import { inTauri, saveLocalExpense, type LocalExpenseRow } from "../../../lib/tauri";
 import { prepareBill, type PreparedBill } from "../compressBill";
 import {
@@ -30,7 +31,7 @@ import { ExpenseValidationSummary } from "./ExpenseValidationSummary";
 
 function problem(caught: unknown, fallback: string): string {
   if (caught instanceof RetailRequestError && caught.offline) return "Expenses need a live connection.";
-  return caught instanceof Error ? caught.message : fallback;
+  return retailProblem(caught, fallback);
 }
 
 function focusField(field: ExpenseField) {
@@ -198,14 +199,14 @@ export function ExpenseFormModal({
     setBusy(true);
     setError(null);
     try {
-      if (inTauri() && offline) {
+      if (inTauri()) {
         onSaved(await keepLocal());
         return;
       }
       const row = await retailCall<Expense>("POST", "/api/v1/expenses", body);
       onSaved(row);
     } catch (caught) {
-      if (inTauri() && caught instanceof RetailRequestError && caught.offline) {
+      if (inTauri() && ((caught instanceof RetailRequestError && caught.offline) || isSignedInRequired(caught))) {
         try {
           onSaved(await keepLocal());
           return;

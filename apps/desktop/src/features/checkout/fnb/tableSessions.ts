@@ -336,10 +336,19 @@ export function occupyAreas(areas: DiningArea[], sessions: TableSession[]): Dini
     ...area,
     tables: area.tables.map((table) => {
       const session = open.find((row) => row.table_number.trim().toLowerCase() === table.label.trim().toLowerCase());
-      if (!session || table.status !== "free") return table;
+      if (!session) return table;
       const cents = session.items
         .filter((item) => item.kitchen_status !== "VOIDED")
-        .reduce((sum, item) => sum + item.unit_price_cents * item.quantity, 0);
+        .reduce((sum, item) => {
+          const price = Number(item.unit_price_cents);
+          const quantity = Number(item.quantity);
+          if (!Number.isFinite(price) || !Number.isFinite(quantity)) return sum;
+          return sum + price * quantity;
+        }, 0);
+      if (table.status !== "free") {
+        const shown = Number(table.open_cents);
+        return Number.isFinite(shown) ? table : { ...table, open_cents: cents };
+      }
       const sent = session.items.some((item) => item.kitchen_status !== "PENDING" && item.kitchen_status !== "VOIDED");
       const status: TableStatus = session.status === "BILL_PRINTED" ? "bill" : sent ? "ordered" : "seated";
       return {
@@ -437,7 +446,7 @@ function asOrderItems(session: TableSession, ids: Set<string>) {
       unit_price_cents: item.unit_price_cents,
       modifiers: modifiersOf(item),
       ...(priceOptionOf(item) ? { price_option_id: priceOptionOf(item)?.id } : {}),
-      ...(item.skip_recipe ? { skip_recipe: true } : {}),
+      skip_recipe: item.skip_recipe === true,
       note: item.note?.trim().slice(0, 160) || null,
     }));
 }

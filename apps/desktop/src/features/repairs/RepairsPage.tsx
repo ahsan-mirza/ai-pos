@@ -74,7 +74,9 @@ async function book(payload: Record<string, unknown>): Promise<void> {
     await enqueueBatch(batchId, [event]);
     await flushSync();
     const status = await batchStatus(batchId);
-    if (status?.status === "rejected") throw new Error(status.error ?? "The repair was rejected.");
+    if (status?.status === "rejected" || status?.status === "needs_attention") {
+      throw new Error(status.error ?? "The repair was rejected.");
+    }
     if (status?.status !== "synced") throw new Error("The repair is queued. It will book when the register is online.");
     return;
   }

@@ -52,7 +52,7 @@ export function PriceChangesPanel(access: Access) {
   const [formError, setFormError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const allRows = data ?? [];
+  const allRows = Array.isArray(data) ? data : [];
   const metrics = useMemo(() => priceChangeMetrics(allRows), [allRows]);
   const creators = useMemo(() => priceChangeCreators(allRows), [allRows]);
   const rows = useMemo(() => filterPriceChanges(allRows, filters, q), [allRows, filters, q]);

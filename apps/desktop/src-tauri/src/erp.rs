@@ -306,6 +306,12 @@ pub async fn refresh_floors(
 }
 
 #[tauri::command]
+pub fn requeue_stopped(state: tauri::State<AppState>) -> Result<i64, String> {
+    require_session(&state)?;
+    sync_center::requeue_stopped(&state.db)
+}
+
+#[tauri::command]
 pub fn rejected_count(state: tauri::State<AppState>) -> Result<i64, String> {
     sync_center::rejected_count(&state.db)
 }
@@ -606,7 +612,12 @@ pub fn refresh_register_permissions(state: tauri::State<AppState>) -> Result<Vec
         .replace_cached_permissions(&session.user.id, &permissions)?;
     state
         .db
-        .save_register_session(&session.user, session.mode, session.unlocked_at)?;
+        .save_register_session(
+            &session.user,
+            session.mode,
+            session.unlocked_at,
+            Some(token.as_str()),
+        )?;
     *state.session.lock().map_err(|err| err.to_string())? = Some(session);
     Ok(permissions)
 }

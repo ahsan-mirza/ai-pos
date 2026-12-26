@@ -39,6 +39,25 @@ fn fetch(config: &DesktopConfig) -> Result<Value, String> {
     response.json().map_err(|err| err.to_string())
 }
 
+fn cached_body(db: &Db) -> Result<Value, String> {
+    let cached: Option<String> = db.read(|conn| {
+        conn.query_row("SELECT body FROM menu_cache WHERE id = 1", [], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(|err| err.to_string())
+    })?;
+    let cached = cached
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .unwrap_or_else(|| serde_json::json!({ "groups": [], "products": {} }));
+    Ok(fill_option_prices(db, overlay_price_options(db, cached)))
+}
+
+/// Last menu stored on this till. Does not call the API.
+pub fn cached(db: &Db) -> Result<Value, String> {
+    cached_body(db)
+}
+
 /// The live menu when the API answers, else the last cached one, else an empty menu.
 pub fn refresh(db: &Db, config: &DesktopConfig) -> Result<Value, String> {
     match fetch(config) {
@@ -55,19 +74,7 @@ pub fn refresh(db: &Db, config: &DesktopConfig) -> Result<Value, String> {
             })?;
             Ok(fill_option_prices(db, menu))
         }
-        Err(_) => {
-            let cached: Option<String> = db.read(|conn| {
-                conn.query_row("SELECT body FROM menu_cache WHERE id = 1", [], |row| {
-                    row.get(0)
-                })
-                .optional()
-                .map_err(|err| err.to_string())
-            })?;
-            let cached = cached
-                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-                .unwrap_or_else(|| serde_json::json!({ "groups": [], "products": {} }));
-            Ok(fill_option_prices(db, overlay_price_options(db, cached)))
-        }
+        Err(_) => cached_body(db),
     }
 }
 
@@ -165,4 +172,9 @@ pub async fn refresh_menu(state: tauri::State<'_, crate::AppState>) -> Result<Va
     tauri::async_runtime::spawn_blocking(move || refresh(&db, &config))
         .await
         .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub fn cached_menu(state: tauri::State<'_, crate::AppState>) -> Result<Value, String> {
+    cached(&state.db)
 }

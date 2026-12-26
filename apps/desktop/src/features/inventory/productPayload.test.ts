@@ -141,6 +141,17 @@ describe("product form payload", () => {
     expect(updated.is_active).toBe(true);
   });
 
+  it("omits the ingredient requirement from a POS product save", () => {
+    const state = ready();
+    state.itemType = ItemType.MadeToOrder;
+    state.sellWithoutRecipe = true;
+    const created = productCreateBody(state, { ...options, fnb: true, ownSellWithoutRecipe: false });
+    const updated = productUpdateBody(state, { ...options, fnb: true, ownSellWithoutRecipe: false });
+    expect(created).not.toHaveProperty("sell_without_recipe");
+    expect(updated).not.toHaveProperty("sell_without_recipe");
+    expect(productUpdateBody(state, { ...options, fnb: true }).sell_without_recipe).toBe(true);
+  });
+
   it("covers the Business Pro product payload keys the drawer collects", () => {
     const body = productCreateBody(ready(), { ...options, fashion: true });
     for (const key of POS_PRODUCT_FIELDS) {

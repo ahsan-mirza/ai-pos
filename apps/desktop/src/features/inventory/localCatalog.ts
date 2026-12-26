@@ -1,11 +1,10 @@
-import { profileSpec, type ProductUpsert } from "@ai-pos/shared-types";
+import type { ProductUpsert } from "@ai-pos/shared-types";
 import type { ProductRow } from "./api";
 
-/** The offline inventory note names this register's business type. Pharmacy stays pharmacy. */
+/** Soft notice while the register is using the stock already saved on this till. */
 export function inventoryConnectionNotice(profile: string): string {
-  const name = profileSpec(profile).label;
-  const actions = profile === "pharmacy" ? "pharmacy lot actions" : `${name} changes`;
-  return `Showing the products saved on this register until the server answers. Stock adjustments, receiving, counts, transfers and ${actions} need a live connection.`;
+  void profile;
+  return "Using local stock. Changes will sync in the background.";
 }
 
 /** The menu already stored in SQLite, filtered the same way a short product search would be. */

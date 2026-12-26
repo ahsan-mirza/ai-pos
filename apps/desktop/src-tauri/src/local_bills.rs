@@ -485,6 +485,7 @@ fn draw_local_stock(tx: &rusqlite::Transaction<'_>, payload: &Value) -> Result<(
             params![quantity, product_id],
         )
         .map_err(|err| err.to_string())?;
+        crate::stock_local::apply_sale(tx, &product_id, quantity)?;
     }
     Ok(())
 }

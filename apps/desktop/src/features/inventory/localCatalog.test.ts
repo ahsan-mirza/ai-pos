@@ -18,15 +18,10 @@ function product(name: string, sku: string): ProductUpsert {
 }
 
 describe("inventory connection notice", () => {
-  it("names a restaurant or cafe instead of pharmacy", () => {
-    expect(inventoryConnectionNotice("restaurant")).toContain("Restaurant changes");
-    expect(inventoryConnectionNotice("restaurant")).not.toContain("pharmacy");
-    expect(inventoryConnectionNotice("cafe")).toContain("Cafe changes");
-    expect(inventoryConnectionNotice("cafe")).not.toContain("pharmacy");
-  });
-
-  it("keeps pharmacy lot actions on a pharmacy register", () => {
-    expect(inventoryConnectionNotice("pharmacy")).toContain("pharmacy lot actions");
+  it("tells the register that local stock will sync", () => {
+    expect(inventoryConnectionNotice("restaurant")).toBe("Using local stock. Changes will sync in the background.");
+    expect(inventoryConnectionNotice("cafe")).not.toContain("live connection");
+    expect(inventoryConnectionNotice("pharmacy")).not.toContain("pharmacy lot actions");
   });
 });
 

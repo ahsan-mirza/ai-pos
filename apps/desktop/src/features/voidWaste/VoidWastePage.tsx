@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { PageFrame } from "../../components/shell/RegisterShell";
 import type { CashierSession } from "../auth/session";
 import { useBusinessCurrency } from "../checkout/currency";
+import { useRegisterConnection } from "../sync/registerConnection";
 import { monthStartIso, todayIso } from "../restaurant/billHistory";
 import type { MovementRow } from "../inventory/api";
 import { RecordWasteModal } from "./RecordWasteModal";
@@ -37,7 +38,8 @@ export function VoidWastePage({ session }: { session: CashierSession }) {
   const storeId = session.user.store_id;
   const canReadReports = session.user.permissions.includes(Permission.PortalReportsRead);
   const canAdjust = session.user.permissions.includes(Permission.InventoryAdjustStock);
-  const online = session.mode === "online";
+  const connection = useRegisterConnection();
+  const online = !connection.offline;
 
   const [tab, setTab] = useState<VoidWasteTab>("all");
   const [filters, setFilters] = useState<VoidWasteFilters>(() => ({

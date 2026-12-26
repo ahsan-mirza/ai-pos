@@ -11,17 +11,18 @@ export interface MenuItemMetrics {
 
 /** Counts derived only from loaded catalogue rows — never invented. */
 export function menuItemMetrics(rows: readonly ProductRow[]): MenuItemMetrics {
+  const list = Array.isArray(rows) ? rows : [];
   let active = 0;
   let inactive = 0;
   let withRecipe = 0;
   let withPortions = 0;
-  for (const row of rows) {
+  for (const row of list) {
     if (row.is_active === false) inactive += 1;
     else active += 1;
     if (row.has_recipe === true) withRecipe += 1;
     if (activePriceOptions(row.price_options as MenuPriceOption[] | undefined).length >= 2) withPortions += 1;
   }
-  return { total: rows.length, active, inactive, withRecipe, withPortions };
+  return { total: list.length, active, inactive, withRecipe, withPortions };
 }
 
 export function portionCount(row: ProductRow): number {
@@ -51,7 +52,8 @@ export const EMPTY_MENU_ITEM_FILTERS: MenuItemFilters = {
 };
 
 export function filterMenuItems(rows: readonly ProductRow[], filters: MenuItemFilters): ProductRow[] {
-  return rows.filter((row) => {
+  const list = Array.isArray(rows) ? rows : [];
+  return list.filter((row) => {
     if (filters.category && (row.category ?? "") !== filters.category) return false;
     if (filters.activity === "active" && row.is_active === false) return false;
     if (filters.activity === "inactive" && row.is_active !== false) return false;

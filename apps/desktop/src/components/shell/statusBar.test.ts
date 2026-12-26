@@ -71,6 +71,15 @@ describe("status bar", () => {
         page: { tone: "live", label: "Online · Queue clear", title: "Back." },
       }),
     ).toEqual(["Activated", "Online"]);
+    expect(
+      labels({
+        sessionMode: "offline",
+        apiKnown: true,
+        apiReachable: true,
+        pending: 0,
+        page: null,
+      }),
+    ).toEqual(["Activated", "Online"]);
   });
 
   it("shows the queue while sales are still waiting", () => {

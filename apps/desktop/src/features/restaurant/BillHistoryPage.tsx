@@ -9,7 +9,6 @@ import {
   inTauri,
   localBillArchive,
   openDocumentPdf,
-  pullLocalBills,
   recentShifts,
   rememberLocalBills,
   shiftHistory,
@@ -17,7 +16,8 @@ import {
   type ShiftReturnRow,
   type ShiftSaleRow,
 } from "../../lib/tauri";
-import { useApiReachable, useBusinessCurrency } from "../checkout/currency";
+import { useBusinessCurrency } from "../checkout/currency";
+import { useRegisterConnection } from "../sync/registerConnection";
 import { printReceipt } from "../printing/print";
 import { BILLS_SYNCED_EVENT } from "../sync/autoReconnect";
 import { BillDetail } from "./BillDetail";
@@ -64,7 +64,7 @@ export function BillHistoryPage() {
   const { session, navigate } = useShell();
   const capabilities = useCapabilities();
   const showChannel = saleHistoryShowsChannel(capabilities);
-  const online = useApiReachable();
+  const online = !useRegisterConnection().offline;
   const currency = useBusinessCurrency();
   const canReturn = session.user.permissions.includes(Permission.PosRefund);
   const canCustomer = session.user.permissions.includes(Permission.CustomersManage);
@@ -141,7 +141,6 @@ export function BillHistoryPage() {
     let cancelled = false;
     void (async () => {
       if (inTauri()) {
-        await pullLocalBills().catch(() => 0);
         if (!cancelled) await readLocalRef.current().catch(() => undefined);
         return;
       }

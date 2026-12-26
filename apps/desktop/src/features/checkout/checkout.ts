@@ -10,7 +10,6 @@ import {
   batchStatus,
   createQuoteViaShell,
   enqueueBatch,
-  flushSync,
   inTauri,
   nextDocumentNumber,
   openQuotePdfViaShell,
@@ -18,7 +17,7 @@ import {
 } from "../../lib/tauri";
 import { capabilitiesAvailable, registerCapabilities, subscriptionHold } from "../../lib/capabilities";
 import { terminal } from "../../config/terminal";
-import { businessApiReachable, syncBusinessCurrency } from "./currency";
+import { registerConnectionNow } from "../sync/registerConnection";
 import { buildChargeEvents, type ChargeRequest } from "./queue";
 
 /** One Charge attempt. Retries of an unchanged cart reuse these idempotency keys. */
@@ -133,7 +132,7 @@ function cachedGate(): ChargeGate {
   const hold = subscriptionHold();
   return {
     pharmacyCatalog: registerCapabilities().enabled.has("pharmacy_catalog"),
-    offline: !businessApiReachable(),
+    offline: registerConnectionNow().offline,
     subscriptionLocked: hold !== null,
     profileReady: capabilitiesAvailable(),
     hold,
@@ -143,7 +142,6 @@ function cachedGate(): ChargeGate {
 
 /** Local entitlement check, then the cached gate. Settings refresh stays in the background. */
 async function resolveGate(): Promise<ChargeGate> {
-  void syncBusinessCurrency().catch(() => undefined);
   const gate = cachedGate();
   if (!inTauri()) return gate;
   try {
@@ -205,8 +203,7 @@ export async function submitCharge(batch: ChargeBatch): Promise<ChargeOutcome> {
       batch.enqueued = true;
     }
     const status = await batchStatus(batch.batchId).catch(() => null);
-    // The sale is already committed. Sync must not hold the receipt or the success screen.
-    void flushSync().catch(() => undefined);
+    // The sale is already committed. The background worker flushes the queue later.
     return settleLocalSale(status?.status ?? "pending", status?.error ?? null);
   }
 

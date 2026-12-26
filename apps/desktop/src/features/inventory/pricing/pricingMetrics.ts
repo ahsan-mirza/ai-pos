@@ -13,9 +13,10 @@ export function pricingMetrics(
   rows: readonly PricingDisplayRow[],
   changes: readonly PriceChangeRow[] | null,
 ): PricingMetrics {
+  const list = Array.isArray(rows) ? rows : [];
   let pricedItems = 0;
   let withPortions = 0;
-  for (const row of rows) {
+  for (const row of list) {
     if (row.retail_price_cents > 0) pricedItems += 1;
     if (activePriceOptions(row.price_options as MenuPriceOption[] | undefined).length >= 2) withPortions += 1;
   }

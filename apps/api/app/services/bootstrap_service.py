@@ -137,6 +137,7 @@ def _floor_body(session: Session, obj: object, operation: str) -> tuple[str, dic
             "name": obj.name,
             "position": int(obj.position or 0),
             "is_active": bool(obj.is_active),
+            "revision": int(obj.revision or 1),
         }
         if operation == "delete":
             body = {"id": str(obj.id), "kind": "area", "store_id": str(obj.store_id)}
@@ -160,6 +161,7 @@ def _floor_body(session: Session, obj: object, operation: str) -> tuple[str, dic
         "w": int(table.w or 0),
         "h": int(table.h or 0),
         "is_active": bool(table.is_active),
+        "revision": int(table.revision or 1),
     }
 
 

@@ -37,6 +37,8 @@ class DiningArea(TenantScoped, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(60))
     position: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Bumped on every layout change. Writers send the revision they read.
+    revision: Mapped[int] = mapped_column(Integer, default=1)
 
 
 class DiningTable(TenantScoped, TimestampMixin, Base):
@@ -59,6 +61,8 @@ class DiningTable(TenantScoped, TimestampMixin, Base):
     w: Mapped[int] = mapped_column(Integer, default=2)
     h: Mapped[int] = mapped_column(Integer, default=2)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Bumped on every layout change. Writers send the revision they read.
+    revision: Mapped[int] = mapped_column(Integer, default=1)
 
 
 class OpenOrder(TenantScoped, Base):

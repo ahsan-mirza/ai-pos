@@ -1,7 +1,20 @@
 import type { GiftCardProduct, StoreCreditVoucher } from "@ai-pos/shared-types";
 import { env, previewHeaders } from "../config/env";
 import { currentAccessToken } from "../features/auth/session";
+import { isSignedInRequired, LOCAL_COPY_NOTICE } from "./retailProblem";
 import { inTauri } from "./tauri";
+
+function rewriteSignedInError(error: RetailRequestError): RetailRequestError {
+  if (!isSignedInRequired(error) || !inTauri()) return error;
+  return new RetailRequestError(
+    error.status,
+    error.code,
+    LOCAL_COPY_NOTICE,
+    error.requestId,
+    error.details,
+    error.fieldErrors,
+  );
+}
 
 /** A refused or failed retail request; status 0 means the API could not be reached. */
 export class RetailRequestError extends Error {
@@ -53,13 +66,15 @@ export async function retailCall<T>(
           details?: unknown;
           field_errors?: Record<string, string>;
         };
-        throw new RetailRequestError(
-          parsed.status,
-          parsed.code,
-          parsed.message,
-          parsed.request_id ?? "",
-          parsed.details ?? null,
-          parsed.field_errors ?? null,
+        throw rewriteSignedInError(
+          new RetailRequestError(
+            parsed.status,
+            parsed.code,
+            parsed.message,
+            parsed.request_id ?? "",
+            parsed.details ?? null,
+            parsed.field_errors ?? null,
+          ),
         );
       } catch (inner) {
         if (inner instanceof RetailRequestError) throw inner;
@@ -162,13 +177,15 @@ export async function retailUpload(path: string, file: File): Promise<unknown> {
           details?: unknown;
           field_errors?: Record<string, string>;
         };
-        throw new RetailRequestError(
-          parsed.status,
-          parsed.code,
-          parsed.message,
-          parsed.request_id ?? "",
-          parsed.details ?? null,
-          parsed.field_errors ?? null,
+        throw rewriteSignedInError(
+          new RetailRequestError(
+            parsed.status,
+            parsed.code,
+            parsed.message,
+            parsed.request_id ?? "",
+            parsed.details ?? null,
+            parsed.field_errors ?? null,
+          ),
         );
       } catch (inner) {
         if (inner instanceof RetailRequestError) throw inner;

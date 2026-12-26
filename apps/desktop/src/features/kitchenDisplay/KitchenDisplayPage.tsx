@@ -11,6 +11,7 @@ import { useShell, useShellPage } from "../../components/shell/ShellContext";
 import { useCapabilities } from "../../lib/capabilities";
 import type { CashierSession } from "../auth/session";
 import { activeStore } from "../checkout/currency";
+import { useRegisterConnection } from "../sync/registerConnection";
 import { OrderRequestError } from "../orders/ordersClient";
 import { KitchenDisplayHeader } from "./KitchenDisplayHeader";
 import { KitchenDisplayToolbar } from "./KitchenDisplayToolbar";
@@ -34,7 +35,7 @@ import {
 import { kdsApi } from "./kdsApi";
 import { listenForStation } from "./live";
 
-const POLL_MS = 15_000;
+const POLL_MS = 30_000;
 const STATION_KEY = "axiz.kds.station";
 
 function loadStationId(): string | null {
@@ -56,6 +57,7 @@ function saveStationId(id: string) {
 export function KitchenDisplayPage({ session }: { session: CashierSession }) {
   const { enabled, foodAndBeverage, profile } = useCapabilities();
   const { setRegisterStatus } = useShell();
+  const register = useRegisterConnection();
   const store = activeStore();
   const storeId = store.id;
   const branchName = store.name;
@@ -100,10 +102,12 @@ export function KitchenDisplayPage({ session }: { session: CashierSession }) {
         ? { tone: "live" as const, label: "Live", title: "Kitchen tickets sync with POS in real time." }
         : connection === "reconnecting"
           ? { tone: "pending" as const, label: "Reconnecting", title: "Reconnecting the kitchen live channel." }
-          : { tone: "offline" as const, label: "Offline", title: "Live kitchen sync is unavailable." };
+          : register.offline
+            ? { tone: "offline" as const, label: "Offline", title: "Live kitchen sync is unavailable." }
+            : { tone: "pending" as const, label: "Kitchen link", title: "Kitchen tickets are not updating live." };
     setRegisterStatus(sync);
     return () => setRegisterStatus(null);
-  }, [connection, setRegisterStatus]);
+  }, [connection, register.offline, setRegisterStatus]);
 
   const replace = useCallback((ticket: KitchenTicket) => {
     setTickets((current) => mergeBoard(current, [ticket]));
@@ -356,7 +360,9 @@ export function KitchenDisplayPage({ session }: { session: CashierSession }) {
       ? { tone: "live" as const, label: "Live", title: "Kitchen tickets sync with POS in real time." }
       : connection === "reconnecting"
         ? { tone: "pending" as const, label: "Reconnecting", title: "Reconnecting the kitchen live channel." }
-        : { tone: "offline" as const, label: "Offline", title: "Live kitchen sync is unavailable." };
+        : register.offline
+          ? { tone: "offline" as const, label: "Offline", title: "Live kitchen sync is unavailable." }
+          : { tone: "pending" as const, label: "Kitchen link", title: "Kitchen tickets are not updating live." };
 
   if (!kdsEnabled || unsupported) {
     return (

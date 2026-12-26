@@ -99,6 +99,9 @@ pub async fn restaurant_request(
         }
         if method == "GET" {
             let _ = crate::api_cache::remember(&db, &path, &value);
+            if path.starts_with("/api/v1/dining/floor") {
+                let _ = crate::floor_local::apply_server_floor(&db, &config.store_id, &value);
+            }
             if path.starts_with("/api/v1/orders?") {
                 if let Some(rows) = value.as_array() {
                     let _ = crate::orders_local::remember_list(&db, &config.store_id, rows);
@@ -124,11 +127,7 @@ fn local_restaurant(
 ) -> Result<Option<Value>, String> {
     if method == "GET" {
         if path.starts_with("/api/v1/dining/floor") {
-            let mut floor = if let Ok(Some(cached)) = crate::api_cache::cached(db, path) {
-                cached
-            } else {
-                crate::orders_local::floor_from_register(db, store_id)?
-            };
+            let mut floor = crate::floor_local::current_floor(db, store_id)?;
             crate::orders_local::paint_floor(db, store_id, &mut floor)?;
             return Ok(Some(floor));
         }

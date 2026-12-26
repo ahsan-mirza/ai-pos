@@ -108,7 +108,7 @@ export async function submitReturn(batch: ReturnBatch): Promise<ChargeOutcome> {
     }
     const status = await batchStatus(batch.batchId).catch(() => null);
     if (status?.status === "synced") return { kind: "recorded" };
-    if (status?.status === "rejected") {
+    if (status?.status === "rejected" || status?.status === "needs_attention") {
       return { kind: "rejected", message: status.error ?? "The API rejected the return. The local copy is kept." };
     }
     return { kind: "queued", message };

@@ -9,15 +9,16 @@ export interface PriceChangeMetrics {
 
 /** KPIs from the full loaded list (API returns recent changes), never from the visible page alone. */
 export function priceChangeMetrics(rows: readonly PriceChange[]): PriceChangeMetrics {
+  const list = Array.isArray(rows) ? rows : [];
   let scheduled = 0;
   let applied = 0;
   let cancelled = 0;
-  for (const row of rows) {
+  for (const row of list) {
     if (row.status === "SCHEDULED") scheduled += 1;
     else if (row.status === "APPLIED") applied += 1;
     else if (row.status === "CANCELLED") cancelled += 1;
   }
-  return { total: rows.length, scheduled, applied, cancelled };
+  return { total: list.length, scheduled, applied, cancelled };
 }
 
 export type PriceChangeStatusFilter = "ALL" | PriceChangeStatus;

@@ -95,6 +95,40 @@ impl TokenResponse {
     pub(crate) fn is_pos_scope(&self) -> bool {
         self.scope == "pos"
     }
+
+    pub(crate) fn access_token(&self) -> &str {
+        self.access_token.as_str()
+    }
+}
+
+/// Renew a POS access token while the current one is still accepted, including the short grace after exp.
+pub fn refresh_access_token(config: &DesktopConfig, token: &str) -> Result<Option<String>, String> {
+    if token.trim().is_empty() || config.api_base_url.contains("not-activated") {
+        return Ok(None);
+    }
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|err| err.to_string())?;
+    let response = client
+        .post(format!("{}/api/v1/auth/refresh", config.api_base_url))
+        .headers(config.auth_headers())
+        .header("Authorization", format!("Bearer {token}"))
+        .send()
+        .map_err(|err| err.to_string())?;
+    let status = response.status();
+    if status.as_u16() == 401 || status.as_u16() == 403 {
+        return Ok(None);
+    }
+    if !status.is_success() {
+        return Err("The online session could not be renewed.".into());
+    }
+    let body: TokenResponse = response.json().map_err(|err| err.to_string())?;
+    if body.access_token().is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(body.access_token().to_string()))
 }
 
 #[derive(Deserialize)]
@@ -131,8 +165,13 @@ fn require_pin(pin: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Offline first: a cashier already cached on this register unlocks from the local verifier.
-/// The server is asked only when that cache cannot open the register, so a PIN change still works online.
+/// A restored register is online-ready only when the stored Bearer is present.
+pub fn register_session_is_online_ready(token: Option<&str>) -> bool {
+    token.is_some_and(|value| !value.trim().is_empty())
+}
+
+/// When the API is reachable, unlock online first and keep the returned Bearer.
+/// A cached PIN opens the register only when the server cannot be reached.
 pub fn pin_login(
     db: &Db,
     config: &DesktopConfig,
@@ -141,16 +180,25 @@ pub fn pin_login(
 ) -> Result<PinUnlock, String> {
     let username = username.trim().to_lowercase();
     require_pin(pin)?;
-    if db.cached_user(&username)?.is_some() {
-        return match offline_login(db, &username, pin) {
-            Ok(unlocked) => Ok(unlocked),
-            Err(local_error) => finish_remote_login(db, config, &username, pin, local_error),
-        };
+    match remote_login(config, &username, pin) {
+        Remote::Accepted(response) => accept_remote(db, response, pin),
+        Remote::Refused { status, message } => {
+            if status == 403 {
+                db.remove_cached_user(&username)?;
+            }
+            Err(message)
+        }
+        Remote::Unreachable => {
+            if db.cached_user(&username)?.is_some() {
+                offline_login(db, &username, pin)
+            } else {
+                Err(OFFLINE_QUIET.into())
+            }
+        }
     }
-    finish_remote_login(db, config, &username, pin, OFFLINE_QUIET.into())
 }
 
-/// A selected profile. The PIN is checked on this register first, then online if the local verifier refuses.
+/// A selected profile. The server is asked first. The local verifier is used only when the API cannot be reached.
 pub fn unlock_by_id(
     db: &Db,
     config: &DesktopConfig,
@@ -158,45 +206,16 @@ pub fn unlock_by_id(
     pin: &str,
 ) -> Result<PinUnlock, String> {
     require_pin(pin)?;
-    if db.cached_user_by_id(user_id)?.is_some() {
-        return match offline_login_id(db, config, user_id, pin) {
-            Ok(unlocked) => Ok(unlocked),
-            Err(local_error) => finish_remote_unlock(db, config, user_id, pin, local_error),
-        };
-    }
-    finish_remote_unlock(db, config, user_id, pin, OFFLINE_QUIET.into())
-}
-
-fn finish_remote_login(
-    db: &Db,
-    config: &DesktopConfig,
-    username: &str,
-    pin: &str,
-    local_error: String,
-) -> Result<PinUnlock, String> {
-    match remote_login(config, username, pin) {
-        Remote::Accepted(response) => accept_remote(db, response, pin),
-        Remote::Refused { status, message } => {
-            if status == 403 {
-                db.remove_cached_user(username)?;
-            }
-            Err(message)
-        }
-        Remote::Unreachable => Err(local_error),
-    }
-}
-
-fn finish_remote_unlock(
-    db: &Db,
-    config: &DesktopConfig,
-    user_id: &str,
-    pin: &str,
-    local_error: String,
-) -> Result<PinUnlock, String> {
     match remote_unlock(config, user_id, pin) {
         Remote::Accepted(response) => accept_remote(db, response, pin),
         Remote::Refused { message, .. } => Err(message),
-        Remote::Unreachable => Err(local_error),
+        Remote::Unreachable => {
+            if db.cached_user_by_id(user_id)?.is_some() {
+                offline_login_id(db, config, user_id, pin)
+            } else {
+                Err(OFFLINE_QUIET.into())
+            }
+        }
     }
 }
 
@@ -700,7 +719,95 @@ mod tests {
     }
 
     #[test]
-    fn a_cached_pin_unlocks_without_waiting_for_the_server() {
+    fn a_restored_session_without_a_token_is_not_online_ready() {
+        assert!(!super::register_session_is_online_ready(None));
+        assert!(!super::register_session_is_online_ready(Some("")));
+        assert!(!super::register_session_is_online_ready(Some("   ")));
+        assert!(super::register_session_is_online_ready(Some("tok-live")));
+    }
+
+    fn cached_cashier(db: &crate::db::Db) {
+        let encoded = "scrypt$00112233445566778899aabbccddeeff$9de2f8791a80046bf8fb9d6d1280be7829d2d602181373450149888af19475d6";
+        db.set_local_meta("pin_salt", "test-pin-pepper-16chars")
+            .unwrap();
+        db.replace_synced_staff(
+            "branch-a",
+            &[crate::db::SyncedStaff {
+                user_id: "bilal".into(),
+                username: "bilal".into(),
+                full_name: "Bilal".into(),
+                store_id: Some("branch-a".into()),
+                role_name: "Cashier".into(),
+                permissions: "[\"pos:access\"]".into(),
+                pin_hash: encoded.into(),
+                is_active: true,
+                max_discount_bps: None,
+            }],
+            1,
+        )
+        .unwrap();
+    }
+
+    fn unlock_config(api_base_url: String) -> crate::sync::DesktopConfig {
+        crate::sync::DesktopConfig {
+            api_base_url,
+            api_key: "terminal-token-16".into(),
+            device_id: "till-a".into(),
+            store_id: "branch-a".into(),
+            tenant_domain: "baristo".into(),
+            tenant_slug: "baristo".into(),
+        }
+    }
+
+    #[test]
+    fn a_reachable_unlock_stores_the_online_token() {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 1024];
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                .ok();
+            loop {
+                match std::io::Read::read(&mut stream, &mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        buf.extend_from_slice(&chunk[..n]);
+                        if buf.windows(4).any(|window| window == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let body = r#"{"access_token":"tok-live","scope":"pos","user":{"id":"bilal","username":"bilal","full_name":"Bilal","store_id":"branch-a","role":{"name":"Cashier"},"permissions":["pos:access"]}}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        let path = std::env::temp_dir().join(format!("axiz-o7-online-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = crate::db::Db::open(&path).unwrap();
+        cached_cashier(&db);
+        let unlocked = super::unlock_by_id(&db, &unlock_config(format!("http://{addr}")), "bilal", "1357").unwrap();
+        let _ = server.join();
+        assert_eq!(unlocked.session.mode, "online");
+        assert_eq!(unlocked.access_token.as_deref(), Some("tok-live"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_cached_pin_unlocks_when_the_server_cannot_be_reached() {
         let path = std::env::temp_dir().join(format!("axiz-o7-fast-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let db = crate::db::Db::open(&path).unwrap();
@@ -723,21 +830,14 @@ mod tests {
             1,
         )
         .unwrap();
-        let config = crate::sync::DesktopConfig {
-            api_base_url: "http://192.0.2.1:9".into(),
-            api_key: "terminal-token-16".into(),
-            device_id: "till-a".into(),
-            store_id: "branch-a".into(),
-            tenant_domain: "baristo".into(),
-            tenant_slug: "baristo".into(),
-        };
+        let config = unlock_config("http://192.0.2.1:9".into());
         let started = std::time::Instant::now();
         let unlocked = super::unlock_by_id(&db, &config, "bilal", "1357").unwrap();
         assert_eq!(unlocked.session.mode, "offline");
         assert!(unlocked.access_token.is_none());
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(2),
-            "cached unlock waited on the server for {:?}",
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "unreachable unlock waited too long for {:?}",
             started.elapsed()
         );
         let named = super::pin_login(&db, &config, "bilal", "1357").unwrap();

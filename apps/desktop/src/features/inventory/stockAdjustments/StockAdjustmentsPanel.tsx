@@ -32,7 +32,7 @@ export function StockAdjustmentsPanel(access: WorkspaceAccess) {
       }),
     [access.storeId],
   );
-  const { data, error, loading, reload } = useResource(load, access.online);
+  const { data, error, loading, reload } = useResource(load, true);
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<AdjustmentFilters>(EMPTY_ADJUSTMENT_FILTERS);
   const [creating, setCreating] = useState(false);
@@ -85,14 +85,11 @@ export function StockAdjustmentsPanel(access: WorkspaceAccess) {
         title={copy.title}
         subtitle={copy.subtitle}
         canAdd={canWrite}
-        online={access.online}
+        online
         onAdd={() => setCreating(true)}
       />
 
       <AdjustmentApprovalPanel />
-      {access.online ? null : (
-        <Banner tone="info">Stock adjustments need a live connection. Unsupported offline writes are never queued as accepted.</Banner>
-      )}
       {canWrite ? null : (
         <Banner tone="info">You can view posted adjustments. Creating them requires inventory adjust permission.</Banner>
       )}
@@ -115,7 +112,7 @@ export function StockAdjustmentsPanel(access: WorkspaceAccess) {
         <StockAdjustmentModal
           row={null}
           pharmacy={access.pharmacy}
-          online={access.online}
+          online
           storeId={access.storeId}
           ingredientLabel={copy.itemLabel}
           onClose={() => setCreating(false)}

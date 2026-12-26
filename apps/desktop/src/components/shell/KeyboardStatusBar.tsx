@@ -27,8 +27,8 @@ import { useVirtualKeyboard } from "../../hooks/useVirtualKeyboard";
 import { ApiRejectedError, ApiUnavailableError, checkCardTerminal, peripheralSnapshot } from "../../lib/api";
 import { useAppVersion } from "../../lib/appVersion";
 import { capabilitiesAvailable, subscriptionHold, useCapabilities } from "../../lib/capabilities";
-import { noteSyncCounts, subscribeSyncActivity, type SyncSnapshot } from "../../lib/syncActivity";
-import { bootstrapReadiness, conflictCount, exitDemo, inTauri, openCashDrawer, pendingCount, probePrinter, readScale, rejectedCount, type PrinterProbe } from "../../lib/tauri";
+import { subscribeSyncActivity, type SyncSnapshot } from "../../lib/syncActivity";
+import { bootstrapReadiness, exitDemo, inTauri, openCashDrawer, probePrinter, readScale, type PrinterProbe } from "../../lib/tauri";
 import { VirtualKeyboard } from "../common/VirtualKeyboard";
 import { openHardwareSettings } from "./settingsEntry";
 import { useShell } from "./ShellContext";
@@ -131,7 +131,7 @@ export function KeyboardStatusBar() {
         });
     };
     load();
-    const timer = window.setInterval(load, 10_000);
+    const timer = window.setInterval(load, 30_000);
     return () => {
       stopped = true;
       window.clearInterval(timer);
@@ -196,7 +196,7 @@ export function KeyboardStatusBar() {
       if (stopped) unlisten();
       else stopReady = unlisten;
     });
-    const timer = window.setInterval(() => void look(), 15_000);
+    const timer = window.setInterval(() => void look(), 30_000);
     return () => {
       stopped = true;
       stopReady();
@@ -255,26 +255,6 @@ export function KeyboardStatusBar() {
 
   useEffect(() => subscribeSyncActivity(setSyncSnap), []);
 
-  useEffect(() => {
-    if (!inTauri()) return;
-    let stopped = false;
-    const poll = () => {
-      void Promise.all([pendingCount(), rejectedCount(), conflictCount()])
-        .then(([pending, failed, conflicts]) => {
-          if (!stopped) noteSyncCounts({ pending, failed, conflicts });
-        })
-        .catch(() => undefined);
-    };
-    poll();
-    const timer = window.setInterval(poll, 5_000);
-    const again = () => poll();
-    window.addEventListener("online", again);
-    return () => {
-      stopped = true;
-      window.clearInterval(timer);
-      window.removeEventListener("online", again);
-    };
-  }, []);
 
   useEffect(() => {
     if (!openId) return;

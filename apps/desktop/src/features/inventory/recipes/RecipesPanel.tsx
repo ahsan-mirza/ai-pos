@@ -37,7 +37,7 @@ export function RecipesPanel(access: WorkspaceAccess) {
   const [message, setMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const canWrite = Boolean(access.online && (access.manage || access.catalogAdmin));
+  const canWrite = false;
   const applicable = recipesApplicable(access.profile, enabled);
   const copy = recipePageCopy(access.profile);
   const scoped = useMemo(
@@ -112,7 +112,7 @@ export function RecipesPanel(access: WorkspaceAccess) {
       />
 
       <Banner tone="info">
-        Recipes deduct ingredients when the dish is sold. Saving or previewing a recipe does not move stock.
+        Recipes are set in Business Pro. This register can view them. Saving a recipe is not available on the till.
       </Banner>
       {error ? <Banner tone="error">{error}</Banner> : null}
       {actionError ? <Banner tone="error">{actionError}</Banner> : null}

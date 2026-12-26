@@ -1,10 +1,13 @@
 //! Open restaurant orders kept in SQLite so the floor, tabs, and kitchen send keep working offline.
 
+use std::collections::HashSet;
+
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use crate::api_cache::{chrono_now, new_id};
 use crate::db::{insert_events, Db, QueuedEvent};
+use crate::sync::DesktopConfig;
 
 pub fn migrate(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
@@ -58,6 +61,87 @@ fn put_tx(tx: &rusqlite::Transaction<'_>, order: &Value, now: &str) -> Result<()
     )
     .map_err(|err| err.to_string())?;
     Ok(())
+}
+
+/// Background pull of open orders into SQLite. Screens read `list_open` and never call this.
+pub fn pull(db: &Db, config: &DesktopConfig) -> Result<(), String> {
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(2))
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .map_err(|err| err.to_string())?;
+    let url = format!(
+        "{}/api/v1/orders?store_id={}&status=OPEN",
+        config.api_base_url, config.store_id
+    );
+    let response = client
+        .get(url)
+        .headers(config.auth_headers())
+        .send()
+        .map_err(|err| err.to_string())?;
+    if !response.status().is_success() {
+        return Ok(());
+    }
+    let rows: Vec<Value> = response.json().map_err(|err| err.to_string())?;
+    remember_open_pull(db, &config.store_id, &rows)
+}
+
+fn pending_open_order_ids(db: &Db) -> Result<HashSet<String>, String> {
+    db.read(|conn| {
+        let mut statement = conn
+            .prepare("SELECT payload FROM sync_queue WHERE entity_type = 'open_order' AND status NOT IN ('synced', 'discarded')")
+            .map_err(|err| err.to_string())?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|err| err.to_string())?;
+        let mut ids = HashSet::new();
+        for row in rows {
+            let raw = row.map_err(|err| err.to_string())?;
+            if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+                if let Some(id) = value.get("id").and_then(Value::as_str) {
+                    if !id.is_empty() {
+                        ids.insert(id.to_string());
+                    }
+                }
+            }
+        }
+        Ok(ids)
+    })
+}
+
+/// Writes the server's open list without dropping tabs this till still has queued.
+fn remember_open_pull(db: &Db, store_id: &str, orders: &[Value]) -> Result<(), String> {
+    let pending = pending_open_order_ids(db)?;
+    let keep: HashSet<String> = orders
+        .iter()
+        .filter_map(|order| order.get("id").and_then(Value::as_str))
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .chain(pending)
+        .collect();
+    let now = chrono_now();
+    db.transaction(|tx| {
+        let local_ids: Vec<String> = {
+            let mut statement = tx
+                .prepare("SELECT id FROM local_orders WHERE store_id = ?1 AND status = 'OPEN'")
+                .map_err(|err| err.to_string())?;
+            let rows = statement
+                .query_map(params![store_id], |row| row.get::<_, String>(0))
+                .map_err(|err| err.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|err| err.to_string())?
+        };
+        for id in local_ids {
+            if keep.contains(&id) {
+                continue;
+            }
+            tx.execute("DELETE FROM local_orders WHERE id = ?1", params![id])
+                .map_err(|err| err.to_string())?;
+        }
+        for order in orders {
+            put_tx(tx, order, &now)?;
+        }
+        Ok(())
+    })
 }
 
 pub fn list_open(db: &Db, store_id: &str) -> Result<Vec<Value>, String> {
@@ -256,7 +340,7 @@ fn add_items_only(db: &Db, order: &mut Value, body: &Value) -> Result<(), String
             "void_reason": Value::Null,
             "paid_sale_id": Value::Null,
             "kitchen_status": Value::Null,
-            "skip_recipe": item.get("skip_recipe").cloned().unwrap_or(json!(false)),
+            "skip_recipe": stamped_skip_recipe(db, product_id, item.get("skip_recipe")),
             "price_option_id": item.get("price_option_id").cloned().unwrap_or(Value::Null),
         }));
     }
@@ -402,6 +486,9 @@ fn table_label(db: &Db, table_id: Option<&str>) -> Value {
     let Some(table_id) = table_id else {
         return Value::Null;
     };
+    if let Some(label) = crate::floor_local::label_for(db, table_id) {
+        return json!(label);
+    }
     let payloads = db.config_payloads("floor").unwrap_or_default();
     for text in payloads {
         let Ok(value) = serde_json::from_str::<Value>(&text) else {
@@ -416,9 +503,129 @@ fn table_label(db: &Db, table_id: Option<&str>) -> Value {
     Value::Null
 }
 
-fn queue(db: &Db, order: &Value, user_id: &str) -> Result<(), String> {
+/// Rebuild a queued open order from the local tab so a retry sends the priced option and recipe flag.
+pub fn refresh_queued(db: &Db, batch_id: &str) -> Result<(), String> {
+    let order_id: Option<String> = db.read(|conn| {
+        conn.query_row(
+            "SELECT json_extract(payload, '$.id') FROM sync_queue
+             WHERE batch_id = ?1 AND entity_type = 'open_order' LIMIT 1",
+            params![batch_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|err| err.to_string())
+    })?;
+    let Some(order_id) = order_id.filter(|id| !id.is_empty()) else {
+        return Ok(());
+    };
+    if get(db, &order_id)?.is_none() {
+        restore_queued_order(db, batch_id)?;
+    }
+    let Some(order) = get(db, &order_id)? else {
+        return fill_queued_item_fields(db, batch_id);
+    };
+    let user_id = order
+        .get("opened_by_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let payload = queued_payload(db, &order, &user_id);
+    let encoded = serde_json::to_string(&payload).map_err(|err| err.to_string())?;
+    db.read(|conn| {
+        conn.execute(
+            "UPDATE sync_queue SET payload = ?2 WHERE batch_id = ?1 AND entity_type = 'open_order'",
+            params![batch_id, encoded],
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(())
+    })
+}
+
+fn restore_queued_order(db: &Db, batch_id: &str) -> Result<(), String> {
+    let raw: Option<String> = db.read(|conn| {
+        conn.query_row(
+            "SELECT payload FROM sync_queue WHERE batch_id = ?1 AND entity_type = 'open_order' LIMIT 1",
+            params![batch_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|err| err.to_string())
+    })?;
+    let Some(raw) = raw else {
+        return Ok(());
+    };
+    let mut payload: Value = serde_json::from_str(&raw).map_err(|err| err.to_string())?;
+    if payload.get("id").and_then(Value::as_str).unwrap_or("").is_empty() {
+        return Ok(());
+    }
+    if payload.get("status").is_none() {
+        payload["status"] = json!("OPEN");
+    }
+    remember(db, &payload)
+}
+
+fn fill_queued_item_fields(db: &Db, batch_id: &str) -> Result<(), String> {
+    let raw: Option<String> = db.read(|conn| {
+        conn.query_row(
+            "SELECT payload FROM sync_queue WHERE batch_id = ?1 AND entity_type = 'open_order' LIMIT 1",
+            params![batch_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|err| err.to_string())
+    })?;
+    let Some(raw) = raw else {
+        return Ok(());
+    };
+    let mut payload: Value = serde_json::from_str(&raw).map_err(|err| err.to_string())?;
+    if let Some(items) = payload.get_mut("items").and_then(Value::as_array_mut) {
+        for item in items {
+            if item.get("price_option_id").is_none() {
+                item["price_option_id"] = Value::Null;
+            }
+            let product_id = item.get("product_id").and_then(Value::as_str).unwrap_or("");
+            item["skip_recipe"] = stamped_skip_recipe(db, product_id, item.get("skip_recipe"));
+        }
+    }
+    let encoded = serde_json::to_string(&payload).map_err(|err| err.to_string())?;
+    db.read(|conn| {
+        conn.execute(
+            "UPDATE sync_queue SET payload = ?2 WHERE batch_id = ?1 AND entity_type = 'open_order'",
+            params![batch_id, encoded],
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(())
+    })
+}
+
+fn product_sell_without_recipe(db: &Db, product_id: &str) -> Option<bool> {
+    if product_id.is_empty() {
+        return None;
+    }
+    db.read(|conn| {
+        conn.query_row(
+            "SELECT sell_without_recipe FROM products WHERE id = ?1",
+            params![product_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()
+        .map_err(|err| err.to_string())
+    })
+    .ok()
+    .flatten()
+    .map(|flag| flag != 0)
+}
+
+/// Open-order lines follow the saved menu item. A missing flag is not treated as recipe consumption.
+fn stamped_skip_recipe(db: &Db, product_id: &str, existing: Option<&Value>) -> Value {
+    if let Some(skip) = product_sell_without_recipe(db, product_id) {
+        return json!(skip);
+    }
+    existing.cloned().unwrap_or(json!(false))
+}
+
+fn queued_payload(db: &Db, order: &Value, user_id: &str) -> Value {
     let id = order.get("id").and_then(Value::as_str).unwrap_or("");
-    let now = chrono_now();
     let items = order
         .get("items")
         .and_then(Value::as_array)
@@ -426,6 +633,7 @@ fn queue(db: &Db, order: &Value, user_id: &str) -> Result<(), String> {
         .unwrap_or_default()
         .into_iter()
         .map(|item| {
+            let product_id = item.get("product_id").and_then(Value::as_str).unwrap_or("");
             json!({
                 "id": item.get("id"),
                 "product_id": item.get("product_id"),
@@ -437,10 +645,12 @@ fn queue(db: &Db, order: &Value, user_id: &str) -> Result<(), String> {
                 "sent_at": item.get("sent_at"),
                 "voided_at": item.get("voided_at"),
                 "void_reason": item.get("void_reason"),
+                "price_option_id": item.get("price_option_id").cloned().unwrap_or(Value::Null),
+                "skip_recipe": stamped_skip_recipe(db, product_id, item.get("skip_recipe")),
             })
         })
         .collect::<Vec<_>>();
-    let payload = json!({
+    json!({
         "id": id,
         "store_id": order.get("store_id"),
         "service_type": order.get("service_type"),
@@ -454,7 +664,13 @@ fn queue(db: &Db, order: &Value, user_id: &str) -> Result<(), String> {
         "opened_by_id": order.get("opened_by_id").and_then(Value::as_str).unwrap_or(user_id),
         "opened_at": order.get("opened_at"),
         "items": items,
-    });
+    })
+}
+
+fn queue(db: &Db, order: &Value, user_id: &str) -> Result<(), String> {
+    let id = order.get("id").and_then(Value::as_str).unwrap_or("");
+    let now = chrono_now();
+    let payload = queued_payload(db, order, user_id);
     let key = format!("open_order-{id}-{}", order.get("revision").and_then(Value::as_i64).unwrap_or(1));
     db.transaction(|tx| {
         match insert_events(
@@ -497,20 +713,36 @@ pub fn paint_floor(db: &Db, store_id: &str, floor: &mut Value) -> Result<(), Str
             };
             if let Some(object) = table.as_object_mut() {
                 if let Some(order) = order {
-                    object.insert("status".into(), json!("OCCUPIED"));
+                    object.insert("status".into(), json!("seated"));
                     object.insert("order_id".into(), order.get("id").cloned().unwrap_or(Value::Null));
                     object.insert("order_number".into(), order.get("number").cloned().unwrap_or(Value::Null));
+                    object.insert("covers".into(), order.get("covers").cloned().unwrap_or(json!(0)));
+                    object.insert("seated_at".into(), order.get("opened_at").cloned().unwrap_or(Value::Null));
+                    object.insert("open_cents".into(), json!(open_cents(order)));
                 } else if closed_locally {
-                    object.insert("status".into(), json!("FREE"));
+                    object.insert("status".into(), json!("free"));
                     object.insert("order_id".into(), Value::Null);
                     object.insert("order_number".into(), Value::Null);
+                    object.insert("open_cents".into(), json!(0));
+                } else if object.get("open_cents").and_then(Value::as_i64).is_none() {
+                    object.insert("open_cents".into(), json!(0));
                 }
+                let status = object.get("status").and_then(Value::as_str).unwrap_or("free").to_ascii_lowercase();
+                let status = match status.as_str() {
+                    "free" | "available" => "free",
+                    "bill" => "bill",
+                    "ordered" => "ordered",
+                    "seated" | "occupied" => "seated",
+                    _ => "free",
+                };
+                object.insert("status".into(), json!(status));
             }
         }
     }
     Ok(())
 }
 
+#[allow(dead_code)]
 pub fn floor_from_register(db: &Db, store_id: &str) -> Result<Value, String> {
     let payloads = db.config_payloads("floor")?;
     let mut areas = Vec::new();
@@ -557,9 +789,12 @@ pub fn floor_from_register(db: &Db, store_id: &str) -> Result<Value, String> {
                 "w": table.get("w").cloned().unwrap_or(json!(1)),
                 "h": table.get("h").cloned().unwrap_or(json!(1)),
                 "is_active": true,
-                "status": if order.is_some() { "OCCUPIED" } else { "FREE" },
+                "status": if order.is_some() { "seated" } else { "free" },
                 "order_id": order.and_then(|row| row.get("id").cloned()),
                 "order_number": order.and_then(|row| row.get("number").cloned()),
+                "covers": order.and_then(|row| row.get("covers").cloned()).unwrap_or(json!(0)),
+                "seated_at": order.and_then(|row| row.get("opened_at").cloned()),
+                "open_cents": order.map(open_cents).unwrap_or(0),
             }));
         }
         assembled.push(json!({
@@ -590,6 +825,142 @@ mod tests {
         .unwrap();
         assert_eq!(order["status"], "OPEN");
         assert_eq!(list_open(&db, "store-1").unwrap().len(), 1);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn queued_open_order_keeps_the_priced_option_and_recipe_flag() {
+        let path = std::env::temp_dir().join(format!("orders-queue-{}.sqlite", new_id()));
+        let db = Db::open(&path).unwrap();
+        let order = json!({
+            "id": "order-1",
+            "store_id": "store-1",
+            "service_type": "TAKEAWAY",
+            "revision": 2,
+            "items": [{
+                "id": "line-1",
+                "product_id": "prod-1",
+                "quantity": 1,
+                "unit_price_cents": 900,
+                "price_option_id": "option-half",
+                "skip_recipe": true
+            }]
+        });
+        queue(&db, &order, "user-1").unwrap();
+        let payload: String = db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT payload FROM sync_queue WHERE entity_type = 'open_order'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())
+            })
+            .unwrap();
+        assert!(payload.contains("option-half"));
+        assert!(payload.contains("\"skip_recipe\":true"));
+        let key: String = db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT idempotency_key FROM sync_queue WHERE entity_type = 'open_order'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())
+            })
+            .unwrap();
+        assert_eq!(key, "open_order-order-1-2");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_missing_local_order_still_sends_the_priced_fields() {
+        let path = std::env::temp_dir().join(format!("orders-fill-{}.sqlite", new_id()));
+        let db = Db::open(&path).unwrap();
+        db.enqueue(
+            "batch-missing",
+            &[crate::db::QueuedEvent {
+                id: "evt-missing".into(),
+                idempotency_key: "open_order-missing-1".into(),
+                entity_type: "open_order".into(),
+                operation: "upsert".into(),
+                occurred_at: "2026-12-26T12:00:00Z".into(),
+                payload: json!({
+                    "id": "missing-order",
+                    "items": [{"id": "line-1", "product_id": "prod-1", "quantity": 1, "unit_price_cents": 900}]
+                }),
+            }],
+        )
+        .unwrap();
+        refresh_queued(&db, "batch-missing").unwrap();
+        assert!(get(&db, "missing-order").unwrap().is_some());
+        let payload: String = db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT payload FROM sync_queue WHERE batch_id = 'batch-missing'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())
+            })
+            .unwrap();
+        assert!(payload.contains("\"price_option_id\":null"));
+        assert!(payload.contains("\"skip_recipe\":false"));
+        let count: i64 = db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM sync_queue WHERE batch_id = 'batch-missing'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())
+            })
+            .unwrap();
+        assert_eq!(count, 1);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_queued_rebuild_stamps_skip_recipe_from_the_menu_item() {
+        let path = std::env::temp_dir().join(format!("orders-skip-{}.sqlite", new_id()));
+        let db = Db::open(&path).unwrap();
+        db.read(|conn| {
+            conn.execute(
+                "INSERT INTO products (id, store_id, sku, barcode, name, category, price_cents, currency, is_serialized, stock_quantity, sell_without_recipe)
+                 VALUES ('prod-prepared', 'store-1', 'SKU-P', 'BAR-P', 'Alo Paratha', 'Food', 300, 'AED', 0, 0, 1)",
+                [],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+        .unwrap();
+        db.enqueue(
+            "batch-prepared",
+            &[crate::db::QueuedEvent {
+                id: "evt-prepared".into(),
+                idempotency_key: "open_order-prepared-1".into(),
+                entity_type: "open_order".into(),
+                operation: "upsert".into(),
+                occurred_at: "2026-12-26T12:00:00Z".into(),
+                payload: json!({
+                    "id": "prepared-order",
+                    "items": [{"id": "line-1", "product_id": "prod-prepared", "quantity": 1, "unit_price_cents": 300}]
+                }),
+            }],
+        )
+        .unwrap();
+        refresh_queued(&db, "batch-prepared").unwrap();
+        let payload: String = db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT payload FROM sync_queue WHERE batch_id = 'batch-prepared'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())
+            })
+            .unwrap();
+        assert!(payload.contains("\"skip_recipe\":true"));
         let _ = std::fs::remove_file(path);
     }
 }

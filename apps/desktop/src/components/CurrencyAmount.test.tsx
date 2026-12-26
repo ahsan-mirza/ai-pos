@@ -16,4 +16,9 @@ describe("CurrencyAmount", () => {
     const html = renderToStaticMarkup(<CurrencyAmount cents={200} currency="AED" sign="−" />);
     expect(html).toContain("−2.00");
   });
+
+  it("still renders when the currency code is missing", () => {
+    const html = renderToStaticMarkup(<CurrencyAmount cents={1200} currency={undefined as unknown as string} />);
+    expect(html).toContain("12.00");
+  });
 });

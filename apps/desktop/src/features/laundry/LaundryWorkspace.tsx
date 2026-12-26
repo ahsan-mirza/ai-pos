@@ -5,6 +5,7 @@ import { inventoryContentClass, inventoryWorkspaceClass } from "../inventory/lay
 import { PinUnlock } from "../auth/PinUnlock";
 import type { CashierSession } from "../auth/session";
 import { SyncCenterModal } from "../sync/SyncCenterModal";
+import { useRegisterConnection } from "../sync/registerConnection";
 import { dashboardPhase, laundryCall, noticeFromError, registerSignedIn, sessionHeadline, type FloorNotice } from "./diagnostics";
 import { filterReady, nextActionCopy, packingProgress, priorityWork, productionColumns, recentGarments, reworkRate, stageDistribution, type FloorGarment, type ReadyFilter } from "./floorModel";
 import { LaundryActiveOrders, LaundryCataloguePage, LaundryCustomersPage } from "./LaundryReferencePages";
@@ -150,7 +151,7 @@ export function LaundryWorkspace({ session, onUnlocked }: { session: CashierSess
   const [authLost, setAuthLost] = useState(false);
   const [machinesLoaded, setMachinesLoaded] = useState(false);
   const [incidentsLoaded, setIncidentsLoaded] = useState(false);
-  const offlineRegister = session.mode === "offline";
+  const offlineRegister = useRegisterConnection().offline;
   const signedIn = registerSignedIn(session.mode) && !authLost;
 
   function fail(error: unknown): FloorNotice {

@@ -158,7 +158,20 @@ def get_principal(
         from app.services.addon_access import effective_permissions
         from app.tenancy.scoping import bind_request_scope
 
-        bind_request_scope(db, user.store_id, None)
+        store_id = user.store_id
+        device_id = None
+        # Super Admin tokens have no home store. Keep the register's branch so store-scoped rows can sync.
+        key = x_terminal_token or x_api_key
+        if key:
+            try:
+                device_principal = device_from_key(db, settings, key)
+            except ApiError:
+                device_principal = None
+            if device_principal is not None and device_principal.device is not None:
+                device_id = device_principal.device.id
+                if store_id is None:
+                    store_id = device_principal.device.store_id
+        bind_request_scope(db, store_id, device_id)
         return Principal(
             kind="user",
             scope=scope,  # type: ignore[arg-type]

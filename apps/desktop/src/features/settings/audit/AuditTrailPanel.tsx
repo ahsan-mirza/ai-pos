@@ -233,7 +233,7 @@ export function AuditTrailPanel({
         });
     };
     load();
-    const timer = window.setInterval(load, 15_000);
+    const timer = window.setInterval(load, 30_000);
     return () => {
       live = false;
       window.clearInterval(timer);

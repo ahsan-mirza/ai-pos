@@ -87,7 +87,7 @@ export function recipePageCopy(profile: string): {
   }
   return {
     title: "Recipes",
-    subtitle: "Manage recipes and ingredient requirements for menu items.",
+    subtitle: "View recipes and ingredient requirements for menu items.",
     searchPlaceholder: "Search recipes by dish or ingredient…",
   };
 }

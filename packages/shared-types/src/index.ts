@@ -1,4 +1,4 @@
-export { formatMoney, isValidImei, lineTaxCents } from "./money.js";
+export { currencyCode, formatMoney, isValidImei, lineTaxCents } from "./money.js";
 export { ADDRESS_MAX_LENGTH, addressError, normalizeAddress } from "./address.js";
 export { isStoreCode, normalizeStoreCode, storeCodeError } from "./storeCode.js";
 export {

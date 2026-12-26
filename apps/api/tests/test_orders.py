@@ -610,20 +610,19 @@ def test_occupied_table_reopens_the_same_order(client, session: Session) -> None
     )
     assert synced.status_code == 200, synced.text
     held = synced.json()["results"][0]
-    assert held["status"] == "awaiting_review" and held["conflict_id"]
+    assert held["status"] == "applied" and held.get("conflict_id") is None
     replay = client.post(
         "/api/v1/sync/push",
         headers=device(),
         json={"device_id": "register-1", "events": [clash_event]},
     )
     assert replay.status_code == 200, replay.text
-    assert replay.json()["results"][0]["conflict_id"] == held["conflict_id"]
-    assert replay.json()["results"][0]["status"] == "awaiting_review"
-    review = client.get(f"/api/v1/orders/{clash['id']}", headers=device())
-    assert review.status_code == 200, review.text
-    assert review.json()["status"] == "REVIEW"
-    assert review.json()["items"][0]["unit_price_cents"] == 1500
-    assert client.get(f"/api/v1/orders/{order['id']}", headers=device()).json()["status"] == "OPEN"
+    assert replay.json()["results"][0]["status"] == "duplicate"
+    merged = client.get(f"/api/v1/orders/{order['id']}", headers=device())
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["status"] == "OPEN"
+    assert clash["items"][0]["id"] in {item["id"] for item in merged.json()["items"]}
+    assert client.get(f"/api/v1/orders/{clash['id']}", headers=device()).status_code == 404
 
     from types import SimpleNamespace
 

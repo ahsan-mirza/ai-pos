@@ -195,7 +195,8 @@ describe("StockPanel assembly", () => {
     expect(page).toContain("<StockPanel access={access} onOpenPurchaseOrders={onOpenPurchaseOrders} />");
     const panel = readFileSync(fileURLToPath(new URL("./StockPanel.tsx", import.meta.url)), "utf8");
     expect(panel).toContain("data-receive-stock");
-    expect(panel).toContain("onClick={onOpenPurchaseOrders}");
+    expect(panel).toContain("onOpenPurchaseOrders?.()");
+    expect(panel).not.toContain("Stock figures need the live ledger");
   });
 });
 

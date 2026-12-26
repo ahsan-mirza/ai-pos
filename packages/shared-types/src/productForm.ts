@@ -303,6 +303,11 @@ export type ProductBodyOptions = {
   pharmacy: PharmacyDraft | null;
   /** When true, create payload sends null SKU and never a fabricated code. */
   skuHidden?: boolean;
+  /**
+   * Business Pro owns the prepared-item toggle. POS omits the field so a till
+   * save cannot change the ingredient requirement.
+   */
+  ownSellWithoutRecipe?: boolean;
 };
 
 export function productCreateBody(state: ProductFormState, options: ProductBodyOptions): Record<string, unknown> {
@@ -332,7 +337,6 @@ export function productCreateBody(state: ProductFormState, options: ProductBodyO
     minimum_age: state.minimumAge.trim() === "" ? null : Number(state.minimumAge),
     is_ingredient: options.fnb ? state.itemType === ItemType.RawIngredient : state.ingredient && !state.openPrice,
     item_type: state.itemType,
-    sell_without_recipe: Boolean(options.fnb && state.itemType === ItemType.MadeToOrder && state.sellWithoutRecipe),
     sellable_units: piecesOnly ? ["PIECE"] : ["PIECE", ...state.packs.filter((code) => code !== "PIECE")],
     opening_store_id: state.storeId || null,
     opening_quantity:
@@ -344,6 +348,9 @@ export function productCreateBody(state: ProductFormState, options: ProductBodyO
     min_reorder_level: whole(state.reorder || "0") ?? 0,
     ...fashion(state, options.fashion),
   };
+  if (options.ownSellWithoutRecipe !== false) {
+    body.sell_without_recipe = Boolean(options.fnb && state.itemType === ItemType.MadeToOrder && state.sellWithoutRecipe);
+  }
   if (options.pharmacy) body.pharmacy = pharmacyBody(options.pharmacy);
   return body;
 }
@@ -372,11 +379,13 @@ export function productUpdateBody(state: ProductFormState, options: ProductBodyO
     minimum_age: state.minimumAge.trim() === "" ? null : Number(state.minimumAge),
     is_ingredient: options.fnb ? state.itemType === ItemType.RawIngredient : state.ingredient && !state.openPrice,
     item_type: state.itemType,
-    sell_without_recipe: Boolean(options.fnb && state.itemType === ItemType.MadeToOrder && state.sellWithoutRecipe),
     sellable_units: piecesOnly ? ["PIECE"] : ["PIECE", ...state.packs.filter((code) => code !== "PIECE")],
     is_active: state.active,
     ...fashion(state, options.fashion),
   };
+  if (options.ownSellWithoutRecipe !== false) {
+    body.sell_without_recipe = Boolean(options.fnb && state.itemType === ItemType.MadeToOrder && state.sellWithoutRecipe);
+  }
   if (options.pharmacy) body.pharmacy = pharmacyBody(options.pharmacy);
   return body;
 }

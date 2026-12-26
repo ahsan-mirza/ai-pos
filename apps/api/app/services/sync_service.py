@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app import tax_authority
@@ -512,6 +512,22 @@ def push_batch(
             return SyncPushResponse(results=recovered)
         logger.exception("Sync batch conflicted with stored data.")
         raise ApiError(409, "conflict", "The batch conflicts with existing data.") from exc
+    except DBAPIError as exc:
+        db.rollback()
+        detail = str(getattr(exc, "orig", exc)).lower()
+        if "row-level security" in detail or "row level security" in detail:
+            failed = event
+            details: dict[str, object] = {}
+            if failed is not None:
+                details = {"idempotency_key": failed.idempotency_key, "entity_type": failed.entity_type}
+            raise ApiError(
+                422,
+                "sync_rejected",
+                "This change could not be stored for the register's branch.",
+                details=details or None,
+            ) from exc
+        logger.exception("Sync batch failed on a database error.")
+        raise
     except Exception as exc:
         db.rollback()
         failed = event

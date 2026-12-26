@@ -49,6 +49,7 @@ export function StockAdjustmentModal({
   onError: (message: string) => void;
 }) {
   const confirm = useConfirm();
+  void online;
   const adjustmentId = useRef(crypto.randomUUID());
   const [picked, setPicked] = useState<StockRow | null>(row);
   const [products, setProducts] = useState<ProductRow[]>([]);
@@ -68,12 +69,28 @@ export function StockAdjustmentModal({
   }, [row]);
 
   useEffect(() => {
-    if (row || !online) return;
+    if (row) return;
     void inventoryApi
-      .products({ limit: 100, store_id: storeId })
-      .then(setProducts)
+      .stock({ store_id: storeId, view: "stock" })
+      .then((summary) =>
+        setProducts(
+          summary.rows.map((item) => ({
+            id: item.product_id,
+            sku: item.sku,
+            name: item.name,
+            barcode: null,
+            price_cents: 0,
+            currency: "",
+            is_active: true,
+            category: item.category,
+            brand: item.brand,
+            stock_quantity: item.quantity_on_hand,
+            thumb_url: item.thumb_url,
+          })),
+        ),
+      )
       .catch(() => setProducts([]));
-  }, [row, online, storeId]);
+  }, [row, storeId]);
 
   const target = picked;
   const blocked = Boolean(pharmacy && target?.lot_controlled);
@@ -145,7 +162,7 @@ export function StockAdjustmentModal({
   async function save() {
     setShowErrors(true);
     setApiError(null);
-    if (formProblem || !online || blocked || !target || !targetStoreId || !reason || qty == null) {
+    if (formProblem || blocked || !target || !targetStoreId || !reason || qty == null) {
       if (formProblem) onError(formProblem);
       return;
     }
@@ -184,7 +201,7 @@ export function StockAdjustmentModal({
       footer={
         <StockAdjustmentFooter
           busy={busy}
-          canSave={online && !blocked && !formProblem}
+          canSave={!blocked && !formProblem}
           onCancel={() => void requestClose()}
           onSave={() => void save()}
         />
@@ -197,7 +214,6 @@ export function StockAdjustmentModal({
             here.
           </Banner>
         ) : null}
-        {!online ? <Banner tone="info">Stock adjustments need a live connection.</Banner> : null}
         <StockValidationMessage message={apiError} />
 
         {!row ? (

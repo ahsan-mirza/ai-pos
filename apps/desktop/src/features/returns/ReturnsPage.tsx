@@ -37,7 +37,7 @@ import {
   type LocalReturn,
 } from "../../lib/tauri";
 import type { CashierSession } from "../auth/session";
-import { useApiReachable } from "../checkout/currency";
+import { useRegisterConnection } from "../sync/registerConnection";
 import { registerHeaderStatus } from "../checkout/registerStatus";
 import { printReceipt } from "../printing/print";
 import type { ReceiptDoc } from "@ai-pos/receipt";
@@ -142,7 +142,7 @@ export function ReturnsPage({ session, openingInvoice = null }: ReturnsPageProps
   const [pulse, setPulse] = useState(0);
   const batchRef = useRef<ReturnBatch | null>(null);
   const { report, desktop } = useSyncEngine(pulse);
-  const apiReachable = useApiReachable();
+  const apiReachable = !useRegisterConnection().offline;
   const failedSync = useRejectedSyncCount(desktop, pulse);
   const codeInput = useRef<HTMLInputElement>(null);
   useShellPage(busy, setNotice);
@@ -1029,7 +1029,11 @@ function refundKind(entry: LocalReturn): RefundKind {
 const syncLabels: Record<LocalReturn["status"], { label: string; className: string }> = {
   synced: { label: "Synced", className: "text-zinc-500 dark:text-zinc-400" },
   pending: { label: "Queued", className: "text-amber-600 dark:text-amber-400" },
+  failed: { label: "Failed", className: "text-red-600 dark:text-red-400" },
   rejected: { label: "Rejected", className: "text-red-600 dark:text-red-400" },
+  needs_attention: { label: "Needs attention", className: "text-amber-600 dark:text-amber-400" },
+  conflict: { label: "Conflict", className: "text-amber-600 dark:text-amber-400" },
+  discarded: { label: "Discarded", className: "text-zinc-500 dark:text-zinc-400" },
 };
 
 function RecentReturnsTable({

@@ -3,7 +3,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useCapabilities } from "../../../lib/capabilities";
 import { useBusinessCurrency } from "../../checkout/currency";
 import { requestCatalogueSync } from "../../checkout/catalog";
+import { cachedMenu, cachedProducts, inTauri } from "../../../lib/tauri";
 import { inventoryApi, inventoryError, type ProductRow } from "../api";
+import { localMenuRows } from "../localCatalog";
 import type { WorkspaceAccess } from "../panels";
 import { useResource } from "../resource";
 import { Banner } from "../ui";
@@ -27,8 +29,14 @@ import {
 export function ModifiersPanel(access: WorkspaceAccess) {
   const { available, enabled } = useCapabilities();
   const currency = useBusinessCurrency();
-  const load = useCallback(() => inventoryApi.modifierGroups(), []);
-  const { data, error, loading, reload } = useResource(load, access.online);
+  const load = useCallback(async () => {
+    if (inTauri()) {
+      const menu = (await cachedMenu()) as { groups?: ModifierGroup[] };
+      if (Array.isArray(menu.groups) && menu.groups.length > 0) return menu.groups;
+    }
+    return inventoryApi.modifierGroups();
+  }, []);
+  const { data, error, loading, reload } = useResource(load, true);
   const [products, setProducts] = useState<ProductRow[]>([]);
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<ModifierFilters>(EMPTY_MODIFIER_FILTERS);
@@ -56,7 +64,14 @@ export function ModifiersPanel(access: WorkspaceAccess) {
   );
 
   useEffect(() => {
-    if (!access.online || !applicable) return;
+    if (!applicable) return;
+    if (inTauri()) {
+      void cachedProducts()
+        .then((rows) => setProducts(localMenuRows(rows, "")))
+        .catch(() => setProducts([]));
+      return;
+    }
+    if (!access.online) return;
     void inventoryApi
       .products({ limit: 500, store_id: access.storeId })
       .then(setProducts)

@@ -393,16 +393,6 @@ export function ProductDrawer({
     });
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
-    if (
-      menuRecipe &&
-      draft.itemType === ItemType.MadeToOrder &&
-      draft.active &&
-      !draft.sellWithoutRecipe &&
-      !draft.hasRecipe
-    ) {
-      setError("A recipe is required for this product. Add its raw ingredients before saving.");
-      return;
-    }
     setBusy(true);
     setError(null);
     const options = {
@@ -412,6 +402,7 @@ export function ProductDrawer({
       keptKeys,
       pharmacy: access.pharmacy ? pharmacy : null,
       skuHidden,
+      ownSellWithoutRecipe: false,
     };
     try {
       const included = variantRows.filter((row) => row.included);
@@ -834,11 +825,7 @@ export function ProductDrawer({
             <PortionPricingEditor rows={priceRows} onChange={setPriceRows} />
           ) : null}
           {menuRecipe && state.itemType === ItemType.MadeToOrder ? (
-            <RecipeConfigurationPanel
-              editing={editing}
-              sellWithoutRecipe={state.sellWithoutRecipe}
-              onChange={(sellWithoutRecipe) => patch({ sellWithoutRecipe })}
-            />
+            <RecipeConfigurationPanel sellWithoutRecipe={state.sellWithoutRecipe} />
           ) : null}
           {skuHidden ? null : (
             <Field label="SKU" required error={errors.sku} hint={editing ? "SKUs are fixed once a product exists." : "Letters, digits and dashes. Follows the name until you edit it."}>

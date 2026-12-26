@@ -72,6 +72,51 @@ fn safe(path: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "/-_?=&:.%+".contains(c))
 }
 
+/// Empty payload for a GET the register has not cached yet.
+/// Offset lists stay `{ rows, total }`. Limit-only lists that the API returns as arrays stay arrays.
+fn empty_offline_get(path: &str) -> Option<Value> {
+    let bare = path.split('?').next().unwrap_or(path);
+    if path.contains("offset=") {
+        return Some(json!({ "rows": [], "total": 0 }));
+    }
+    if bare == "/api/v1/pricing/matrix" {
+        return Some(json!({ "currency": "", "rows": [], "brands": [] }));
+    }
+    if bare == "/api/v1/inventory/batches" {
+        return Some(json!({ "rows": [], "total": 0 }));
+    }
+    if bare == "/api/v1/serials/search" {
+        return Some(json!({ "match": "none", "rows": [], "hint": null }));
+    }
+    if matches!(
+        bare,
+        "/api/v1/stores"
+            | "/api/v1/categories"
+            | "/api/v1/brands"
+            | "/api/v1/units"
+            | "/api/v1/products"
+            | "/api/v1/products/search"
+            | "/api/v1/pharmacy/products"
+            | "/api/v1/product-models"
+            | "/api/v1/inventory/suppliers"
+            | "/api/v1/inventory/counts"
+            | "/api/v1/inventory/movements"
+            | "/api/v1/expenses/suppliers"
+            | "/api/v1/payables/suppliers"
+            | "/api/v1/expenses"
+            | "/api/v1/expenses/categories"
+            | "/api/v1/sales"
+            | "/api/v1/recipes"
+            | "/api/v1/price-lists"
+            | "/api/v1/price-lists/changes"
+            | "/api/v1/menu/modifier-groups"
+    ) || path.contains("limit=")
+    {
+        return Some(json!([]));
+    }
+    None
+}
+
 fn with_total(path: &str, body: Value, total: Option<&str>) -> Value {
     if !path.contains("offset=") {
         return body;
@@ -107,6 +152,47 @@ pub(crate) fn laundry_blocked(path: &str, has_user_token: bool) -> bool {
 /// Audit trail reads need the cashier token (`audit:read`). Offline unlock has none.
 pub(crate) fn audit_blocked(path: &str, has_user_token: bool) -> bool {
     path.starts_with("/api/v1/audit-logs") && !has_user_token
+}
+
+fn has_user_token(user_token: &Option<String>) -> bool {
+    user_token
+        .as_ref()
+        .map(|token| !token.trim().is_empty())
+        .unwrap_or(false)
+}
+
+fn signed_in_refusal(status: u16, value: &Value) -> bool {
+    if status != 401 && status != 403 {
+        return false;
+    }
+    let message = value["error"]["message"]
+        .as_str()
+        .or_else(|| value["message"].as_str())
+        .unwrap_or("");
+    message.to_ascii_lowercase().contains("requires a signed-in user")
+}
+
+fn local_or_copy(
+    db: &crate::db::Db,
+    session: &crate::auth::Session,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Value, String> {
+    if let Some(local) = local_retail(db, session, method, path, body)? {
+        return Ok(local);
+    }
+    if method == "GET" {
+        if let Some(empty) = empty_offline_get(path) {
+            return Ok(empty);
+        }
+        return Err(failure(0, "offline", "Using this register’s copy."));
+    }
+    Err(failure(
+        0,
+        "offline",
+        "Using this register’s copy.",
+    ))
 }
 
 fn audit_export_path(path: &str) -> bool {
@@ -162,18 +248,13 @@ pub async fn retail_request(
         .lock()
         .map_err(|err| err.to_string())?
         .clone();
-    if laundry_blocked(&path, user_token.is_some()) || audit_blocked(&path, user_token.is_some()) {
-        if session.mode == "offline" {
-            return Err(failure(
-                0,
-                "offline",
-                "Production needs the server. This offline unlock has no access token.",
-            ));
-        }
+    if laundry_blocked(&path, has_user_token(&user_token))
+        || audit_blocked(&path, has_user_token(&user_token))
+    {
         return Err(failure(
-            401,
-            "authentication_required",
-            "This action requires a signed-in user.",
+            0,
+            "offline",
+            "This action needs a connection to the server.",
         ));
     }
     if !safe(&path) {
@@ -186,11 +267,11 @@ pub async fn retail_request(
     let config = state.config.clone();
     let db = state.db.clone();
     let offline_session = session.mode == "offline";
+    let tokenless = !has_user_token(&user_token);
     tauri::async_runtime::spawn_blocking(move || {
-        if offline_session {
-            if let Some(local) = local_retail(&db, &session, &method, &path, body.as_ref())? {
-                return Ok(local);
-            }
+        // A local session without a Bearer token must not call user-only routes as the device.
+        if offline_session || tokenless {
+            return local_or_copy(&db, &session, &method, &path, body.as_ref());
         }
         let client = reqwest::blocking::Client::builder()
             .connect_timeout(Duration::from_secs(2))
@@ -231,6 +312,9 @@ pub async fn retail_request(
         let value: Value = response.json().unwrap_or(Value::Null);
         let value = with_total(&path, value, total.as_deref());
         if !status.is_success() {
+            if signed_in_refusal(status.as_u16(), &value) {
+                return local_or_copy(&db, &session, &method, &path, body.as_ref());
+            }
             return Err(api_refusal(status.as_u16(), &value, &header_id));
         }
         if method == "GET" {
@@ -256,32 +340,55 @@ fn local_retail(
         if let Some(local) = crate::customers::serve_get(db, path).map_err(|err| failure(0, "offline", &err))? {
             return Ok(Some(local));
         }
+        let bare = path.split('?').next().unwrap_or(path);
+        if bare == "/api/v1/inventory/stock" {
+            let query = path.split('?').nth(1).unwrap_or("");
+            let param = |key: &str| {
+                query.split('&').find_map(|pair| {
+                    let (name, value) = pair.split_once('=')?;
+                    (name == key).then(|| value.replace('+', " "))
+                })
+            };
+            let summary = crate::stock_local::summary(
+                db,
+                &param("store_id").unwrap_or_default(),
+                &param("q").unwrap_or_default(),
+                &param("status").unwrap_or_default(),
+                &param("view").unwrap_or_else(|| "stock".into()),
+            )
+            .map_err(|err| failure(0, "offline", &err))?;
+            return Ok(Some(summary));
+        }
         if let Some(cached) = crate::api_cache::cached(db, path).map_err(|err| failure(0, "offline", &err))? {
             return Ok(Some(cached));
         }
-        let bare = path.split('?').next().unwrap_or(path);
         if let Some(cached) = crate::api_cache::cached_prefix(db, bare).map_err(|err| failure(0, "offline", &err))? {
             return Ok(Some(cached));
         }
-        // A list the register has never downloaded is empty offline, not a blocker.
-        if path.contains("offset=") || path.contains("limit=") {
-            return Ok(Some(json!({ "rows": [], "total": 0 })));
+        if bare == "/api/v1/expenses" {
+            return Ok(Some(json!({
+                "items": [],
+                "total_cents": 0,
+                "recoverable_tax_cents": 0,
+                "by_category": []
+            })));
         }
-        if matches!(
-            bare,
-            "/api/v1/stores"
-                | "/api/v1/categories"
-                | "/api/v1/brands"
-                | "/api/v1/units"
-                | "/api/v1/products"
-                | "/api/v1/inventory/suppliers"
-                | "/api/v1/expenses/suppliers"
-                | "/api/v1/payables/suppliers"
-                | "/api/v1/expenses"
-                | "/api/v1/expenses/categories"
-                | "/api/v1/sales"
-        ) {
-            return Ok(Some(json!([])));
+        if let Some(store_id) = bare.strip_prefix("/api/v1/expenses/petty-cash/") {
+            if !store_id.is_empty() && !store_id.contains('/') {
+                let balance = crate::local_expenses::cached_petty(db, store_id)
+                    .map_err(|err| failure(0, "offline", &err))?
+                    .unwrap_or(0);
+                return Ok(Some(json!({
+                    "store_id": store_id,
+                    "store_code": "",
+                    "balance_cents": balance,
+                    "entries": []
+                })));
+            }
+        }
+        // A list the register has never downloaded is empty offline, not a blocker.
+        if let Some(empty) = empty_offline_get(path) {
+            return Ok(Some(empty));
         }
         return Ok(None);
     }
@@ -289,6 +396,10 @@ fn local_retail(
     if let Some(saved) = crate::customers::serve_write(db, session, method, path, &payload)
         .map_err(|err| failure(422, "invalid", &err))?
     {
+        return Ok(Some(saved));
+    }
+    if method == "POST" && path.split('?').next() == Some("/api/v1/inventory/adjust") {
+        let saved = crate::stock_local::adjust(db, &payload).map_err(|err| failure(422, "invalid", &err))?;
         return Ok(Some(saved));
     }
     if supplier_write(method, path) {
@@ -427,7 +538,7 @@ pub async fn retail_upload(
     content_type: String,
     data_base64: String,
 ) -> Result<Value, String> {
-    let session = state
+    state
         .session()?
         .ok_or_else(|| failure(401, "locked", "Unlock the register first."))?;
     let user_token = state
@@ -435,18 +546,18 @@ pub async fn retail_upload(
         .lock()
         .map_err(|err| err.to_string())?
         .clone();
-    if laundry_blocked(&path, user_token.is_some()) {
-        if session.mode == "offline" {
-            return Err(failure(
-                0,
-                "offline",
-                "Production needs the server. This offline unlock has no access token.",
-            ));
-        }
+    if laundry_blocked(&path, has_user_token(&user_token)) {
         return Err(failure(
-            401,
-            "authentication_required",
-            "This action requires a signed-in user.",
+            0,
+            "offline",
+            "Photo upload needs a connection to the server.",
+        ));
+    }
+    if !has_user_token(&user_token) {
+        return Err(failure(
+            0,
+            "offline",
+            "Using this register’s copy.",
         ));
     }
     if !safe(&path) || !path.contains("/images") {
@@ -514,6 +625,9 @@ pub async fn retail_upload(
         let header_id = header_request_id(response.headers());
         let value: Value = response.json().unwrap_or(Value::Null);
         if !status.is_success() {
+            if signed_in_refusal(status.as_u16(), &value) {
+                return Err(failure(0, "offline", "Using this register’s copy."));
+            }
             return Err(api_refusal(status.as_u16(), &value, &header_id));
         }
         Ok(value)
@@ -915,5 +1029,76 @@ mod tests {
         assert_eq!(wrapped["rows"][0]["id"], "a");
         let plain = serde_json::json!([{"id": "a"}]);
         assert!(super::with_total("/api/v1/repairs?limit=30", plain, Some("4")).is_array());
+    }
+
+    #[test]
+    fn offline_limit_lists_keep_the_online_shape() {
+        let products = super::empty_offline_get("/api/v1/products?limit=500&store_id=s-1").unwrap();
+        assert!(products.is_array());
+        let stores = super::empty_offline_get("/api/v1/stores?limit=200").unwrap();
+        assert!(stores.is_array());
+        let page = super::empty_offline_get("/api/v1/repairs?offset=0&limit=25").unwrap();
+        assert_eq!(page["total"], 0);
+        assert!(page["rows"].is_array());
+        let matrix = super::empty_offline_get("/api/v1/pricing/matrix?limit=1000").unwrap();
+        assert!(matrix["rows"].is_array());
+        assert_eq!(matrix["currency"], "");
+        let batches = super::empty_offline_get("/api/v1/inventory/batches?limit=50").unwrap();
+        assert!(batches["rows"].is_array());
+        assert!(super::empty_offline_get("/api/v1/products/123").is_none());
+    }
+
+    #[test]
+    fn signed_in_api_copy_is_detected() {
+        let value = json!({ "error": { "message": "This action requires a signed-in user." } });
+        assert!(super::signed_in_refusal(403, &value));
+        assert!(!super::signed_in_refusal(403, &json!({ "error": { "message": "You do not have permission." } })));
+    }
+
+    #[test]
+    fn tokenless_local_session_reads_expenses_without_a_signed_in_error() {
+        let path = std::env::temp_dir().join(format!(
+            "axiz-retail-session-{}-{}.db",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let db = crate::db::Db::open(&path).expect("database");
+        let session = crate::auth::Session {
+            user: crate::auth::CashierProfile {
+                id: "user-1".into(),
+                username: "cashier".into(),
+                full_name: "Cashier".into(),
+                store_id: Some("store-1".into()),
+                role_name: "Manager".into(),
+                permissions: vec!["expenses:manage".into()],
+                max_discount_bps: None,
+                addon_modules: Vec::new(),
+                addon_synced_at: 0,
+                avatar_url: None,
+            },
+            mode: "online",
+            unlocked_at: 1,
+        };
+        let listed = super::local_or_copy(
+            &db,
+            &session,
+            "GET",
+            "/api/v1/expenses?from=2026-12-01&to=2026-12-26&store_id=store-1",
+            None,
+        )
+        .expect("local expenses");
+        assert!(listed["items"].is_array());
+        assert!(!listed.to_string().contains("signed-in"));
+        let petty = super::local_or_copy(
+            &db,
+            &session,
+            "GET",
+            "/api/v1/expenses/petty-cash/store-1",
+            None,
+        )
+        .expect("local petty cash");
+        assert_eq!(petty["balance_cents"], 0);
+        let _ = std::fs::remove_file(&path);
     }
 }

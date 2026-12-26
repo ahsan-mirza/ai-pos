@@ -352,6 +352,7 @@ pub fn feed_page(
 /// Where an 80 mm slip sits. The roll feeds from the top, so y stays 0. Parking the slip
 /// at the bottom of a taller form puts the ink below the cutter and the page comes out blank.
 /// A bitmap wider or taller than the driver page is fitted inside it; otherwise it stays 1:1.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn wide_placed(
     page_w: i32,
     page_h: i32,
@@ -390,6 +391,7 @@ pub fn gdi_bands(height: u32) -> Vec<(u32, u32)> {
 }
 
 /// Bottom-up 24-bit BGR for the rows `[start, start + rows)`. Black stays black.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn band_bgr24(width: u32, packed: &[u8], start: u32, rows: u32) -> Result<Vec<u8>, String> {
     let row_bytes = width.div_ceil(8) as usize;
     let stride = (width as usize)
@@ -833,16 +835,6 @@ fn paint_page(
 // }
 
 #[cfg(windows)]
-fn hardware_origin_offset(hdc: windows_sys::Win32::Graphics::Gdi::HDC) -> (i32, i32) {
-    use windows_sys::Win32::Graphics::Gdi::GetDeviceCaps;
-    const PHYSICALOFFSETX_IDX: i32 = 112;
-    const PHYSICALOFFSETY_IDX: i32 = 113;
-    let offset_x = unsafe { GetDeviceCaps(hdc, PHYSICALOFFSETX_IDX) };
-    let offset_y = unsafe { GetDeviceCaps(hdc, PHYSICALOFFSETY_IDX) };
-    (offset_x.max(0), offset_y.max(0))
-}
-
-#[cfg(windows)]
 pub fn print_gdi(
     name: &str,
     width: u32,
@@ -1117,222 +1109,6 @@ fn paint_wide_slip(
         }
     }
 }
-/// 80 mm only. Blits the receipt in horizontal strips from top to bottom so
-/// thermal GDI drivers do not clip or drop upper/middle rows on tall receipts.
-
-#[cfg(windows)]
-fn paint_wide_strips(
-    hdc: windows_sys::Win32::Graphics::Gdi::HDC,
-    width: u32,
-    height: u32,
-    pixels: &[u8],
-) -> Result<(), String> {
-    use windows_sys::Win32::Graphics::Gdi::{
-        GetDeviceCaps, StretchDIBits, BITMAPINFOHEADER, DIB_RGB_COLORS, HORZRES, LOGPIXELSX,
-        LOGPIXELSY, RGBQUAD, SRCCOPY, VERTRES,
-    };
-
-    #[repr(C)]
-    struct Info1 {
-        header: BITMAPINFOHEADER,
-        colors: [RGBQUAD; 2],
-    }
-
-    const STRIP_ROWS: u32 = 128;
-
-    let stride = (width as usize).div_ceil(32) * 4;
-
-    let expected_len = stride
-        .checked_mul(height as usize)
-        .ok_or_else(|| "Receipt bitmap size overflow.".to_string())?;
-
-    if width == 0 || height == 0 || pixels.len() != expected_len {
-        return Err(format!(
-            "The receipt image is malformed. width={} height={} stride={} actual={} expected={}",
-            width,
-            height,
-            stride,
-            pixels.len(),
-            expected_len
-        ));
-    }
-
-    if !pixels.iter().any(|byte| *byte != 0) {
-        return Err("The 80 mm receipt had no ink to print.".into());
-    }
-
-    // Convert bottom-up raster into top-down raster.
-    let mut top_down = vec![0u8; pixels.len()];
-
-    for top_row in 0..height as usize {
-        let bottom_row = height as usize - 1 - top_row;
-
-        let src_start = bottom_row * stride;
-        let dst_start = top_row * stride;
-
-        top_down[dst_start..dst_start + stride]
-            .copy_from_slice(&pixels[src_start..src_start + stride]);
-    }
-
-    // FIX: GetDeviceCaps indices must be i32 in windows-sys 0.61.2.
-    let horz_res = unsafe { GetDeviceCaps(hdc, HORZRES as i32) };
-    let vert_res = unsafe { GetDeviceCaps(hdc, VERTRES as i32) };
-    let dpi_x = unsafe { GetDeviceCaps(hdc, LOGPIXELSX as i32) };
-    let dpi_y = unsafe { GetDeviceCaps(hdc, LOGPIXELSY as i32) };
-
-    const PHYSICALOFFSETX: i32 = 112;
-    const PHYSICALOFFSETY: i32 = 113;
-
-    let offset_x = unsafe { GetDeviceCaps(hdc, PHYSICALOFFSETX) };
-    let offset_y = unsafe { GetDeviceCaps(hdc, PHYSICALOFFSETY) };
-
-    let dpi_x = if dpi_x > 0 { dpi_x } else { 203 };
-    let dpi_y = if dpi_y > 0 { dpi_y } else { 203 };
-
-    if horz_res <= 0 {
-        return Err(format!("Invalid GDI printable width HORZRES={}.", horz_res));
-    }
-
-    // Source raster is 203 DPI. Scale the receipt width to printable width.
-    let dest_w = horz_res;
-
-    let ppm_x = (dpi_x as i64 * 10_000 / 254).clamp(1, i32::MAX as i64) as i32;
-
-    let ppm_y = (dpi_y as i64 * 10_000 / 254).clamp(1, i32::MAX as i64) as i32;
-
-    eprintln!(
-        "[gdi:80mm:metrics] \
-        source={}x{} stride={} \
-        HORZRES={} VERTRES={} \
-        PHYSICALOFFSETX={} PHYSICALOFFSETY={} \
-        LOGPIXELSX={} LOGPIXELSY={} \
-        destination_width={} \
-        note=VERTRES_not_used_to_clip_receipt",
-        width, height, stride, horz_res, vert_res, offset_x, offset_y, dpi_x, dpi_y, dest_w,
-    );
-
-    let mut y_src = 0u32;
-    let mut strip_index = 0u32;
-    let mut total_copied: i64 = 0;
-
-    while y_src < height {
-        let rows = (height - y_src).min(STRIP_ROWS);
-
-        let src_offset = (y_src as usize)
-            .checked_mul(stride)
-            .ok_or_else(|| "Receipt strip offset overflow.".to_string())?;
-
-        let strip_len = (rows as usize)
-            .checked_mul(stride)
-            .ok_or_else(|| "Receipt strip size overflow.".to_string())?;
-
-        let src_end = src_offset
-            .checked_add(strip_len)
-            .ok_or_else(|| "Receipt strip range overflow.".to_string())?;
-
-        if src_end > top_down.len() {
-            return Err(format!(
-                "Invalid receipt strip range: start={} end={} buffer={}",
-                src_offset,
-                src_end,
-                top_down.len()
-            ));
-        }
-
-        let strip = &top_down[src_offset..src_end];
-
-        // Calculate strip positions from original source coordinates.
-        // This prevents cumulative rounding errors.
-        let dest_y_start = ((y_src as i64 * dpi_y as i64) / 203) as i32;
-
-        let dest_y_end = (((y_src + rows) as i64 * dpi_y as i64) / 203) as i32;
-
-        let dest_h = (dest_y_end - dest_y_start).max(1);
-
-        let info = Info1 {
-            header: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width as i32,
-                biHeight: -(rows as i32),
-                biPlanes: 1,
-                biBitCount: 1,
-                biCompression: 0,
-                biSizeImage: strip.len() as u32,
-                biXPelsPerMeter: ppm_x,
-                biYPelsPerMeter: ppm_y,
-                biClrUsed: 2,
-                biClrImportant: 2,
-            },
-            colors: [
-                RGBQUAD {
-                    rgbBlue: 255,
-                    rgbGreen: 255,
-                    rgbRed: 255,
-                    rgbReserved: 0,
-                },
-                RGBQUAD {
-                    rgbBlue: 0,
-                    rgbGreen: 0,
-                    rgbRed: 0,
-                    rgbReserved: 0,
-                },
-            ],
-        };
-
-        let copied = unsafe {
-            StretchDIBits(
-                hdc,
-                0,
-                dest_y_start,
-                dest_w,
-                dest_h,
-                0,
-                0,
-                width as i32,
-                rows as i32,
-                strip.as_ptr().cast(),
-                (&info as *const Info1).cast(),
-                DIB_RGB_COLORS,
-                SRCCOPY,
-            )
-        };
-
-        eprintln!(
-            "[gdi:80mm:strip] \
-            index={} source_y={} source_rows={} \
-            destination_y={} destination_h={} \
-            destination_width={} copied={}",
-            strip_index, y_src, rows, dest_y_start, dest_h, dest_w, copied
-        );
-
-        if copied <= 0 {
-            return Err(format!(
-                "GDI failed rendering 80 mm strip {} (source Y={}, rows={}, destination Y={}, height={}).",
-                strip_index,
-                y_src,
-                rows,
-                dest_y_start,
-                dest_h
-            ));
-        }
-
-        total_copied += copied as i64;
-        strip_index += 1;
-        y_src += rows;
-    }
-
-    eprintln!(
-        "[gdi:80mm:complete] strips={} source_rows={} copied_total={}",
-        strip_index, height, total_copied
-    );
-
-    if total_copied <= 0 {
-        return Err("80 mm GDI rendering produced no output.".into());
-    }
-
-    Ok(())
-}
-
 // #[cfg(windows)]
 // fn prepare_devmode(
 //     handle: windows_sys::Win32::Graphics::Printing::PRINTER_HANDLE,

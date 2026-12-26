@@ -116,7 +116,7 @@ export function FloorPlanPage() {
   }
 
   async function saveTable(table: DiningTable, changes: Partial<TableDraft>) {
-    const body = { area_id: table.area_id, label: table.label, seats: table.seats, shape: table.shape, x: table.x, y: table.y, w: table.w, h: table.h, is_active: table.is_active, ...changes };
+    const body = { area_id: table.area_id, label: table.label, seats: table.seats, shape: table.shape, x: table.x, y: table.y, w: table.w, h: table.h, is_active: table.is_active, revision: table.revision ?? 1, ...changes };
     await run(() => apiPut<Floor>(`/api/v1/dining/tables/${table.id}`, body));
   }
 

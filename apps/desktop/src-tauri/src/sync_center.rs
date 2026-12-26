@@ -33,7 +33,9 @@ pub fn list(db: &Db, status: Option<&str>, limit: i64) -> Result<Vec<BatchRow>, 
                         MAX(json_extract(payload, '$.total_cents')), MAX(json_extract(payload, '$.total_refund_cents')),
                         MAX(json_extract(payload, '$.amount_cents')), MAX(last_attempt_at)
                  FROM sync_queue
-                 WHERE (?1 IS NULL OR status = ?1)
+                 WHERE (?1 IS NULL
+                        OR (?1 IN ('attention', 'rejected') AND status IN ('needs_attention', 'rejected', 'failed', 'conflict'))
+                        OR status = ?1)
                  GROUP BY batch_id ORDER BY MIN(rowid) DESC LIMIT ?2",
             )
             .map_err(|err| err.to_string())?;
@@ -73,9 +75,9 @@ pub fn list(db: &Db, status: Option<&str>, limit: i64) -> Result<Vec<BatchRow>, 
 /// Retry puts a rejected batch back in the queue (after the cause was fixed on the server); discard drops it
 /// for good and is reserved for managers, since a discarded sale never reaches the books.
 pub fn resolve(db: &Db, session: &Session, batch_id: &str, action: &str) -> Result<(), String> {
-    let (from, to) = match action {
-        "retry" => ("rejected", "pending"),
-        "discard" => ("rejected", "discarded"),
+    let to = match action {
+        "retry" => "pending",
+        "discard" => "discarded",
         _ => return Err("Unknown action.".into()),
     };
     if action == "discard"
@@ -90,24 +92,58 @@ pub fn resolve(db: &Db, session: &Session, batch_id: &str, action: &str) -> Resu
     if action == "retry" {
         // Rebuild the payload from the local sale and ledger before the batch is pending again.
         db.prepare_outbound_batch(batch_id)?;
+        crate::orders_local::refresh_queued(db, batch_id)?;
     }
     db.transaction(|tx| {
         let changed = tx
             .execute(
                 "UPDATE sync_queue SET status = ?1, attempts = 0,
                     last_error = CASE
-                        WHEN ?1 = 'discarded' THEN 'Discarded by ' || ?4
+                        WHEN ?1 = 'discarded' THEN 'Discarded by ' || ?3
                         WHEN ?1 = 'pending' THEN NULL
                         ELSE last_error
                     END
-                 WHERE batch_id = ?2 AND status = ?3",
-                params![to, batch_id, from, session.user.full_name],
+                 WHERE batch_id = ?2 AND status IN ('needs_attention', 'rejected', 'failed', 'conflict')",
+                params![to, batch_id, session.user.full_name],
             )
             .map_err(|err| err.to_string())?;
         if changed == 0 {
-            return Err("Only rejected transactions can be retried or discarded.".into());
+            return Err("Only transactions that need attention can be retried or discarded.".into());
         }
         Ok(())
+    })
+}
+
+/// Puts stopped rows back in the waiting queue. Local sales, orders, and stock rows stay as they are.
+pub fn requeue_stopped(db: &Db) -> Result<i64, String> {
+    let batch_ids = db.read(|conn| {
+        let mut statement = conn
+            .prepare(
+                "SELECT DISTINCT batch_id FROM sync_queue
+                 WHERE status IN ('needs_attention', 'rejected', 'failed')
+                    OR (status = 'pending' AND attempts >= ?1)",
+            )
+            .map_err(|err| err.to_string())?;
+        let rows = statement
+            .query_map(params![crate::sync_retry::ATTENTION_AFTER], |row| row.get(0))
+            .map_err(|err| err.to_string())?;
+        rows.collect::<Result<Vec<String>, _>>()
+            .map_err(|err| err.to_string())
+    })?;
+    for batch_id in &batch_ids {
+        db.prepare_outbound_batch(batch_id)?;
+        crate::orders_local::refresh_queued(db, batch_id)?;
+    }
+    db.transaction(|tx| {
+        let changed = tx
+            .execute(
+                "UPDATE sync_queue SET status = 'pending', attempts = 0, last_error = NULL
+                 WHERE status IN ('needs_attention', 'rejected', 'failed')
+                    OR (status = 'pending' AND attempts >= ?1)",
+                params![crate::sync_retry::ATTENTION_AFTER],
+            )
+            .map_err(|err| err.to_string())?;
+        Ok(changed as i64)
     })
 }
 
@@ -450,12 +486,103 @@ mod tests {
         .unwrap();
         let _ = std::fs::remove_file(&path);
     }
+
+    #[test]
+    fn a_rejected_stock_sale_stays_listed_with_the_server_reason() {
+        let path = std::env::temp_dir().join(format!(
+            "axiz-stock-reject-{}-{}.db",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let db = Db::open(&path).expect("database");
+        db.enqueue(
+            "batch-stock",
+            &[QueuedEvent {
+                id: "evt-stock".into(),
+                idempotency_key: "sale-stock".into(),
+                entity_type: "sale".into(),
+                operation: "upsert".into(),
+                occurred_at: "2026-11-29T16:30:00Z".into(),
+                payload: serde_json::json!({
+                    "id": "inv-stock",
+                    "invoice_number": "BADR-AL-MADINAH-R01-000050",
+                    "total_cents": 1500,
+                    "payment_method": "cash"
+                }),
+            }],
+        )
+        .unwrap();
+        db.mark_batch("batch-stock", "rejected", Some("Insufficient stock."))
+            .unwrap();
+        let rows = list(&db, Some("rejected"), 20).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].batch_id, "batch-stock");
+        assert_eq!(rows[0].status, "rejected");
+        assert_eq!(rows[0].last_error.as_deref(), Some("Insufficient stock."));
+        assert_eq!(rejected_count(&db).unwrap(), 1);
+        requeue_stopped(&db).unwrap();
+        let queued: (String, i64) = db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT status, COUNT(*) FROM sync_queue WHERE batch_id = 'batch-stock'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(|err| err.to_string())
+            })
+            .unwrap();
+        assert_eq!(queued, ("pending".into(), 1));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_permanent_refusal_is_listed_for_attention() {
+        let path = std::env::temp_dir().join(format!(
+            "axiz-needs-attention-{}-{}.db",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let db = Db::open(&path).expect("database");
+        db.enqueue(
+            "batch-order",
+            &[QueuedEvent {
+                id: "evt-order".into(),
+                idempotency_key: "open_order-1-1".into(),
+                entity_type: "open_order".into(),
+                operation: "upsert".into(),
+                occurred_at: "2026-12-26T12:00:00Z".into(),
+                payload: serde_json::json!({"id": "order-1"}),
+            }],
+        )
+        .unwrap();
+        db.mark_batch("batch-order", "needs_attention", Some("The server refused this order."))
+            .unwrap();
+        let rows = list(&db, Some("attention"), 20).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].status, "needs_attention");
+        resolve(&db, &session(), "batch-order", "retry").unwrap();
+        let count: i64 = db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM sync_queue WHERE batch_id = 'batch-order'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| err.to_string())
+            })
+            .unwrap();
+        assert_eq!(count, 1);
+        let _ = std::fs::remove_file(&path);
+    }
 }
 
 pub fn rejected_count(db: &Db) -> Result<i64, String> {
     db.read(|conn| {
         conn.query_row(
-            "SELECT COUNT(DISTINCT batch_id) FROM sync_queue WHERE status = 'rejected'",
+            "SELECT COUNT(DISTINCT batch_id) FROM sync_queue
+             WHERE status IN ('needs_attention', 'rejected', 'failed')",
             [],
             |row| row.get(0),
         )

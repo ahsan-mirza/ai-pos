@@ -3,6 +3,7 @@ import { AxizDatePicker } from "@ai-pos/ui";
 import { useState } from "react";
 import { ui } from "../../components/shell/tokens";
 import { retailCall, RetailRequestError } from "../../lib/retailClient";
+import { retailProblem } from "../../lib/retailProblem";
 
 const field = `mt-1 h-11 w-full rounded-xl px-3 ${ui.input}`;
 
@@ -54,7 +55,7 @@ export function RentModal({
     } catch (caught) {
       setMessage(caught instanceof RetailRequestError && caught.offline
         ? "Rental booking needs a connection to the server. Selling this item is still available."
-        : caught instanceof Error ? caught.message : "Customer search failed.");
+        : retailProblem(caught, "Customer search failed."));
     }
   }
 
@@ -69,7 +70,7 @@ export function RentModal({
       setQuote(null);
       setMessage(caught instanceof RetailRequestError && caught.offline
         ? "Availability is confirmed on the server. Connect this register before booking."
-        : caught instanceof Error ? caught.message : "This item is not available for those dates.");
+        : retailProblem(caught, "This item is not available for those dates."));
     }
   }
 
@@ -96,7 +97,7 @@ export function RentModal({
     } catch (caught) {
       setMessage(caught instanceof RetailRequestError && caught.offline
         ? "The booking was not confirmed. Try again when the register is online. No charge was stored on this register."
-        : caught instanceof Error ? caught.message : "Booking was not confirmed.");
+        : retailProblem(caught, "Booking was not confirmed."));
     } finally {
       setSaving(false);
     }

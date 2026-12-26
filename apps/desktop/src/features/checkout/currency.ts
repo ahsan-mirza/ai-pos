@@ -1,5 +1,6 @@
 import seed from "@ai-pos/catalog/seed.json";
 import {
+  currencyCode,
   DEFAULT_TAX_POLICY,
   forCustomer,
   type ReceiptLanguage,
@@ -13,7 +14,7 @@ import { env } from "../../config/env";
 import { terminal } from "../../config/terminal";
 import { getBusinessSettings, getReceiptProfile } from "../../lib/api";
 import { applyProfile, capabilityScope, type ProfileSnapshot } from "../../lib/capabilities";
-import { fetchBusinessCurrency, inTauri } from "../../lib/tauri";
+import { fetchBusinessCurrency, fetchCachedBusinessCurrency, inTauri } from "../../lib/tauri";
 
 /** The register charges in the business currency a Super Admin picks in the portal, never in a local choice. */
 let current: string = seed.store.currency;
@@ -80,7 +81,7 @@ export function updateReceiptProfile(profile: ReceiptProfile): void {
 }
 
 export function businessCurrency(): string {
-  return current;
+  return currencyCode(current) ?? seed.store.currency;
 }
 
 export function businessTax(): TaxPolicy {
@@ -236,16 +237,51 @@ const home: StoreUpsert =
 
 /** This register's branch. Only identity fields are synced so registers never overwrite branch settings. */
 export function activeStore(): StoreUpsert {
-  return { id: home.id, code: home.code, name: home.name, currency: current };
+  return { id: home.id, code: home.code, name: home.name, currency: businessCurrency() };
 }
 
+function applyCurrencySnapshot(snapshot: Awaited<ReturnType<typeof fetchBusinessCurrency>>, live: boolean): boolean {
+  const next = currencyCode(snapshot.currency);
+  const identityChanged = applyTax(snapshot.tax);
+  applyScopedProfile(snapshot.profile);
+  if (snapshot.receipt) rememberReceiptProfile(snapshot.receipt);
+  if (live) markApiReachable(snapshot.source === "api");
+  const currencyChanged = next !== null && next !== current;
+  if (currencyChanged && next !== null) current = next;
+  if (currencyChanged || identityChanged) {
+    for (const listener of listeners) listener();
+  }
+  return currencyChanged || identityChanged;
+}
+
+/** Paint the last settings this till stored. Does not call the API. */
+export async function hydrateCachedCurrency(): Promise<string> {
+  if (!inTauri()) return current;
+  try {
+    applyCurrencySnapshot(await fetchCachedBusinessCurrency(), false);
+  } catch {
+    // Selling keeps the seed until a cached snapshot exists.
+  }
+  return current;
+}
+
+let currencyInflight: Promise<string> | null = null;
+
 export async function syncBusinessCurrency(): Promise<string> {
+  if (currencyInflight) return currencyInflight;
+  currencyInflight = syncBusinessCurrencyOnce().finally(() => {
+    currencyInflight = null;
+  });
+  return currencyInflight;
+}
+
+async function syncBusinessCurrencyOnce(): Promise<string> {
   let next: string | null = null;
   let identityChanged = false;
   try {
     if (inTauri()) {
       const snapshot = await fetchBusinessCurrency();
-      next = snapshot.currency;
+      next = currencyCode(snapshot.currency);
       identityChanged = applyTax(snapshot.tax);
       applyScopedProfile(snapshot.profile);
       if (snapshot.receipt) rememberReceiptProfile(snapshot.receipt);
@@ -253,7 +289,7 @@ export async function syncBusinessCurrency(): Promise<string> {
       markApiReachable(snapshot.source === "api");
     } else {
       const settings = await getBusinessSettings();
-      next = settings.currency;
+      next = currencyCode(settings.currency);
       identityChanged = applyTax(settings);
       applyScopedProfile(settings);
       const profile = await getReceiptProfile(home.id).catch(() => receipt);

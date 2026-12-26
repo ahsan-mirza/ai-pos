@@ -115,5 +115,5 @@ export function adjustmentPageCopy(profile: string, fnb: boolean): {
 }
 
 export function sortAdjustmentsNewestFirst(rows: readonly MovementRow[]): MovementRow[] {
-  return [...rows].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  return [...(Array.isArray(rows) ? rows : [])].sort((a, b) => b.created_at.localeCompare(a.created_at));
 }

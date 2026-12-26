@@ -12,6 +12,8 @@ import type {
   Weekday,
 } from "@ai-pos/shared-types";
 import { RetailRequestError, retailCall, retailPage, retailUpload } from "../../lib/retailClient";
+import { retailProblem } from "../../lib/retailProblem";
+import { flushSync, inTauri } from "../../lib/tauri";
 import { downloadWorkbook } from "./workbookClient";
 
 /** Desktop stock rows match the shared ledger shape (includes thumb_url and menu fields). */
@@ -22,9 +24,17 @@ export type PriceChangeRow = SharedPriceChange;
 
 export type ProductDetail = Product;
 
+/** Till product writes never carry the Business Pro ingredient requirement. */
+export function tillProductBody(body: Record<string, unknown>): Record<string, unknown> {
+  if (!("sell_without_recipe" in body)) return body;
+  const rest = { ...body };
+  delete rest.sell_without_recipe;
+  return rest;
+}
+
 export function inventoryError(error: unknown, fallback: string): string {
-  if (error instanceof RetailRequestError) return error.message;
-  return error instanceof Error ? error.message : fallback;
+  if (error instanceof RetailRequestError) return retailProblem(error, fallback);
+  return error instanceof Error ? retailProblem(error, fallback) : fallback;
 }
 
 export function isOffline(error: unknown): boolean {
@@ -40,23 +50,74 @@ function query(params: Record<string, string | number | null | undefined>): stri
   return text === "" ? "" : `?${text}`;
 }
 
+/** List GETs are arrays. Offline fallbacks used to wrap them as `{ rows }`. */
+export function listRows<T>(value: T[] | { rows?: T[] } | null | undefined): T[] {
+  if (Array.isArray(value)) return value;
+  if (value && Array.isArray(value.rows)) return value.rows;
+  return [];
+}
+
 export const inventoryApi = {
-  stock: (params: Record<string, string | null | undefined>) =>
-    retailCall<StockSummary>("GET", `/api/v1/inventory/stock${query(params)}`),
-  movements: (params: Record<string, string | number | null | undefined>) =>
-    retailCall<MovementRow[]>("GET", `/api/v1/inventory/movements${query(params)}`),
-  adjust: (body: import("@ai-pos/shared-types").ManualAdjustment) =>
-    retailCall<import("@ai-pos/shared-types").ManualAdjustmentResult>("POST", "/api/v1/inventory/adjust", body),
-  products: (params: Record<string, string | number | null | undefined>) =>
-    retailCall<ProductRow[]>("GET", `/api/v1/products${query(params)}`),
-  searchProducts: (q: string, storeId: string | null) =>
-    retailCall<{ product: ProductRow }[]>("GET", `/api/v1/products/search${query({ q, limit: 50, store_id: storeId })}`),
+  stock: async (params: Record<string, string | null | undefined>) => {
+    if (!inTauri()) return retailCall<StockSummary>("GET", `/api/v1/inventory/stock${query(params)}`);
+    const core = await import("@tauri-apps/api/core");
+    return core.invoke<StockSummary>("local_stock_summary", {
+      storeId: params.store_id ?? "",
+      query: params.q ?? "",
+      status: params.status ?? "",
+      view: params.view ?? "stock",
+    });
+  },
+  refreshStock: async (params: Record<string, string | null | undefined>) => {
+    if (!inTauri()) return false;
+    try {
+      const live = await retailCall<StockSummary>("GET", `/api/v1/inventory/stock${query(params)}`);
+      const core = await import("@tauri-apps/api/core");
+      await core.invoke("remember_stock_summary", { summary: live });
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  movements: async (params: Record<string, string | number | null | undefined>) => {
+    try {
+      const value = await retailCall<MovementRow[] | { rows?: MovementRow[] }>(
+        "GET",
+        `/api/v1/inventory/movements${query(params)}`,
+      );
+      if (Array.isArray(value)) return value;
+      if (value && Array.isArray(value.rows)) return value.rows;
+      return [];
+    } catch (error) {
+      if (inTauri()) return [];
+      throw error;
+    }
+  },
+  adjust: async (body: import("@ai-pos/shared-types").ManualAdjustment) => {
+    if (!inTauri()) return retailCall<import("@ai-pos/shared-types").ManualAdjustmentResult>("POST", "/api/v1/inventory/adjust", body);
+    const core = await import("@tauri-apps/api/core");
+    const saved = await core.invoke<import("@ai-pos/shared-types").ManualAdjustmentResult>("local_stock_adjust", { body });
+    void flushSync().catch(() => undefined);
+    return saved;
+  },
+  products: async (params: Record<string, string | number | null | undefined>) =>
+    listRows(await retailCall<ProductRow[] | { rows?: ProductRow[] }>("GET", `/api/v1/products${query(params)}`)),
+  searchProducts: async (q: string, storeId: string | null) =>
+    listRows(
+      await retailCall<{ product: ProductRow }[] | { rows?: { product: ProductRow }[] }>(
+        "GET",
+        `/api/v1/products/search${query({ q, limit: 50, store_id: storeId })}`,
+      ),
+    ),
   product: (id: string) => retailCall<ProductDetail>("GET", `/api/v1/products/${id}`),
-  createProduct: (body: Record<string, unknown>) => retailCall<ProductRow>("POST", "/api/v1/inventory/products", body),
-  createPharmacyProduct: (body: Record<string, unknown>) => retailCall<ProductRow>("POST", "/api/v1/pharmacy/products", body),
-  updateProduct: (id: string, body: Record<string, unknown>) => retailCall<ProductRow>("PATCH", `/api/v1/products/${id}`, body),
+  createProduct: (body: Record<string, unknown>) =>
+    retailCall<ProductRow>("POST", "/api/v1/inventory/products", tillProductBody(body)),
+  createPharmacyProduct: (body: Record<string, unknown>) =>
+    retailCall<ProductRow>("POST", "/api/v1/pharmacy/products", tillProductBody(body)),
+  updateProduct: (id: string, body: Record<string, unknown>) =>
+    retailCall<ProductRow>("PATCH", `/api/v1/products/${id}`, tillProductBody(body)),
   updatePharmacyProduct: (id: string, body: Record<string, unknown>) =>
-    retailCall<ProductRow>("PATCH", `/api/v1/pharmacy/products/${id}`, body),
+    retailCall<ProductRow>("PATCH", `/api/v1/pharmacy/products/${id}`, tillProductBody(body)),
   deleteProduct: (id: string) => retailCall<unknown>("DELETE", `/api/v1/products/${id}`),
   uploadProductImage: (productId: string, file: File) =>
     retailUpload(`/api/v1/inventory/products/${productId}/images`, file),
@@ -83,8 +144,8 @@ export const inventoryApi = {
   createBrand: (body: Record<string, unknown>) => retailCall<NamedRow>("POST", "/api/v1/brands", body),
   updateBrand: (id: string, body: Record<string, unknown>) => retailCall<NamedRow>("PATCH", `/api/v1/brands/${id}`, body),
   deleteBrand: (id: string) => retailCall<unknown>("DELETE", `/api/v1/brands/${id}`),
-  models: (params: Record<string, string | null | undefined> = {}) =>
-    retailCall<ModelRow[]>("GET", `/api/v1/product-models${query(params)}`),
+  models: async (params: Record<string, string | null | undefined> = {}) =>
+    listRows(await retailCall<ModelRow[] | { rows?: ModelRow[] }>("GET", `/api/v1/product-models${query(params)}`)),
   createModel: (body: Record<string, unknown>) => retailCall<ModelRow>("POST", "/api/v1/product-models", body),
   modelMatrix: (id: string) => retailCall<VariantMatrix>("GET", `/api/v1/product-models/${id}/matrix`),
   generateMatrix: (id: string, body: Record<string, unknown>) =>
@@ -167,7 +228,13 @@ export const inventoryApi = {
     supplierId: string,
     body: { lead_time_days: number; moq: number; pack_size: number; order_days: Weekday[] },
   ) => retailCall<SupplierLeadTime[]>("PUT", `/api/v1/replenishment/suppliers/${supplierId}/terms`, body),
-  counts: (storeId: string | null) => retailCall<CountSummary[]>(`GET`, `/api/v1/inventory/counts${query({ store_id: storeId, limit: 50 })}`),
+  counts: async (storeId: string | null) =>
+    listRows(
+      await retailCall<CountSummary[] | { rows?: CountSummary[] }>(
+        "GET",
+        `/api/v1/inventory/counts${query({ store_id: storeId, limit: 50 })}`,
+      ),
+    ),
   createCount: (body: Record<string, unknown>) => retailCall<CountDetail>("POST", "/api/v1/inventory/counts", body),
   count: (id: string) => retailCall<CountDetail>("GET", `/api/v1/inventory/counts/${id}`),
   recordCount: (id: string, entries: { product_id: string; counted_qty: number }[]) =>
@@ -194,14 +261,20 @@ export const inventoryApi = {
     retailCall<StockTransfer>("POST", `/api/v1/inventory/transfers/${id}/ship`, body),
   receiveTransfer: (id: string) => retailCall<StockTransfer>("POST", `/api/v1/inventory/transfers/${id}/receive`, {}),
   cancelTransfer: (id: string) => retailCall<StockTransfer>("POST", `/api/v1/inventory/transfers/${id}/cancel`, {}),
-  stores: () => retailCall<StoreRow[]>("GET", "/api/v1/stores?limit=200"),
+  stores: async () => {
+    const value = await retailCall<StoreRow[] | { rows?: StoreRow[] }>("GET", "/api/v1/stores?limit=200");
+    if (Array.isArray(value)) return value;
+    if (value && Array.isArray(value.rows)) return value.rows;
+    return [];
+  },
   serials: (q: string) => retailCall<SerialSearch>("GET", `/api/v1/serials/search${query({ query: q, status: "any", limit: 25 })}`),
   recipes: () => retailCall<RecipeDetail[]>("GET", "/api/v1/recipes"),
   previewRecipe: (productId: string, body: import("@ai-pos/shared-types").RecipeInput) =>
     retailCall<RecipeDetail>("POST", `/api/v1/recipes/${productId}/preview`, body),
-  saveRecipe: (productId: string, body: import("@ai-pos/shared-types").RecipeInput) =>
-    retailCall<RecipeDetail>("PUT", `/api/v1/recipes/${productId}`, body),
-  deleteRecipe: (productId: string) => retailCall<unknown>("DELETE", `/api/v1/recipes/${productId}`),
+  saveRecipe: (_productId: string, _body: import("@ai-pos/shared-types").RecipeInput) =>
+    Promise.reject(new Error("Recipes are set in Business Pro. This register cannot change them.")),
+  deleteRecipe: (_productId: string) =>
+    Promise.reject(new Error("Recipes are set in Business Pro. This register cannot change them.")),
   priceOptions: (productId: string) =>
     retailCall<{ id: string; name: string; price_cents: number; is_active: boolean; position: number }[]>(
       "GET",
@@ -236,7 +309,12 @@ export const inventoryApi = {
     retailCall<import("@ai-pos/shared-types").ModifierGroup>("POST", "/api/v1/menu/modifier-groups/from-template", body),
   pharmacyProduct: (id: string) => retailCall<PharmacyProductDetail>("GET", `/api/v1/pharmacy/products/${id}`),
   pharmacyProducts: async (q: string) => {
-    const rows = await retailCall<(ProductRow & { product_id?: string })[]>("GET", `/api/v1/pharmacy/products${query({ q, limit: 50 })}`);
+    const rows = listRows(
+      await retailCall<(ProductRow & { product_id?: string })[] | { rows?: (ProductRow & { product_id?: string })[] }>(
+        "GET",
+        `/api/v1/pharmacy/products${query({ q, limit: 50 })}`,
+      ),
+    );
     return rows.map((row) => ({ ...row, id: row.id || row.product_id || "" }));
   },
   releaseLot: (id: string, reason: string) =>

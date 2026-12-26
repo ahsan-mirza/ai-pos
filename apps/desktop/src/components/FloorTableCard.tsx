@@ -113,6 +113,7 @@ export function FloorTableCard({
     return () => window.clearInterval(timer);
   }, [seatedAt, vacant]);
 
+  const billCents = Number.isFinite(openCents) ? openCents : 0;
   const occupied = status !== "free" && active;
   return (
     <TableGridNode
@@ -130,7 +131,7 @@ export function FloorTableCard({
       readyCount={readyCount}
       sentCount={sentCount}
       minutes={occupied ? minutesSince(seatedAt, now) : null}
-      total={occupied ? formatMoney(openCents, currency) : null}
+      total={occupied ? formatMoney(billCents, currency) : null}
       selected={selected}
       disabled={disabled || !active}
       badgeLabel={badgeLabel}

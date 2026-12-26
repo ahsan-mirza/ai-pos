@@ -75,12 +75,13 @@ enum PushError {
 }
 
 /// Queue status for a push response. A lost response stays pending so the original key can be sent again.
+/// Permanent refusals stop auto-retry and wait in Needs attention. A 409 stays a conflict.
 pub fn queue_status_for(http_status: u16, error_code: &str) -> &'static str {
-    if http_status == 409 && error_code == "idempotency_conflict" {
+    if http_status == 409 || error_code == "idempotency_conflict" {
         return "conflict";
     }
-    if matches!(http_status, 409 | 413 | 422) {
-        return "rejected";
+    if crate::sync_retry::permanent_status(http_status) {
+        return "needs_attention";
     }
     "pending"
 }
@@ -141,6 +142,17 @@ impl DesktopConfig {
         headers
     }
 
+    /// Device headers, plus the cashier Bearer when background sync has a usable token.
+    pub fn session_headers(&self, token: Option<&str>) -> HeaderMap {
+        let mut headers = self.auth_headers();
+        if let Some(token) = token.map(str::trim).filter(|value| !value.is_empty()) {
+            if let Ok(value) = HeaderValue::from_str(&format!("Bearer {token}")) {
+                headers.insert(reqwest::header::AUTHORIZATION, value);
+            }
+        }
+        headers
+    }
+
     /// Legacy developer setup from .env, used only when POS_DEV_ENV_CONFIG=true (skips activation).
     pub fn from_env() -> Result<Option<Self>, String> {
         if env!("POS_ACCEPTANCE_BUILD") == "1" {
@@ -190,7 +202,17 @@ impl DesktopConfig {
     }
 }
 
+#[allow(dead_code)]
 pub fn flush(db: &Db, config: &DesktopConfig) -> Result<SyncReport, String> {
+    flush_with(db, config, false, None)
+}
+
+pub fn flush_with(
+    db: &Db,
+    config: &DesktopConfig,
+    force: bool,
+    user_token: Option<&str>,
+) -> Result<SyncReport, String> {
     let mut applied = 0;
     let mut duplicates = 0;
     let mut synced = 0;
@@ -206,12 +228,13 @@ pub fn flush(db: &Db, config: &DesktopConfig) -> Result<SyncReport, String> {
     );
 
     for _ in 0..MAX_BATCHES_PER_FLUSH {
-        let Some((batch_id, _)) = db.next_pending_except(&skipped)? else {
+        let Some((batch_id, _)) = db.next_pending_except_force(&skipped, force)? else {
             break;
         };
         // Retry and Sync now both rebuild the payload and the idempotency key before the POST.
         db.prepare_outbound_batch(&batch_id)?;
-        let Some((batch_id, events)) = db.next_pending_except(&skipped)? else {
+        crate::orders_local::refresh_queued(db, &batch_id)?;
+        let Some((batch_id, events)) = db.next_pending_except_force(&skipped, force)? else {
             break;
         };
         let origin = db.preserved_device_id(&batch_id).unwrap_or_default();
@@ -220,7 +243,7 @@ pub fn flush(db: &Db, config: &DesktopConfig) -> Result<SyncReport, String> {
             posted.device_id = origin;
         }
         db.mark_outbox(&batch_id, "in_flight")?;
-        match post_batch(&posted, &events, &attempt) {
+        match post_batch(&posted, &events, &attempt, user_token) {
             Ok(response) => {
                 let queued = if response
                     .results
@@ -268,7 +291,7 @@ pub fn flush(db: &Db, config: &DesktopConfig) -> Result<SyncReport, String> {
                         continue;
                     }
                 }
-                db.mark_batch(&batch_id, "rejected", Some(&reason))?;
+                db.mark_batch(&batch_id, "needs_attention", Some(&reason))?;
                 rejected += 1;
                 last_rejection = Some(reason);
             }
@@ -315,8 +338,14 @@ pub fn flush(db: &Db, config: &DesktopConfig) -> Result<SyncReport, String> {
         seen.join(", ")
     };
     let server_unavailable = unavailable.is_some();
+    let blocked_errors = if blocked.is_empty() {
+        Vec::new()
+    } else {
+        waiting_queue_errors(db).unwrap_or_default()
+    };
     let message = match (unavailable, last_rejection, catalogue_note, blocked.is_empty(), synced > 0) {
         (Some(reason), _, _, _, _) => format!("Not synced: {reason}"),
+        (None, _, _, false, _) if !blocked_errors.is_empty() => compose_queue_message(&blocked_errors),
         (None, _, _, false, true) => format!(
             "Some records synchronized. {still_waiting} still need attention. Reference: {attempt}."
         ),
@@ -340,6 +369,27 @@ pub fn flush(db: &Db, config: &DesktopConfig) -> Result<SyncReport, String> {
         catalogue_changes: catalogue_changes as i64,
         server_unavailable,
     })
+}
+
+/// Distinct stored errors for queue rows that have not reached the server.
+pub fn waiting_queue_errors(db: &Db) -> Result<Vec<String>, String> {
+    db.waiting_sync_errors()
+}
+
+/// Sync now banner text from the queued last_error values. The generic batch sentence is not substituted.
+pub fn compose_queue_message(errors: &[String]) -> String {
+    let mut unique = Vec::new();
+    for error in errors {
+        let trimmed = error.trim();
+        if trimmed.is_empty() || unique.iter().any(|item| item == trimmed) {
+            continue;
+        }
+        unique.push(trimmed.to_string());
+    }
+    if unique.is_empty() {
+        return "Queue is empty.".into();
+    }
+    format!("Not synced: {}", unique.join(" "))
 }
 
 #[derive(Deserialize)]
@@ -592,6 +642,7 @@ fn post_batch(
     config: &DesktopConfig,
     events: &[QueuedEvent],
     attempt: &str,
+    user_token: Option<&str>,
 ) -> Result<PushResponse, PushError> {
     let payload = serde_json::json!({
         "device_id": config.device_id,
@@ -609,7 +660,7 @@ fn post_batch(
             halt: true,
         })?
         .post(format!("{}/api/v1/sync/push", config.api_base_url))
-        .headers(config.auth_headers())
+        .headers(config.session_headers(user_token))
         .header("X-Sync-Attempt", attempt)
         .json(&payload)
         .send()
@@ -642,7 +693,7 @@ fn post_batch(
     );
     match queue_status_for(status.as_u16(), &code) {
         "conflict" => Err(PushError::Conflict { reason }),
-        "rejected" => Err(PushError::Rejected {
+        "rejected" | "needs_attention" => Err(PushError::Rejected {
             reason,
             server_time,
         }),
@@ -695,6 +746,16 @@ pub fn failure_message(status: u16, code: &str, server_message: &str, attempt: &
         return "This register could not authenticate with the server. No pending records were removed.".into();
     }
     if status >= 500 || code == "internal_error" || code == "database_unavailable" {
+        let trimmed = server_message.trim();
+        let missing = trimmed.is_empty()
+            || trimmed.starts_with("Request failed (")
+            || trimmed.contains("failed while processing this synchronization batch");
+        if !missing {
+            if trimmed.contains("Reference:") {
+                return trimmed.to_string();
+            }
+            return format!("{trimmed} Reference: {attempt}.");
+        }
         return server_failure(attempt);
     }
     if server_message.trim().is_empty() {
@@ -1006,10 +1067,48 @@ fn error_message(body: &str, status: u16) -> String {
         .collect()
 }
 
+fn request_reference(parsed: &serde_json::Value) -> Option<&str> {
+    parsed
+        .get("requestId")
+        .or_else(|| parsed.get("request_id"))
+        .or_else(|| parsed.pointer("/error/requestId"))
+        .or_else(|| parsed.pointer("/error/request_id"))
+        .or_else(|| parsed.pointer("/error/details/requestId"))
+        .or_else(|| parsed.pointer("/error/details/request_id"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+/// Readable queue text for a refused register request. JSON bodies keep the server sentence only.
+pub(crate) fn readable_api_error(status: u16, detail: &str, fallback: &str) -> String {
+    let trimmed = detail.trim();
+    let parsed = serde_json::from_str::<serde_json::Value>(trimmed).ok();
+    let message = parsed
+        .as_ref()
+        .and_then(|value| value.pointer("/error/message"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if trimmed.is_empty() || trimmed.starts_with('{') {
+                fallback.to_string()
+            } else {
+                trimmed.chars().take(500).collect()
+            }
+        });
+    match parsed.as_ref().and_then(request_reference) {
+        Some(reference) => format!("{message} ({status}). Reference: {reference}"),
+        None => format!("{message} ({status})."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        catalogue_must_restart, failure_message, halts_flush, http_date_to_iso, queue_status_for,
+        catalogue_must_restart, compose_queue_message, failure_message, halts_flush, http_date_to_iso,
+        queue_status_for, readable_api_error,
     };
 
     #[test]
@@ -1020,7 +1119,12 @@ mod tests {
             "The server hit an unexpected error.",
             "sync-abc",
         );
+        assert!(message.contains("The server hit an unexpected error."));
         assert!(message.contains("Reference: sync-abc"));
+        assert_eq!(
+            failure_message(500, "internal_error", "Request failed (500).", "sync-abc"),
+            "The server failed while processing this synchronization batch. Your original records are still waiting. Reference: sync-abc."
+        );
         assert!(!halts_flush(500, "internal_error"));
         assert!(halts_flush(401, "unauthorized"));
         assert!(halts_flush(503, "database_unavailable"));
@@ -1042,13 +1146,33 @@ mod tests {
         assert!(!catalogue_must_restart(
             "Cannot connect to the configured server."
         ));
+        let body = r#"{"error":{"code":"forbidden","message":"This action requires a signed-in user.","api":"PUT /api/v1/dining/tables/1"},"requestId":"req-live"}"#;
+        let readable = readable_api_error(403, body, "The server refused this floor change.");
+        assert!(readable.contains("This action requires a signed-in user."));
+        assert!(readable.contains("Reference: req-live"));
+        assert!(!readable.contains('{'));
+        assert!(!readable.contains("/api/v1/dining/tables/"));
+    }
+
+    #[test]
+    fn a_blocked_open_order_does_not_hide_stock_and_table_errors() {
+        let message = compose_queue_message(&[
+            "This register is signed in, but the online token is missing. Unlock again to sync this stock change.".into(),
+            "This action requires a signed-in user. (403).".into(),
+            "The server failed while processing this synchronization batch. Your original records are still waiting. Reference: sync-abc.".into(),
+        ]);
+        assert!(message.contains("online token is missing"));
+        assert!(message.contains("This action requires a signed-in user."));
+        assert!(message.contains("Reference: sync-abc"));
+        assert!(!message.contains("Waiting to retry this change."));
     }
 
     #[test]
     fn a_payload_collision_is_not_a_successful_sync() {
         assert_eq!(queue_status_for(409, "idempotency_conflict"), "conflict");
-        assert_eq!(queue_status_for(422, "sync_rejected"), "rejected");
-        assert_eq!(queue_status_for(409, "conflict"), "rejected");
+        assert_eq!(queue_status_for(422, "sync_rejected"), "needs_attention");
+        assert_eq!(queue_status_for(400, "bad_request"), "needs_attention");
+        assert_eq!(queue_status_for(409, "conflict"), "conflict");
         assert_eq!(queue_status_for(503, ""), "pending");
         assert_eq!(queue_status_for(200, ""), "pending");
     }
