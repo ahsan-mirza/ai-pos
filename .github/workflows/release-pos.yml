@@ -86,6 +86,8 @@ jobs:
     env:
       DOWNLOADS_DIR: /opt/ai-pos/downloads
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: axizpos-windows-${{ github.run_number }}
@@ -148,18 +150,8 @@ jobs:
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy
-          chmod 600 ~/.ssh/deploy
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          cat > ~/.ssh/config <<EOF
-          Host server
-            HostName $SSH_HOST
-            User $SSH_USER
-            IdentityFile ~/.ssh/deploy
-            IdentitiesOnly yes
-          EOF
+          SSH_PORT: ${{ vars.SSH_PORT || secrets.SSH_PORT || '22' }}
+        run: bash deploy/ci-ssh-setup.sh
 
       - name: Upload to the server
         # No --delete: earlier versions stay downloadable for reinstalling tills that must match.

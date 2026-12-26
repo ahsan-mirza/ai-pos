@@ -3,6 +3,9 @@ name: Deploy
 # A successful CI run on main deploys the applications and upgrades every database to this release.
 # A manual run deploys only when its checkbox is selected. Rollback stays separate.
 # Approve the production environment on each job that connects to the server.
+# GitHub-hosted runners use ephemeral IPs. OCI must allow TCP 22 (or SSH_PORT) from
+# those ranges, or the job fails with "ssh: connect to host … port 22: Connection timed out".
+# Alternatives: a self-hosted runner on the VCN, or a VPN/tunnel. See deploy/README.md.
 on:
   workflow_run:
     workflows: [CI]
@@ -112,20 +115,8 @@ jobs:
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy
-          chmod 600 ~/.ssh/deploy
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          cat > ~/.ssh/config <<EOF
-          Host server
-            HostName $SSH_HOST
-            User $SSH_USER
-            IdentityFile ~/.ssh/deploy
-            IdentitiesOnly yes
-            ServerAliveInterval 30
-          EOF
-          ssh server 'echo connected to $(hostname)'
+          SSH_PORT: ${{ vars.SSH_PORT || secrets.SSH_PORT || '22' }}
+        run: bash deploy/ci-ssh-setup.sh
 
       - name: Require the existing production env
         run: |
@@ -202,20 +193,8 @@ jobs:
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy
-          chmod 600 ~/.ssh/deploy
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          cat > ~/.ssh/config <<EOF
-          Host server
-            HostName $SSH_HOST
-            User $SSH_USER
-            IdentityFile ~/.ssh/deploy
-            IdentitiesOnly yes
-            ServerAliveInterval 30
-          EOF
-          ssh server 'echo connected to $(hostname)'
+          SSH_PORT: ${{ vars.SSH_PORT || secrets.SSH_PORT || '22' }}
+        run: bash deploy/ci-ssh-setup.sh
 
       - name: Keep the existing production env
         run: |
@@ -305,26 +284,16 @@ jobs:
     env:
       APP_DIR: /opt/ai-pos
     steps:
+      - uses: actions/checkout@v4
+
       - name: Configure SSH
         env:
           SSH_KEY: ${{ secrets.SSH_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy
-          chmod 600 ~/.ssh/deploy
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          cat > ~/.ssh/config <<EOF
-          Host server
-            HostName $SSH_HOST
-            User $SSH_USER
-            IdentityFile ~/.ssh/deploy
-            IdentitiesOnly yes
-            ServerAliveInterval 30
-          EOF
-          ssh server 'echo connected to $(hostname)'
+          SSH_PORT: ${{ vars.SSH_PORT || secrets.SSH_PORT || '22' }}
+        run: bash deploy/ci-ssh-setup.sh
 
       - name: Restore the previous release
         run: |
@@ -357,25 +326,16 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
+      - uses: actions/checkout@v4
+
       - name: Configure SSH
         env:
           SSH_KEY: ${{ secrets.SSH_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy
-          chmod 600 ~/.ssh/deploy
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          cat > ~/.ssh/config <<EOF
-          Host server
-            HostName $SSH_HOST
-            User $SSH_USER
-            IdentityFile ~/.ssh/deploy
-            IdentitiesOnly yes
-            ServerAliveInterval 30
-          EOF
+          SSH_PORT: ${{ vars.SSH_PORT || secrets.SSH_PORT || '22' }}
+        run: bash deploy/ci-ssh-setup.sh
 
       - name: Wait for the local health check
         run: |
