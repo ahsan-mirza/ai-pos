@@ -11,6 +11,7 @@ const idle: SyncReport = {
 };
 
 export function useSyncEngine(_pulse = 0) {
+  void _pulse;
   const [report, setReport] = useState<SyncReport>(() => (inTauri() ? syncReportSnapshot() : idle));
 
   useEffect(() => {

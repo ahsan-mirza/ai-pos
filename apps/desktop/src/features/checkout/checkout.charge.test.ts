@@ -1,10 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const enqueueBatch = vi.fn(async (_batchId: string, _events: unknown[]) => undefined);
+const enqueueBatch = vi.fn(async (batchId: string, events: unknown[]) => {
+  void batchId;
+  void events;
+});
 const flushSync = vi.fn(async () => ({ pending: 0, applied: 0, duplicates: 0, message: "ok" }));
 const refreshProducts = vi.fn();
-const bootstrapReadiness = vi.fn(async (_ready: boolean, _hold: boolean) => ({ entitlement_code: "VALID_PERMANENT_ENTITLEMENT" }));
-const batchStatus = vi.fn(async (_batchId: string) => ({ status: "pending", error: null }));
+const bootstrapReadiness = vi.fn(async (ready: boolean, hold: boolean) => {
+  void ready;
+  void hold;
+  return { entitlement_code: "VALID_PERMANENT_ENTITLEMENT" };
+});
+const batchStatus = vi.fn(async (batchId: string) => {
+  void batchId;
+  return { status: "pending", error: null };
+});
 
 vi.mock("../../lib/tauri", () => ({
   inTauri: () => true,

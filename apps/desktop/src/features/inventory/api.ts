@@ -271,10 +271,15 @@ export const inventoryApi = {
   recipes: () => retailCall<RecipeDetail[]>("GET", "/api/v1/recipes"),
   previewRecipe: (productId: string, body: import("@ai-pos/shared-types").RecipeInput) =>
     retailCall<RecipeDetail>("POST", `/api/v1/recipes/${productId}/preview`, body),
-  saveRecipe: (_productId: string, _body: import("@ai-pos/shared-types").RecipeInput) =>
-    Promise.reject(new Error("Recipes are set in Business Pro. This register cannot change them.")),
-  deleteRecipe: (_productId: string) =>
-    Promise.reject(new Error("Recipes are set in Business Pro. This register cannot change them.")),
+  saveRecipe: (productId: string, body: import("@ai-pos/shared-types").RecipeInput) => {
+    void productId;
+    void body;
+    return Promise.reject(new Error("Recipes are set in Business Pro. This register cannot change them."));
+  },
+  deleteRecipe: (productId: string) => {
+    void productId;
+    return Promise.reject(new Error("Recipes are set in Business Pro. This register cannot change them."));
+  },
   priceOptions: (productId: string) =>
     retailCall<{ id: string; name: string; price_cents: number; is_active: boolean; position: number }[]>(
       "GET",
