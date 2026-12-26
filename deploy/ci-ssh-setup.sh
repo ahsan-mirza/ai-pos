@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Configure SSH on a GitHub-hosted runner for the production host.
 #
+# Current OCI target: axizpos, ap-mumbai-1, 80.225.210.232, user ubuntu.
 # GitHub-hosted runners use ephemeral public IPs. A TCP timeout to port 22 means
-# the OCI Security List or NSG is dropping those addresses, or SSH_HOST is wrong.
+# the OCI VCN Security List or NSG is dropping those addresses, or SSH_HOST is wrong.
 # Allow TCP 22 (or SSH_PORT) from GitHub's published ranges, or use a self-hosted
-# runner / VPN / tunnel on the VCN. This script never disables host-key checks.
+# runner / VPN / Tailscale on the VCN. This script never disables host-key checks.
 set -euo pipefail
+
+EXPECTED_SSH_HOST="80.225.210.232"
+RETIRED_SSH_HOST="130.210.53.214"
+TCP_TIMEOUT_SECONDS=15
 
 fail() {
   echo "::error::$*"
@@ -15,7 +20,7 @@ fail() {
 require_secret() {
   local name="$1"
   if [ -z "${!name:-}" ]; then
-    fail "Missing required secret ${name}. Set it on the production environment."
+    fail "Missing required secret ${name}. Set it on the GitHub production environment."
   fi
 }
 
@@ -31,9 +36,14 @@ esac
 
 # Print the target without echoing private key material.
 echo "Deploy SSH target: ${SSH_USER}@${SSH_HOST} port ${SSH_PORT}"
+echo "Resolved pre-flight: host=${SSH_HOST} port=${SSH_PORT} timeout=${TCP_TIMEOUT_SECONDS}s"
 
-if [ "$SSH_HOST" = "130.210.53.214" ]; then
-  echo "::warning::SSH_HOST still points at the retired production address. Update the production environment secret to the current OCI host."
+if [ "$SSH_HOST" = "$RETIRED_SSH_HOST" ]; then
+  fail "SSH_HOST still points at the retired production address. Set the GitHub production environment secret SSH_HOST to ${EXPECTED_SSH_HOST} (OCI axizpos, ap-mumbai-1). Also refresh SSH_KNOWN_HOSTS with: ssh-keyscan -p ${SSH_PORT} ${EXPECTED_SSH_HOST}"
+fi
+
+if [ "$SSH_HOST" != "$EXPECTED_SSH_HOST" ]; then
+  echo "::warning::SSH_HOST is ${SSH_HOST}. The current OCI host is ${EXPECTED_SSH_HOST}. Update the GitHub production environment secret if this deploy should target axizpos in ap-mumbai-1."
 fi
 
 runner_ip=""
@@ -46,15 +56,19 @@ else
   echo "Runner public IP could not be resolved. Allow GitHub-hosted runner ranges on TCP ${SSH_PORT}."
 fi
 
-echo "Checking TCP reachability of ${SSH_HOST}:${SSH_PORT} (15s timeout)..."
+fail_unreachable() {
+  fail "TCP ${SSH_HOST}:${SSH_PORT} is not reachable within ${TCP_TIMEOUT_SECONDS}s. Confirm the GitHub production environment secret SSH_HOST is ${EXPECTED_SSH_HOST}. Then allow TCP ${SSH_PORT} on the OCI VCN Security List or NSG for GitHub-hosted runner IPs (https://api.github.com/meta, actions). Those runner addresses rotate, so a one-off allow of ${runner_ip:-the current runner IP} is not enough. If port ${SSH_PORT} cannot be opened to those ranges, use a self-hosted runner on the VCN, or a VPN / Tailscale path to the instance."
+}
+
+echo "Checking TCP reachability of ${SSH_HOST}:${SSH_PORT} (${TCP_TIMEOUT_SECONDS}s timeout)..."
 if command -v nc >/dev/null 2>&1; then
-  if ! nc -zv -w 15 "$SSH_HOST" "$SSH_PORT"; then
-    fail "TCP ${SSH_HOST}:${SSH_PORT} is not reachable within 15s. A timeout usually means the OCI Security List/NSG is dropping GitHub runner IPs, or SSH_HOST is wrong."
+  if ! nc -zv -w "$TCP_TIMEOUT_SECONDS" "$SSH_HOST" "$SSH_PORT"; then
+    fail_unreachable
   fi
-elif timeout 15 bash -c "echo >/dev/tcp/${SSH_HOST}/${SSH_PORT}"; then
+elif timeout "$TCP_TIMEOUT_SECONDS" bash -c "echo >/dev/tcp/${SSH_HOST}/${SSH_PORT}"; then
   echo "TCP ${SSH_HOST}:${SSH_PORT} is reachable."
 else
-  fail "TCP ${SSH_HOST}:${SSH_PORT} is not reachable within 15s. A timeout usually means the OCI Security List/NSG is dropping GitHub runner IPs, or SSH_HOST is wrong."
+  fail_unreachable
 fi
 
 install -m 700 -d ~/.ssh

@@ -1,5 +1,8 @@
 name: Release POS
 
+# Publish uses the production environment secrets. SSH_HOST must be 80.225.210.232.
+# GitHub-hosted runners need OCI TCP 22 (or SSH_PORT) ingress, or a self-hosted runner / VPN / Tailscale.
+
 on:
   push:
     tags: ["v*.*.*"]

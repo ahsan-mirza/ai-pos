@@ -17,8 +17,8 @@ Server layout:
 
 ## First-time server setup
 
-1. **Oracle Cloud:** add ingress rules for TCP 80 and 443 from `0.0.0.0/0` to the subnet's Security List (or the instance's NSG). Also allow TCP 22 from the addresses GitHub-hosted runners use. A deploy that prints `ssh: connect to host … port 22: Connection timed out` after SSH setup is a firewall or wrong-`SSH_HOST` failure, not a missing key. GitHub publishes current ranges at `https://api.github.com/meta` (`actions`). If you cannot open port 22 to those ranges, run deploys from a self-hosted runner on the VCN, or reach the instance through a VPN/tunnel. Do not rely on a silent `StrictHostKeyChecking=no` fallback.
-2. **Address:** there is no domain yet. Use the VM's public IP. The portal and API are `http://<public-ip>/` (port 80). When a domain exists later, point it at this same IP and add TLS.
+1. **Oracle Cloud:** add ingress rules for TCP 80 and 443 from `0.0.0.0/0` to the subnet's Security List (or the instance's NSG). Also allow TCP 22 from the addresses GitHub-hosted runners use. A deploy that prints `nc: connect to … port 22 (tcp) timed out` is a firewall or wrong-`SSH_HOST` failure, not a missing key. Confirm the GitHub `production` environment secret `SSH_HOST` is `80.225.210.232`. GitHub publishes current ranges at `https://api.github.com/meta` (`actions`). Runner IPs rotate, so allow those ranges rather than one address. If you cannot open port 22 to those ranges, run deploys from a self-hosted runner on the VCN, or reach the instance through a VPN or Tailscale. Do not rely on a silent `StrictHostKeyChecking=no` fallback.
+2. **Address:** the current VM is `axizpos` in `ap-mumbai-1` at `80.225.210.232`. Public HTTPS is `https://axizpos.com`. Do not point CI at a retired address.
 3. **Packages, firewall, systemd, nginx, sudoers:**
 
    ```bash
@@ -69,13 +69,13 @@ Server layout:
 
    | Secret | Value |
    | --- | --- |
-   | `SSH_HOST` | `80.225.210.232` (`axizpos`, `ap-mumbai-1`). Do not leave a retired address in this secret. |
+   | `SSH_HOST` | `80.225.210.232` (`axizpos`, `ap-mumbai-1`). Update this `production` environment secret if it still holds a retired address. |
    | `SSH_USER` | `ubuntu` |
    | `SSH_KEY` | private key from step 1 |
-   | `SSH_KNOWN_HOSTS` | output of `ssh-keyscan -p 22 <server>` run from your machine. Re-scan after any host change. |
+   | `SSH_KNOWN_HOSTS` | output of `ssh-keyscan -p 22 80.225.210.232` run from your machine. Re-scan after any host change. |
    | `SSH_PORT` | optional. Defaults to `22`. May be an environment variable instead of a secret. |
 
-   CI writes `~/.ssh/known_hosts` from `SSH_KNOWN_HOSTS`, checks TCP reachability for 15 seconds, then connects with `BatchMode=yes`, `ConnectTimeout=15`, `ServerAliveInterval=30`, `ServerAliveCountMax=3`, and `StrictHostKeyChecking=yes`. The setup script is `deploy/ci-ssh-setup.sh`.
+   CI refuses a retired `SSH_HOST`, prints the resolved host/port/timeout, checks TCP reachability for 15 seconds, then connects with `BatchMode=yes`, `ConnectTimeout=15`, `ServerAliveInterval=30`, `ServerAliveCountMax=3`, and `StrictHostKeyChecking=yes`. The setup script is `deploy/ci-ssh-setup.sh`.
 
 ## First deploy and first store
 

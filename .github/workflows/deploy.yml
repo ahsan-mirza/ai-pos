@@ -5,7 +5,8 @@ name: Deploy
 # Approve the production environment on each job that connects to the server.
 # GitHub-hosted runners use ephemeral IPs. OCI must allow TCP 22 (or SSH_PORT) from
 # those ranges, or the job fails with "ssh: connect to host … port 22: Connection timed out".
-# Alternatives: a self-hosted runner on the VCN, or a VPN/tunnel. See deploy/README.md.
+# production SSH_HOST must be 80.225.210.232 (axizpos, ap-mumbai-1), not a retired address.
+# Alternatives: a self-hosted runner on the VCN, or a VPN/Tailscale path. See deploy/README.md.
 on:
   workflow_run:
     workflows: [CI]
