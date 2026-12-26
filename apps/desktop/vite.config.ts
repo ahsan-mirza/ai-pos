@@ -45,7 +45,7 @@ export default defineConfig(({ mode }) => {
   const current = loadEnv(mode, envDir, "VITE_");
   const production = acceptance || mode === "production" ? current : loadEnv("production", envDir, "VITE_");
   // A local .env often has no store host, so the activation screen fell back to axizpos.com.
-  // Use the production file's host (the VM IP) unless this mode sets its own.
+  // Use the production file's shared host unless this mode sets its own.
   // The acceptance mode reads only apps/desktop/config/acceptance and does not use that fallback.
   const tenantDomain = acceptance
     ? current.VITE_TENANT_BASE_DOMAIN

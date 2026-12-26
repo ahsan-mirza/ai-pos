@@ -1,5 +1,6 @@
 mod acceptance;
 mod allocation;
+mod api_cache;
 mod audit;
 mod auth;
 mod bootstrap;
@@ -20,6 +21,7 @@ mod local_expenses;
 mod margin;
 mod media_cache;
 mod menu;
+mod orders_local;
 mod payments;
 mod printer;
 mod printer_discovery;
@@ -1264,11 +1266,14 @@ async fn flush_sync(state: tauri::State<'_, AppState>) -> Result<sync::SyncRepor
     let db = state.db.clone();
     let config = state.config.clone();
     let lock = state.flush_lock.clone();
+    let state_token = state.user_token.lock().map_err(|err| err.to_string())?.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = lock.lock().map_err(|err| err.to_string())?;
         let report = sync::flush(&db, &config);
         // The audit ledger syncs on the same cadence; its failures surface through audit_status.
         let _ = audit::flush(&db, &config);
+        let token = state_token;
+        let _ = api_cache::flush(&db, &config, token.as_deref());
         report
     })
     .await
@@ -1291,6 +1296,16 @@ async fn pull_catalogue(state: tauri::State<'_, AppState>) -> Result<usize, Stri
     tauri::async_runtime::spawn_blocking(move || sync::pull_catalogue(&config, &db))
         .await
         .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+fn local_open_orders(state: tauri::State<AppState>, store_id: String) -> Result<Vec<serde_json::Value>, String> {
+    crate::orders_local::list_open(&state.db, &store_id)
+}
+
+#[tauri::command]
+fn local_order(state: tauri::State<AppState>, id: String) -> Result<Option<serde_json::Value>, String> {
+    crate::orders_local::get(&state.db, &id)
 }
 
 /// Floor plan from the signed register_floor rows for this terminal's branch.
@@ -2551,6 +2566,8 @@ pub fn run() {
             bootstrap_catalogue,
             pull_catalogue,
             local_dining_floor,
+            local_open_orders,
+            local_order,
             catalog_revision,
             local_product_image,
             business_currency,

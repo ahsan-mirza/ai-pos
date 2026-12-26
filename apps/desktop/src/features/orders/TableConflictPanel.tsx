@@ -41,7 +41,8 @@ export function TableConflictPanel({
       setNotice(null);
     } catch (caught) {
       if (caught instanceof OrderRequestError && caught.offline) {
-        setNotice("Table conflicts will load when the server is reachable.");
+        setRows([]);
+        setNotice(null);
       }
     }
   }

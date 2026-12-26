@@ -24,7 +24,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' http://130.210.53.214 ipc: http://ipc.localhost; img-src 'self' data: http://asset.localhost asset: http://130.210.53.214; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:",
+      "csp": "default-src 'self'; connect-src 'self' https://axizpos.com http://130.210.53.214 ipc: http://ipc.localhost; img-src 'self' data: http://asset.localhost asset: https://axizpos.com http://130.210.53.214; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:",
       "assetProtocol": {
         "enable": true,
         "scope": ["$APPDATA/media/**"]

@@ -128,31 +128,30 @@ export async function prepareBatchAfterGate(
   return prepareNumberedBatch(previous, request, allocate);
 }
 
-/** Loads store settings when the API answers, then decides whether this sale can post or queue. */
-async function resolveGate(): Promise<ChargeGate> {
-  await syncBusinessCurrency().catch(() => undefined);
-  return liveGate(!businessApiReachable());
-}
-
-async function liveGate(offline: boolean): Promise<ChargeGate> {
+/** Cached register policy. Checkout must not wait for settings or the server. */
+function cachedGate(): ChargeGate {
   const hold = subscriptionHold();
-  let entitlementValid = terminal()?.entitlement_code === "VALID_PERMANENT_ENTITLEMENT";
-  if (inTauri()) {
-    try {
-      const report = await bootstrapReadiness(capabilitiesAvailable(), hold === "server");
-      entitlementValid = report.entitlement_code === "VALID_PERMANENT_ENTITLEMENT";
-    } catch {
-      entitlementValid = false;
-    }
-  }
   return {
     pharmacyCatalog: registerCapabilities().enabled.has("pharmacy_catalog"),
-    offline,
+    offline: !businessApiReachable(),
     subscriptionLocked: hold !== null,
     profileReady: capabilitiesAvailable(),
     hold,
-    entitlementValid,
+    entitlementValid: terminal()?.entitlement_code === "VALID_PERMANENT_ENTITLEMENT",
   };
+}
+
+/** Local entitlement check, then the cached gate. Settings refresh stays in the background. */
+async function resolveGate(): Promise<ChargeGate> {
+  void syncBusinessCurrency().catch(() => undefined);
+  const gate = cachedGate();
+  if (!inTauri()) return gate;
+  try {
+    const report = await bootstrapReadiness(capabilitiesAvailable(), gate.hold === "server");
+    return { ...gate, entitlementValid: report.entitlement_code === "VALID_PERMANENT_ENTITLEMENT" };
+  } catch {
+    return { ...gate, entitlementValid: false };
+  }
 }
 
 /** Reads the live session, refuses a blocked sale, and only then reserves an invoice number. */
@@ -206,8 +205,9 @@ export async function submitCharge(batch: ChargeBatch): Promise<ChargeOutcome> {
       batch.enqueued = true;
     }
     const status = await batchStatus(batch.batchId).catch(() => null);
+    // The sale is already committed. Sync must not hold the receipt or the success screen.
     void flushSync().catch(() => undefined);
-    return settleLocalSale(status?.status, status?.error ?? null);
+    return settleLocalSale(status?.status ?? "pending", status?.error ?? null);
   }
 
   const blocked = chargeGate(await resolveGate());

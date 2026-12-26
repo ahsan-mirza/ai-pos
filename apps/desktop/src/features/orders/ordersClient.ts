@@ -88,9 +88,43 @@ export interface OpenOrderInput {
   items?: OrderItemInput[];
 }
 
+async function localOpenOrders(storeId: string): Promise<Order[] | null> {
+  if (!inTauri()) return null;
+  try {
+    const core = await import("@tauri-apps/api/core");
+    return await core.invoke<Order[]>("local_open_orders", { storeId });
+  } catch {
+    return null;
+  }
+}
+
+async function localOrder(id: string): Promise<Order | null> {
+  if (!inTauri()) return null;
+  try {
+    const core = await import("@tauri-apps/api/core");
+    return await core.invoke<Order | null>("local_order", { id });
+  } catch {
+    return null;
+  }
+}
+
 export const ordersApi = {
-  list: (storeId: string) => call<Order[]>("GET", `/api/v1/orders?store_id=${storeId}&status=OPEN`),
-  get: (id: string) => call<Order>("GET", `/api/v1/orders/${id}`),
+  list: async (storeId: string) => {
+    const local = await localOpenOrders(storeId);
+    if (local && local.length > 0) {
+      void call<Order[]>("GET", `/api/v1/orders?store_id=${storeId}&status=OPEN`).catch(() => undefined);
+      return local;
+    }
+    return call<Order[]>("GET", `/api/v1/orders?store_id=${storeId}&status=OPEN`);
+  },
+  get: async (id: string) => {
+    const local = await localOrder(id);
+    if (local) {
+      void call<Order>("GET", `/api/v1/orders/${id}`).catch(() => undefined);
+      return local;
+    }
+    return call<Order>("GET", `/api/v1/orders/${id}`);
+  },
   create: (input: OpenOrderInput, id: string = crypto.randomUUID()) =>
     call<Order>("POST", "/api/v1/orders", {
       id,

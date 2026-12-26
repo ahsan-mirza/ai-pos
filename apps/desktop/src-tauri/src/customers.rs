@@ -362,3 +362,364 @@ fn fetch(config: &DesktopConfig) -> Result<Vec<Value>, String> {
     }
     response.json().map_err(|err| err.to_string())
 }
+
+fn query_value(path: &str, key: &str) -> Option<String> {
+    let query = path.split_once('?')?.1;
+    for pair in query.split('&') {
+        let mut parts = pair.splitn(2, '=');
+        if parts.next() == Some(key) {
+            return Some(parts.next().unwrap_or("").to_string());
+        }
+    }
+    None
+}
+
+fn all_customers(db: &Db) -> Result<Vec<Value>, String> {
+    search(db, "", 5000)
+}
+
+/// Customer reads the directory can answer from SQLite when the server is unreachable.
+pub fn serve_get(db: &Db, path: &str) -> Result<Option<Value>, String> {
+    let bare = path.split('?').next().unwrap_or(path);
+    if bare == "/api/v1/customers" || bare == "/api/v1/customers/sync" {
+        let mut rows = all_customers(db)?;
+        let include_inactive = query_value(path, "include_inactive").as_deref() == Some("true");
+        if !include_inactive && bare == "/api/v1/customers" {
+            rows.retain(|row| row.get("is_active").and_then(Value::as_bool).unwrap_or(true));
+        }
+        if let Some(query) = query_value(path, "q").or_else(|| query_value(path, "query")) {
+            let needle = query.to_lowercase();
+            rows.retain(|row| search_text(row).contains(&needle));
+        }
+        if bare == "/api/v1/customers/sync" {
+            return Ok(Some(Value::Array(rows)));
+        }
+        let offset = query_value(path, "offset")
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(0);
+        let limit = query_value(path, "limit")
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(rows.len());
+        let total = rows.len();
+        let page = rows.into_iter().skip(offset).take(limit).collect::<Vec<_>>();
+        if path.contains("offset=") {
+            return Ok(Some(json!({ "rows": page, "total": total })));
+        }
+        return Ok(Some(Value::Array(page)));
+    }
+    let Some(rest) = bare.strip_prefix("/api/v1/customers/") else {
+        return Ok(None);
+    };
+    let mut parts = rest.split('/');
+    let Some(id) = parts.next() else {
+        return Ok(None);
+    };
+    if id == "statements" || id == "sync" {
+        return Ok(None);
+    }
+    let Some(customer) = find(db, id)? else {
+        return Ok(None);
+    };
+    match parts.next() {
+        None => Ok(Some(customer)),
+        Some("statement") => Ok(Some(statement(db, &customer)?)),
+        Some("history") => Ok(Some(json!([]))),
+        _ => Ok(None),
+    }
+}
+
+pub fn find(db: &Db, id: &str) -> Result<Option<Value>, String> {
+    let rows = all_customers(db)?;
+    Ok(rows.into_iter().find(|row| row.get("id").and_then(Value::as_str) == Some(id)))
+}
+
+pub fn remember_rows(db: &Db, rows: &[Value]) -> Result<(), String> {
+    db.transaction(|tx| {
+        for customer in rows {
+            let id = customer.get("id").and_then(Value::as_str).unwrap_or_default();
+            if id.is_empty() {
+                continue;
+            }
+            let kind = customer
+                .get("customer_type")
+                .and_then(Value::as_str)
+                .unwrap_or("RETAIL");
+            tx.execute(
+                "INSERT INTO customers (id, search_text, customer_type, payload, fetched_at, local_only)
+                 VALUES (?1, ?2, ?3, ?4, strftime('%s','now'), 0)
+                 ON CONFLICT(id) DO UPDATE SET search_text = excluded.search_text, customer_type = excluded.customer_type,
+                   payload = excluded.payload, fetched_at = excluded.fetched_at,
+                   local_only = CASE WHEN customers.local_only = 1 THEN 1 ELSE 0 END",
+                params![id, search_text(customer), kind, customer.to_string()],
+            )
+            .map_err(|err| err.to_string())?;
+        }
+        Ok(())
+    })
+}
+
+pub fn remember_response(db: &Db, path: &str, body: &Value) -> Result<(), String> {
+    let bare = path.split('?').next().unwrap_or(path);
+    if !bare.starts_with("/api/v1/customers") {
+        return Ok(());
+    }
+    if let Some(rows) = body.as_array() {
+        return remember_rows(db, rows);
+    }
+    if let Some(rows) = body.get("rows").and_then(Value::as_array) {
+        return remember_rows(db, rows);
+    }
+    if body.get("id").and_then(Value::as_str).is_some() && body.get("name").is_some() {
+        return remember_rows(db, std::slice::from_ref(body));
+    }
+    if let Some(customer) = body.get("customer") {
+        return remember_rows(db, std::slice::from_ref(customer));
+    }
+    Ok(())
+}
+
+fn display_customer(id: &str, body: &Value, balance: i64) -> Value {
+    let limit = body.get("credit_limit_cents").and_then(Value::as_i64).unwrap_or(0);
+    let now = crate::api_cache::chrono_now();
+    let mut customer = body.clone();
+    if let Some(object) = customer.as_object_mut() {
+        object.insert("id".into(), json!(id));
+        object.entry("code").or_insert(json!("NEW"));
+        object.entry("current_balance_cents").or_insert(json!(balance));
+        object.insert("available_credit_cents".into(), json!(limit - balance));
+        object.entry("overdue_cents").or_insert(json!(0));
+        object.entry("open_invoice_count").or_insert(json!(0));
+        object.entry("is_active").or_insert(json!(true));
+        object.entry("created_at").or_insert(json!(now.clone()));
+        object.insert("updated_at".into(), json!(now));
+        object.entry("pending_on_account_cents").or_insert(json!(0));
+    }
+    customer
+}
+
+/// Saves a customer created on this register and queues the same `customer` sync event checkout uses.
+pub fn create_from_body(db: &Db, session: &Session, body: &Value) -> Result<Value, String> {
+    let name = body.get("name").and_then(Value::as_str).unwrap_or("").trim();
+    if name.is_empty() {
+        return Err("Enter the customer's name.".into());
+    }
+    let id = body
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|value| value.len() == 36)
+        .map(str::to_string)
+        .unwrap_or_else(crate::api_cache::new_id);
+    if find(db, &id)?.is_some() {
+        return find(db, &id)?.ok_or_else(|| "Customer could not be saved.".to_string());
+    }
+    let customer = display_customer(&id, body, 0);
+    let mut payload = body.clone();
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("id".into(), json!(id));
+        object.insert("created_by_id".into(), json!(session.user.id));
+        object.insert("name".into(), json!(name));
+    }
+    let kind = customer
+        .get("customer_type")
+        .and_then(Value::as_str)
+        .unwrap_or("RETAIL")
+        .to_string();
+    let key = format!("customer-{id}");
+    let at = crate::api_cache::chrono_now();
+    db.transaction(|tx| {
+        tx.execute(
+            "INSERT INTO customers (id, search_text, customer_type, payload, fetched_at, local_only)
+             VALUES (?1, ?2, ?3, ?4, strftime('%s','now'), 1)",
+            params![id, search_text(&customer), kind, customer.to_string()],
+        )
+        .map_err(|err| err.to_string())?;
+        insert_events(
+            tx,
+            &key,
+            &[QueuedEvent {
+                id: key.clone(),
+                idempotency_key: key.clone(),
+                entity_type: "customer".into(),
+                operation: "upsert".into(),
+                payload,
+                occurred_at: at,
+            }],
+        )
+    })?;
+    Ok(customer)
+}
+
+pub fn update_from_body(db: &Db, id: &str, body: &Value) -> Result<Value, String> {
+    let mut customer = find(db, id)?.ok_or_else(|| "This customer is not saved on the register.".to_string())?;
+    if let (Some(current), Some(changes)) = (customer.as_object_mut(), body.as_object()) {
+        for (key, value) in changes {
+            current.insert(key.clone(), value.clone());
+        }
+        current.insert("updated_at".into(), json!(crate::api_cache::chrono_now()));
+    }
+    let kind = customer
+        .get("customer_type")
+        .and_then(Value::as_str)
+        .unwrap_or("RETAIL")
+        .to_string();
+    db.read(|conn| {
+        conn.execute(
+            "UPDATE customers SET search_text = ?2, customer_type = ?3, payload = ?4, local_only = 1 WHERE id = ?1",
+            params![id, search_text(&customer), kind, customer.to_string()],
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(())
+    })?;
+    crate::api_cache::enqueue(db, "PATCH", &format!("/api/v1/customers/{id}"), Some(body))?;
+    Ok(customer)
+}
+
+pub fn adjust(db: &Db, id: &str, body: &Value) -> Result<Value, String> {
+    let mut customer = find(db, id)?.ok_or_else(|| "This customer is not saved on the register.".to_string())?;
+    let amount = body.get("amount_cents").and_then(Value::as_i64).unwrap_or(0);
+    if amount == 0 {
+        return Err("Enter an amount.".into());
+    }
+    let balance = customer.get("current_balance_cents").and_then(Value::as_i64).unwrap_or(0) + amount;
+    let limit = customer.get("credit_limit_cents").and_then(Value::as_i64).unwrap_or(0);
+    if let Some(object) = customer.as_object_mut() {
+        object.insert("current_balance_cents".into(), json!(balance));
+        object.insert("available_credit_cents".into(), json!(limit - balance));
+        object.insert("updated_at".into(), json!(crate::api_cache::chrono_now()));
+    }
+    let entry_id = crate::api_cache::new_id();
+    let now = crate::api_cache::chrono_now();
+    let note = body.get("note").and_then(Value::as_str).unwrap_or("").to_string();
+    db.transaction(|tx| {
+        tx.execute(
+            "UPDATE customers SET payload = ?2, search_text = ?3 WHERE id = ?1",
+            params![id, customer.to_string(), search_text(&customer)],
+        )
+        .map_err(|err| err.to_string())?;
+        tx.execute(
+            "INSERT OR IGNORE INTO customer_ledger (
+                entry_uuid, customer_id, invoice_uuid, entry_type, amount, balance_after, created_at, sync_status, note
+             ) VALUES (?1, ?2, '', 'adjustment', ?3, ?4, ?5, 'pending', ?6)",
+            params![entry_id, id, amount, balance, now, note],
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(())
+    })?;
+    crate::api_cache::enqueue(
+        db,
+        "POST",
+        &format!("/api/v1/customers/{id}/adjustments"),
+        Some(body),
+    )?;
+    Ok(customer)
+}
+
+fn statement(db: &Db, customer: &Value) -> Result<Value, String> {
+    let id = customer.get("id").and_then(Value::as_str).unwrap_or("");
+    let (entries, invoices, currency) = db.read(|conn| {
+        let mut ledger = conn
+            .prepare(
+                "SELECT entry_uuid, entry_type, amount, balance_after, created_at, COALESCE(note, ''), COALESCE(method, ''), COALESCE(reference, ''), invoice_uuid
+                 FROM customer_ledger WHERE customer_id = ?1 ORDER BY created_at",
+            )
+            .map_err(|err| err.to_string())?;
+        let rows = ledger
+            .query_map(params![id], |row| {
+                let kind: String = row.get(1)?;
+                let invoice: String = row.get(8)?;
+                Ok(json!({
+                    "id": row.get::<_, String>(0)?,
+                    "entry_type": match kind.as_str() {
+                        "credit" => "PAYMENT",
+                        "adjustment" => "ADJUSTMENT",
+                        _ => "INVOICE",
+                    },
+                    "amount_cents": row.get::<_, i64>(2)?,
+                    "balance_after_cents": row.get::<_, i64>(3)?,
+                    "sale_id": if invoice.is_empty() { Value::Null } else { json!(invoice) },
+                    "invoice": Value::Null,
+                    "due_date": Value::Null,
+                    "method": row.get::<_, String>(6)?,
+                    "reference": row.get::<_, String>(7)?,
+                    "note": row.get::<_, String>(5)?,
+                    "created_at": row.get::<_, String>(4)?,
+                }))
+            })
+            .map_err(|err| err.to_string())?;
+        let entries = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|err| err.to_string())?;
+        let mut sales = conn
+            .prepare(
+                "SELECT invoice_uuid, invoice_number, created_at, grand_total, paid_cents, due_cents, payment_status, currency
+                 FROM sales WHERE customer_id = ?1 AND due_cents > 0 ORDER BY created_at",
+            )
+            .map_err(|err| err.to_string())?;
+        let invoice_rows = sales
+            .query_map(params![id], |row| {
+                Ok(json!({
+                    "sale_id": row.get::<_, String>(0)?,
+                    "invoice": row.get::<_, String>(1)?,
+                    "created_at": row.get::<_, String>(2)?,
+                    "due_date": Value::Null,
+                    "total_cents": row.get::<_, i64>(3)?,
+                    "amount_paid_cents": row.get::<_, i64>(4)?,
+                    "due_balance_cents": row.get::<_, i64>(5)?,
+                    "days_overdue": 0,
+                    "payment_status": row.get::<_, String>(6)?,
+                    "currency": row.get::<_, String>(7)?,
+                }))
+            })
+            .map_err(|err| err.to_string())?;
+        let invoices = invoice_rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|err| err.to_string())?;
+        let currency = invoices
+            .first()
+            .and_then(|row| row.get("currency").and_then(Value::as_str))
+            .unwrap_or("AED")
+            .to_string();
+        Ok((entries, invoices, currency))
+    })?;
+    let balance = customer.get("current_balance_cents").and_then(Value::as_i64).unwrap_or(0);
+    let invoiced: i64 = entries
+        .iter()
+        .filter(|row| row.get("entry_type").and_then(Value::as_str) == Some("INVOICE"))
+        .map(|row| row.get("amount_cents").and_then(Value::as_i64).unwrap_or(0))
+        .sum();
+    let paid: i64 = entries
+        .iter()
+        .filter(|row| row.get("entry_type").and_then(Value::as_str) == Some("PAYMENT"))
+        .map(|row| row.get("amount_cents").and_then(Value::as_i64).unwrap_or(0).abs())
+        .sum();
+    Ok(json!({
+        "customer": customer,
+        "currency": currency,
+        "entries": entries,
+        "open_invoices": invoices.iter().map(|row| {
+            let mut copy = row.clone();
+            if let Some(object) = copy.as_object_mut() { object.remove("currency"); }
+            copy
+        }).collect::<Vec<_>>(),
+        "aging": { "current": balance.max(0), "days_1_30": 0, "days_31_60": 0, "days_61_90": 0, "days_90_plus": 0 },
+        "total_invoiced_cents": invoiced,
+        "total_paid_cents": paid,
+        "generated_at": crate::api_cache::chrono_now(),
+    }))
+}
+
+/// Offline customer writes the directory posts through the retail passthrough.
+pub fn serve_write(db: &Db, session: &Session, method: &str, path: &str, body: &Value) -> Result<Option<Value>, String> {
+    let bare = path.split('?').next().unwrap_or(path);
+    if method == "POST" && bare == "/api/v1/customers" {
+        return create_from_body(db, session, body).map(Some);
+    }
+    let Some(rest) = bare.strip_prefix("/api/v1/customers/") else {
+        return Ok(None);
+    };
+    let mut parts = rest.split('/');
+    let Some(id) = parts.next() else {
+        return Ok(None);
+    };
+    match (method, parts.next()) {
+        ("PATCH", None) => update_from_body(db, id, body).map(Some),
+        ("POST", Some("adjustments")) => adjust(db, id, body).map(Some),
+        _ => Ok(None),
+    }
+}

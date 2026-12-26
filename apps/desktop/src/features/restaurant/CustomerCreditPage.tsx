@@ -17,7 +17,7 @@ import { useConfirm } from "../../components/ConfirmDialog";
 import { PageFrame } from "../../components/shell/RegisterShell";
 import { useCapability } from "../../lib/capabilities";
 import { RetailRequestError, retailCall, retailPage } from "../../lib/retailClient";
-import { currentSession, flushSync, inTauri, pendingCustomerSettlements, settleCustomerBalance } from "../../lib/tauri";
+import { currentSession, flushSync, inTauri, pendingCustomerSettlements, refreshCustomers, settleCustomerBalance } from "../../lib/tauri";
 import { receiptProfile, useApiReachable, useBusinessCurrency } from "../checkout/currency";
 import { PrimaryButton } from "../inventory/ui";
 import { printReceipt } from "../printing/print";
@@ -73,7 +73,7 @@ interface InventorySupplier {
 }
 
 function problem(caught: unknown, fallback: string): string {
-  if (caught instanceof RetailRequestError && caught.offline) return "This directory needs a connection.";
+  if (caught instanceof RetailRequestError && caught.offline) return "Showing customers saved on this register.";
   return caught instanceof Error ? caught.message : fallback;
 }
 
@@ -123,6 +123,17 @@ export function CustomersPage() {
       setCustomers(await loadEveryCustomer((path) => retailPage<Customer>(path)));
       setCustomerError(null);
     } catch (caught) {
+      if (inTauri()) {
+        try {
+          const snapshot = await refreshCustomers();
+          setCustomers(snapshot.customers as Customer[]);
+          setCustomerError(snapshot.customers.length === 0 ? problem(caught, "Customers could not be loaded.") : null);
+          return;
+        } catch {
+          // The directory message below is enough when the local copy is also unavailable.
+        }
+      }
+      setCustomers([]);
       setCustomerError(problem(caught, "Customers could not be loaded."));
     }
   }, []);
@@ -533,7 +544,7 @@ export function CustomersPage() {
       sync={
         online
           ? { tone: "live", label: "Live", title: "Customers and suppliers use the shared ledger." }
-          : { tone: "offline", label: "Offline", title: "The customer directory needs a connection." }
+          : { tone: "offline", label: "Offline", title: "Customers stay on this register and sync when the connection returns." }
       }
       drawer={drawer}
     >

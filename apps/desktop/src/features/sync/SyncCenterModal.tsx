@@ -71,8 +71,13 @@ export function SyncCenterModal({ session, onClose }: { session: CashierSession;
 
   return (
     <div className="modal-backdrop" role="presentation">
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="modal-card max-w-2xl">
-        <div className="flex items-start gap-3">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="modal-card flex max-h-[min(90dvh,42rem)] max-w-2xl flex-col overflow-hidden"
+      >
+        <div className="flex shrink-0 items-start gap-3">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-charcoal text-white dark:bg-zinc-100 dark:text-zinc-900">
             <RefreshCw size={20} aria-hidden="true" />
           </span>
@@ -101,7 +106,7 @@ export function SyncCenterModal({ session, onClose }: { session: CashierSession;
           </button>
         </div>
 
-        <div className="mt-5 grid grid-cols-3 gap-1 rounded-full bg-charcoal p-1" role="tablist" aria-label="Queue status">
+        <div className="mt-5 grid shrink-0 grid-cols-3 gap-1 rounded-full bg-charcoal p-1" role="tablist" aria-label="Queue status">
           {(
             [
               ["rejected", "Needs attention"],
@@ -127,7 +132,7 @@ export function SyncCenterModal({ session, onClose }: { session: CashierSession;
           ))}
         </div>
 
-        <ul className="mt-4 max-h-[50vh] space-y-2 overflow-y-auto">
+        <ul className="mt-4 min-h-0 flex-1 space-y-2 overflow-y-auto">
           {!desktop ? (
             <li className="rounded-2xl border border-dashed border-line dark:border-zinc-800 p-6 text-center text-sm text-charcoal/60 dark:text-zinc-400">
               The offline sync queue lives on the AxizPOS desktop register. Open the Windows app to review waiting or refused batches.

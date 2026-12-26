@@ -1097,7 +1097,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
           setSettlement(intent);
           settlementLoaded.current = true;
         } catch {
-          // The sale still records. The table link is attached when the order can be read.
+          // The sale still records from the lines already on this register.
         }
       }
       if (current.order_mode === "dine_in" && current.guest_count >= 2) splitGuests.current = current.guest_count;
@@ -1280,12 +1280,14 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
         : [...new Set(plan.tenders.map((tender) => SALE_METHOD_LABELS[tender.method] ?? tender.method))].join(", ") ||
           SALE_METHOD_LABELS[plan.paymentMethod];
     const savedSaleId = typeof saleId === "string" ? saleId : "";
-    const askForReceipt = async (message: string, outcome: "recorded" | "queued") => {
+    const askForReceipt = (message: string, outcome: "recorded" | "queued") => {
       setLastReceipt({ doc: receipt, saleId: savedSaleId });
       showThanks(`${receipt.number} · ${formatMoney(receipt.totalCents, currency)}`);
       setReceiptOutput("combined");
-      await kickDrawerForCashSale(takesCash, false, { load: loadPrinter, kick: openCashDrawer }).catch(() => undefined);
       setNotice(message);
+      // Print and the drawer use the receipt already built on this register. Neither waits for sync.
+      void printReceipt(receipt, { kickDrawer: false }).catch(() => undefined);
+      void kickDrawerForCashSale(takesCash, false, { load: loadPrinter, kick: openCashDrawer }).catch(() => undefined);
       const prompt = buildReceiptPrompt(
         {
           id: `${batch.batchId}:${outcome}:${receipt.number}`,
@@ -1326,8 +1328,8 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
             : `${summary}${invoice} Saved on this register. It will sync when the server is reachable.${einvoiceNote}`;
         resetSale();
         try {
-          await askForReceipt(saved, outcome.kind);
-          await reloadCatalog();
+          askForReceipt(saved, outcome.kind);
+          void reloadCatalog();
         } catch {
           setNotice(`${saved} The receipt or drawer could not run. The sale is saved.`);
         }
@@ -1335,7 +1337,7 @@ export function CheckoutPage({ session }: CheckoutPageProps) {
         batchRef.current = null;
         setNotice(`Sale not recorded: ${outcome.message}`);
         setChargeError(`Sale not recorded: ${outcome.message}`);
-        await reloadCatalog();
+        void reloadCatalog();
       } else {
         setNotice(`Sale not recorded: ${outcome.message} Charge again to retry.`);
         setChargeError(`Sale not recorded: ${outcome.message} Charge again to retry.`);

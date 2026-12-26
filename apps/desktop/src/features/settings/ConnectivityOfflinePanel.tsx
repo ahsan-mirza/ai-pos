@@ -412,6 +412,7 @@ export function ConnectivityOfflinePanel({
               <RegisterSettingsSection title="Available offline">
                 <ul className="list-disc space-y-1.5 ps-5 text-sm text-zinc-700">
                   <li>Cash checkout and local sale snapshots</li>
+                  <li>Customers, suppliers, tables, and open tabs saved in SQLite</li>
                   <li>PIN unlock from the cached staff directory</li>
                   <li>Pending sync, audit, and expense queues</li>
                   <li>Register-local printer and drawer settings</li>

@@ -76,7 +76,30 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
     .map_err(|err| err.to_string())?;
     ledger_columns(conn)?;
     sale_item_columns(conn)?;
+    sale_sync_columns(conn)?;
     backfill(conn)
+}
+
+fn sale_sync_columns(conn: &Connection) -> Result<(), String> {
+    for (name, ddl) in [
+        ("local_id", "ALTER TABLE sales ADD COLUMN local_id TEXT NOT NULL DEFAULT ''"),
+        ("server_id", "ALTER TABLE sales ADD COLUMN server_id TEXT"),
+    ] {
+        let present = conn
+            .prepare("SELECT 1 FROM pragma_table_info('sales') WHERE name = ?1")
+            .map_err(|err| err.to_string())?
+            .exists(params![name])
+            .map_err(|err| err.to_string())?;
+        if !present {
+            conn.execute(ddl, []).map_err(|err| err.to_string())?;
+        }
+    }
+    conn.execute(
+        "UPDATE sales SET local_id = invoice_uuid WHERE local_id = '' OR local_id IS NULL",
+        [],
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
 }
 
 fn sale_item_columns(conn: &Connection) -> Result<(), String> {
@@ -192,7 +215,7 @@ pub fn record_return(
 /// A sale that still has an unpushed outbox event is left pending so a pull cannot overwrite it.
 pub fn note_synced(conn: &Connection, batch_id: &str) -> Result<(), String> {
     conn.execute(
-        "UPDATE sales SET sync_status = 'synced'
+        "UPDATE sales SET sync_status = 'synced', server_id = COALESCE(server_id, invoice_uuid)
          WHERE invoice_uuid IN (
             SELECT entity_uuid FROM sync_outbox
             WHERE sync_status = 'synced'
@@ -414,7 +437,23 @@ fn write_queued_sale(tx: &rusqlite::Transaction<'_>, event: &QueuedEvent) -> Res
     if id.is_empty() {
         return Ok(());
     }
+    let already: Option<String> = tx
+        .query_row(
+            "SELECT invoice_uuid FROM sales WHERE invoice_uuid = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|err| err.to_string())?;
     write_sale(tx, &event.payload, &id, &event.occurred_at, "pending", true)?;
+    tx.execute(
+        "UPDATE sales SET local_id = ?1 WHERE invoice_uuid = ?1",
+        params![id],
+    )
+    .map_err(|err| err.to_string())?;
+    if already.is_none() {
+        draw_local_stock(tx, &event.payload)?;
+    }
     mirror_outbox(
         tx,
         &event.id,
@@ -425,6 +464,29 @@ fn write_queued_sale(tx: &rusqlite::Transaction<'_>, event: &QueuedEvent) -> Res
         "pending",
     )?;
     post_customer_credit(tx, event, &id)
+}
+
+/// Sold quantity leaves local stock in the same transaction as the bill. The catalogue pull
+/// later replaces this with the server quantity, after the queued sale has been pushed.
+fn draw_local_stock(tx: &rusqlite::Transaction<'_>, payload: &Value) -> Result<(), String> {
+    let Some(items) = payload.get("items").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for item in items {
+        let product_id = text(item, "product_id");
+        let quantity = number(item, "quantity");
+        if product_id.is_empty() || quantity <= 0 {
+            continue;
+        }
+        tx.execute(
+            "UPDATE products
+             SET stock_quantity = CASE WHEN stock_quantity > ?1 THEN stock_quantity - ?1 ELSE 0 END
+             WHERE id = ?2 AND is_service = 0",
+            params![quantity, product_id],
+        )
+        .map_err(|err| err.to_string())?;
+    }
+    Ok(())
 }
 
 /// A credit sale debits the customer for the sale total in the same transaction as the bill and the

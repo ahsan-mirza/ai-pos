@@ -184,17 +184,25 @@ pub async fn retail_request(
         ));
     }
     let config = state.config.clone();
+    let db = state.db.clone();
+    let offline_session = session.mode == "offline";
     tauri::async_runtime::spawn_blocking(move || {
+        if offline_session {
+            if let Some(local) = local_retail(&db, &session, &method, &path, body.as_ref())? {
+                return Ok(local);
+            }
+        }
         let client = reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(2))
             .timeout(Duration::from_secs(10))
             .build()
             .map_err(|err| failure(0, "offline", &err.to_string()))?;
         let url = format!("{}{}", config.api_base_url, path);
         let request = match method.as_str() {
             "GET" => client.get(&url),
-            "POST" => client.post(&url).json(&body.unwrap_or_else(|| json!({}))),
-            "PATCH" => client.patch(&url).json(&body.unwrap_or_else(|| json!({}))),
-            "PUT" => client.put(&url).json(&body.unwrap_or_else(|| json!({}))),
+            "POST" => client.post(&url).json(&body.clone().unwrap_or_else(|| json!({}))),
+            "PATCH" => client.patch(&url).json(&body.clone().unwrap_or_else(|| json!({}))),
+            "PUT" => client.put(&url).json(&body.clone().unwrap_or_else(|| json!({}))),
             "DELETE" => client.delete(&url),
             _ => return Err(failure(400, "invalid_method", "Unsupported method.")),
         };
@@ -204,9 +212,15 @@ pub async fn retail_request(
         } else {
             request
         };
-        let response = request
-            .send()
-            .map_err(|err| failure(0, "offline", &format!("The server is unreachable: {err}")))?;
+        let response = match request.send() {
+            Ok(response) => response,
+            Err(err) => {
+                if let Some(local) = local_retail(&db, &session, &method, &path, body.as_ref())? {
+                    return Ok(local);
+                }
+                return Err(failure(0, "offline", &format!("The server is unreachable: {err}")));
+            }
+        };
         let status = response.status();
         let header_id = header_request_id(response.headers());
         let total = response
@@ -219,10 +233,141 @@ pub async fn retail_request(
         if !status.is_success() {
             return Err(api_refusal(status.as_u16(), &value, &header_id));
         }
+        if method == "GET" {
+            let _ = crate::api_cache::remember(&db, &path, &value);
+            let _ = crate::customers::remember_response(&db, &path, &value);
+        } else {
+            let _ = crate::customers::remember_response(&db, &path, &value);
+        }
         Ok(value)
     })
     .await
     .map_err(|err| failure(0, "offline", &err.to_string()))?
+}
+
+fn local_retail(
+    db: &crate::db::Db,
+    session: &crate::auth::Session,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Option<Value>, String> {
+    if method == "GET" {
+        if let Some(local) = crate::customers::serve_get(db, path).map_err(|err| failure(0, "offline", &err))? {
+            return Ok(Some(local));
+        }
+        if let Some(cached) = crate::api_cache::cached(db, path).map_err(|err| failure(0, "offline", &err))? {
+            return Ok(Some(cached));
+        }
+        let bare = path.split('?').next().unwrap_or(path);
+        if let Some(cached) = crate::api_cache::cached_prefix(db, bare).map_err(|err| failure(0, "offline", &err))? {
+            return Ok(Some(cached));
+        }
+        // A list the register has never downloaded is empty offline, not a blocker.
+        if path.contains("offset=") || path.contains("limit=") {
+            return Ok(Some(json!({ "rows": [], "total": 0 })));
+        }
+        if matches!(
+            bare,
+            "/api/v1/stores"
+                | "/api/v1/categories"
+                | "/api/v1/brands"
+                | "/api/v1/units"
+                | "/api/v1/products"
+                | "/api/v1/inventory/suppliers"
+                | "/api/v1/expenses/suppliers"
+                | "/api/v1/payables/suppliers"
+                | "/api/v1/expenses"
+                | "/api/v1/expenses/categories"
+                | "/api/v1/sales"
+        ) {
+            return Ok(Some(json!([])));
+        }
+        return Ok(None);
+    }
+    let payload = body.cloned().unwrap_or_else(|| json!({}));
+    if let Some(saved) = crate::customers::serve_write(db, session, method, path, &payload)
+        .map_err(|err| failure(422, "invalid", &err))?
+    {
+        return Ok(Some(saved));
+    }
+    if supplier_write(method, path) {
+        let saved = save_supplier(db, method, path, &payload).map_err(|err| failure(422, "invalid", &err))?;
+        crate::api_cache::enqueue(db, method, path, Some(&payload)).map_err(|err| failure(0, "offline", &err))?;
+        return Ok(Some(saved));
+    }
+    // Other tenant writes stay on the register and replay when the server is reachable.
+    if matches!(method, "POST" | "PATCH" | "PUT" | "DELETE") && !online_only(path) {
+        crate::api_cache::enqueue(db, method, path, Some(&payload)).map_err(|err| failure(0, "offline", &err))?;
+        let mut saved = payload;
+        if saved.get("id").and_then(Value::as_str).unwrap_or("").is_empty() {
+            if let Some(object) = saved.as_object_mut() {
+                object.insert("id".into(), json!(crate::api_cache::new_id()));
+            }
+        }
+        remember_write(db, path, &saved);
+        return Ok(Some(saved));
+    }
+    Ok(None)
+}
+
+fn online_only(path: &str) -> bool {
+    path.contains("/statements/send")
+        || path.starts_with("/api/v1/billing")
+        || path.contains("/export")
+        || path.starts_with("/api/v1/audit-logs")
+}
+
+fn supplier_write(method: &str, path: &str) -> bool {
+    let bare = path.split('?').next().unwrap_or(path);
+    (method == "POST" && (bare == "/api/v1/payables/suppliers" || bare == "/api/v1/inventory/suppliers"))
+        || (method == "PUT" && bare.starts_with("/api/v1/payables/suppliers/"))
+}
+
+fn save_supplier(db: &crate::db::Db, method: &str, path: &str, body: &Value) -> Result<Value, String> {
+    let id = if method == "PUT" {
+        path.trim_start_matches("/api/v1/payables/suppliers/")
+            .split('/')
+            .next()
+            .unwrap_or("")
+            .to_string()
+    } else {
+        body.get("id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(crate::api_cache::new_id)
+    };
+    let mut saved = body.clone();
+    if let Some(object) = saved.as_object_mut() {
+        object.insert("id".into(), json!(id.clone()));
+        object.entry("code").or_insert(json!("NEW"));
+        object.entry("is_active").or_insert(json!(true));
+        object.entry("batch_count").or_insert(json!(0));
+        object.entry("lead_time_days").or_insert(json!(0));
+        object.entry("moq").or_insert(json!(0));
+        object.entry("pack_size").or_insert(json!(0));
+        object.entry("payment_terms_days").or_insert(json!(0));
+    }
+    for list_path in ["/api/v1/inventory/suppliers", "/api/v1/expenses/suppliers", "/api/v1/payables/suppliers"] {
+        let mut rows = crate::api_cache::cached_prefix(db, list_path)?
+            .and_then(|value| value.as_array().cloned())
+            .unwrap_or_default();
+        rows.retain(|row| row.get("id").and_then(Value::as_str) != Some(id.as_str()));
+        rows.push(saved.clone());
+        crate::api_cache::remember(db, list_path, &Value::Array(rows))?;
+    }
+    Ok(saved)
+}
+
+fn remember_write(db: &crate::db::Db, path: &str, saved: &Value) {
+    let bare = path.split('?').next().unwrap_or(path);
+    let collection = bare.rsplit_once('/').map(|(head, _)| head).unwrap_or(bare);
+    if let Ok(Some(Value::Array(mut rows))) = crate::api_cache::cached_prefix(db, collection) {
+        let id = saved.get("id").and_then(Value::as_str);
+        rows.retain(|row| row.get("id").and_then(Value::as_str) != id);
+        rows.push(saved.clone());
+        let _ = crate::api_cache::remember(db, collection, &Value::Array(rows));
+    }
 }
 
 fn decode_base64(input: &str) -> Result<Vec<u8>, String> {

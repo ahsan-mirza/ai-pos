@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_TENANT_URL_TEMPLATE: &str = "https://{tenant}.axizpos.com";
 pub const DEFAULT_TENANT_BASE_DOMAIN: &str = "axizpos.com";
+/// Registers activated while store DNS was missing called this VM address. The host no longer answers.
+pub const LEGACY_PRODUCTION_API_HOST: &str = "130.210.53.214";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct TerminalConfig {
@@ -179,7 +181,55 @@ pub fn load(path: &Path) -> Result<Option<TerminalState>, String> {
     let Some(plain) = read_plain(path)? else {
         return Ok(None);
     };
-    parse_state(&plain).map(Some)
+    let mut state = parse_state(&plain)?;
+    if migrate_legacy_api_base(&mut state.config) {
+        let _ = save(path, &state);
+    }
+    Ok(Some(state))
+}
+
+fn url_host(url: &str) -> &str {
+    url.trim()
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(url)
+        .split(['/', ':', '?', '#'])
+        .next()
+        .unwrap_or("")
+}
+
+/// Keep a previously activated till on a reachable API after the public IP stops answering.
+pub fn migrate_stored_api_base(stored: &str, current_base: &str) -> String {
+    let stored = stored.trim().trim_end_matches('/');
+    let current = current_base.trim().trim_end_matches('/');
+    if stored.is_empty() {
+        return current.to_string();
+    }
+    let stored_host = url_host(stored);
+    let current_host = url_host(current);
+    let current_https = current.starts_with("https://");
+    // Shared host only. Tenant subdomains are not in DNS yet, so https://{store}.axizpos.com would fail.
+    let current_is_shared_host = current_host.eq_ignore_ascii_case("axizpos.com");
+    if stored_host.eq_ignore_ascii_case(LEGACY_PRODUCTION_API_HOST)
+        && current_https
+        && current_is_shared_host
+    {
+        return current.to_string();
+    }
+    stored.to_string()
+}
+
+fn migrate_legacy_api_base(config: &mut TerminalConfig) -> bool {
+    let current = tenant_api_url(&config.tenant_slug);
+    let next = migrate_stored_api_base(&config.api_base_url, &current);
+    if next == config.api_base_url.trim().trim_end_matches('/') {
+        return false;
+    }
+    config.api_base_url = next.clone();
+    if url_host(&config.tenant_url).eq_ignore_ascii_case(LEGACY_PRODUCTION_API_HOST) {
+        config.tenant_url = next;
+    }
+    true
 }
 
 pub fn parse_state(plain: &[u8]) -> Result<TerminalState, String> {
@@ -747,6 +797,26 @@ mod tests {
             ("client1".into(), "client1".into())
         );
         assert!(ip("client1.axizpos.com").is_err());
+        assert_eq!(
+            super::migrate_stored_api_base("http://130.210.53.214", "https://axizpos.com"),
+            "https://axizpos.com"
+        );
+        assert_eq!(
+            super::migrate_stored_api_base("http://130.210.53.214/", "https://axizpos.com/"),
+            "https://axizpos.com"
+        );
+        assert_eq!(
+            super::migrate_stored_api_base("http://130.210.53.214", "http://localhost:8000"),
+            "http://130.210.53.214"
+        );
+        assert_eq!(
+            super::migrate_stored_api_base("http://localhost:8000", "https://axizpos.com"),
+            "http://localhost:8000"
+        );
+        assert_eq!(
+            super::migrate_stored_api_base("http://130.210.53.214", "https://baristo.axizpos.com"),
+            "http://130.210.53.214"
+        );
     }
 
     #[test]

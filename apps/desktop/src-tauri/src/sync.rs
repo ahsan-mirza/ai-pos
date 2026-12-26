@@ -100,7 +100,10 @@ impl DesktopConfig {
 
     pub fn from_terminal(terminal: &TerminalConfig) -> Self {
         Self {
-            api_base_url: terminal.api_base_url.trim_end_matches('/').to_string(),
+            api_base_url: crate::terminal::migrate_stored_api_base(
+                &terminal.api_base_url,
+                &crate::terminal::tenant_api_url(&terminal.tenant_slug),
+            ),
             api_key: terminal.device_token.clone(),
             device_id: terminal.register_id.clone(),
             store_id: terminal.store_id.clone(),

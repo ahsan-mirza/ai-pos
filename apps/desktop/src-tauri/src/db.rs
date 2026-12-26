@@ -289,6 +289,8 @@ impl Db {
         crate::margin::migrate(&conn)?;
         crate::timeclock::migrate(&conn)?;
         crate::menu::migrate(&conn)?;
+        crate::api_cache::migrate(&conn)?;
+        crate::orders_local::migrate(&conn)?;
         drop_bundled_demo(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -593,11 +595,15 @@ impl Db {
             .join(", ");
         let sql = if skip.is_empty() {
             "SELECT batch_id FROM sync_queue WHERE status = 'pending'
+               AND (attempts = 0 OR last_attempt_at IS NULL
+                    OR julianday('now') >= julianday(last_attempt_at) + (MIN(60, 1 << MIN(attempts, 6)) / 86400.0))
              GROUP BY batch_id ORDER BY MIN(rowid) LIMIT 1"
                 .to_string()
         } else {
             format!(
                 "SELECT batch_id FROM sync_queue WHERE status = 'pending' AND batch_id NOT IN ({placeholders})
+                   AND (attempts = 0 OR last_attempt_at IS NULL
+                        OR julianday('now') >= julianday(last_attempt_at) + (MIN(60, 1 << MIN(attempts, 6)) / 86400.0))
                  GROUP BY batch_id ORDER BY MIN(rowid) LIMIT 1"
             )
         };
@@ -1143,6 +1149,15 @@ impl Db {
             .map_err(|err| err.to_string())?;
             if outbox == "synced" {
                 crate::local_bills::note_synced(&conn, batch_id)?;
+            } else if outbox == "failed" {
+                let _ = conn.execute(
+                    "UPDATE sales SET sync_status = 'failed'
+                     WHERE invoice_uuid IN (
+                        SELECT json_extract(payload, '$.client_sale_id') FROM sync_queue
+                        WHERE batch_id = ?1 AND entity_type = 'sale'
+                     )",
+                    params![batch_id],
+                );
             }
         }
         Ok(())
@@ -1156,6 +1171,16 @@ impl Db {
             params![status, batch_id],
         )
         .map_err(|err| err.to_string())?;
+        if status == "in_flight" {
+            let _ = conn.execute(
+                "UPDATE sales SET sync_status = 'syncing'
+                 WHERE invoice_uuid IN (
+                    SELECT json_extract(payload, '$.client_sale_id') FROM sync_queue
+                    WHERE batch_id = ?1 AND entity_type = 'sale'
+                 ) AND sync_status = 'pending'",
+                params![batch_id],
+            );
+        }
         Ok(())
     }
 
@@ -1345,6 +1370,14 @@ impl Db {
             params![batch_id],
         )
         .map_err(|err| err.to_string())?;
+        let _ = conn.execute(
+            "UPDATE sales SET sync_status = 'pending'
+             WHERE sync_status = 'syncing' AND invoice_uuid IN (
+                SELECT json_extract(payload, '$.client_sale_id') FROM sync_queue
+                WHERE batch_id = ?1 AND entity_type = 'sale'
+             )",
+            params![batch_id],
+        );
         Ok(())
     }
 
